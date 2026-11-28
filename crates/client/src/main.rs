@@ -198,7 +198,12 @@ async fn amain(args: Args) {
     let mut fullscreen_now = app.settings.fullscreen;
     let mut profiling = app.args.profile.map(|secs| {
         let game = app.args.host || app.args.connect.is_some();
-        profile::ProfileRun::new(secs, app.args.profile_out.clone(), game)
+        profile::ProfileRun::new(
+            secs,
+            app.args.profile_out.clone(),
+            app.args.profile_csv.clone(),
+            game,
+        )
     });
     let mut last_shown = Instant::now();
     loop {

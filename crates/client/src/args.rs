@@ -39,6 +39,8 @@ pub(crate) struct Args {
     /// (`profile_out`) and quit.
     pub(crate) profile: Option<f32>,
     pub(crate) profile_out: Option<String>,
+    /// (Measurements) every frame's numbers too, as CSV
+    pub(crate) profile_csv: Option<String>,
     /// (Measurements) a video preset for this run only: low, medium, high, ultra.
     pub(crate) video: Option<String>,
     /// (Measurements) single settings on top of the preset, `key=value` (as in
@@ -141,6 +143,10 @@ fn parse(v: Vec<String>) -> Args {
             "--fixed-clock" => a.fixed_clock = true,
             "--profile" => {
                 a.profile = next.and_then(|s| s.parse().ok());
+                i += 1;
+            }
+            "--profile-csv" => {
+                a.profile_csv = next;
                 i += 1;
             }
             "--profile-out" => {

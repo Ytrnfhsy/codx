@@ -735,6 +735,7 @@ impl Level {
                         continue;
                     }
                     built += 1;
+                    let _p = toon_shared::prof::scope("  world: grass (building)");
                     cache
                         .1
                         .insert((ci, cj), grass_chunk(m, world, ci, cj, density));

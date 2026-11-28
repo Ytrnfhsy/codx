@@ -14,6 +14,7 @@ const WARM_UP: f32 = 5.0;
 pub struct ProfileRun {
     secs: f32,
     out: String,
+    csv: Option<String>,
     /// Measuring a game (`--host` or `--connect`), not the menu.
     game: bool,
     on_screen_since: Option<Instant>,
@@ -21,11 +22,12 @@ pub struct ProfileRun {
 }
 
 impl ProfileRun {
-    pub fn new(secs: f32, out: Option<String>, game: bool) -> ProfileRun {
+    pub fn new(secs: f32, out: Option<String>, csv: Option<String>, game: bool) -> ProfileRun {
         prof::enable();
         ProfileRun {
             secs,
             out: out.unwrap_or_else(|| "profile.md".into()),
+            csv,
             game,
             on_screen_since: None,
             started: None,
@@ -52,6 +54,9 @@ impl ProfileRun {
                 false
             }
             Some(t) if t.elapsed().as_secs_f32() >= self.secs => {
+                if let Some(csv) = &self.csv {
+                    let _ = std::fs::write(csv, prof::csv());
+                }
                 let report = report(s);
                 match std::fs::write(&self.out, &report) {
                     Ok(()) => println!("profile written: {}", self.out),

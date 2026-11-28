@@ -452,6 +452,7 @@ pub fn render_world(
             .is_none_or(|s| s.res != shadow_res(settings) || (s.centre - centre).length() > 1.0)
         {
             let casters = g.level.casters(lo, hi);
+            let _p = toon_shared::prof::scope("  world: shadow map");
             g.shadow = Some(crate::mesh::ShadowMap::render(
                 mats,
                 &casters,
@@ -557,7 +558,10 @@ pub fn render_world(
         / (screen_height() * settings.render_scale.clamp(0.4, 1.0)).max(1.0);
     let grow = if settings.outlines { px * 0.9 } else { 0.0 };
     g.level.draw(mats, view.pos, &view.matrix, grow, fog_far);
-    g.level.draw_grass(mats, &g.world, view.pos, settings.grass);
+    {
+        let _p = toon_shared::prof::scope("  world: grass");
+        g.level.draw_grass(mats, &g.world, view.pos, settings.grass);
+    }
     if g.ruins.busy() {
         mats.draw_toon(&g.ruins.build(&g.map, crate::clock::now()));
     }
