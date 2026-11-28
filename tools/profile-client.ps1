@@ -7,7 +7,7 @@ New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $common = @("--no-sound", "--no-update", "--no-vsync", "--profile", "$Secs")
 $game = @("--host", "--seed", "7", "--auto")
 function Scene($name, $more) {
-    foreach ($v in @("low", "high")) {
+    foreach ($v in @("low", "medium", "high")) {
         Write-Host "== $name ($v)"
         & $Bin @common --video $v --profile-out "$Out\$name-$v.md" @more | Out-Null
     }

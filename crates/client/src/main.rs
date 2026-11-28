@@ -575,8 +575,12 @@ async fn menu_frame(app: &mut App, input: &FrameInput) -> Flow {
             show_mouse(true);
             *grabbed = false;
         }
-        draw_backdrop(backdrop, mats);
+        {
+            let _p = toon_shared::prof::scope("  menu: backdrop");
+            draw_backdrop(backdrop, mats);
+        }
         if menu.page == menu::Page::Lobby {
+            let _p = toon_shared::prof::scope("  menu: lobby podiums");
             render::draw_lobby_scene(
                 mats,
                 &lobby::cast(menu, settings),
@@ -597,7 +601,11 @@ async fn menu_frame(app: &mut App, input: &FrameInput) -> Flow {
             hot: false,
         };
         let running = server.as_ref().filter(|s| s.is_running()).map(|s| s.port);
-        match menu::draw_menu(&mut ui, menu, settings, running) {
+        let action = {
+            let _p = toon_shared::prof::scope("  menu: pages");
+            menu::draw_menu(&mut ui, menu, settings, running)
+        };
+        match action {
             Some(MenuAction::Matched { address }) => {
                 menu.error = None;
                 netclient::MATCHED.store(true, std::sync::atomic::Ordering::Relaxed);
