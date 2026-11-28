@@ -906,13 +906,16 @@ impl Camera for SunCamera<'_> {
 }
 
 impl ShadowMap {
-    /// Renders the static level (`casters`) from the sun over the box `min..max`.
+    /// Renders the static level (`casters`) from the sun over the box `min..max`, into
+    /// `old`'s texture where it is the same size (a new one costs tens of milliseconds on
+    /// some drivers: a hitch every time a falling player's shadows move on).
     pub fn render(
         mats: &Materials,
         casters: &[&MeshBuilder],
         min: Vec3,
         max: Vec3,
         res: u32,
+        old: Option<ShadowMap>,
     ) -> ShadowMap {
         let l = LIGHT_DIR.normalize();
         let centre = (min + max) * 0.5;
@@ -931,15 +934,21 @@ impl ShadowMap {
         let (near, far) = (-hi.z - 2.0, -lo.z + 2.0);
         let proj = Mat4::orthographic_rh_gl(lo.x, hi.x, lo.y, hi.y, near, far);
         let matrix = proj * view;
-        let target = render_target_ex(
-            res,
-            res,
-            RenderTargetParams {
-                sample_count: 1,
-                depth: true,
-            },
-        );
-        target.texture.set_filter(FilterMode::Nearest);
+        let target = match old {
+            Some(o) if o.res == res => o.target,
+            _ => {
+                let t = render_target_ex(
+                    res,
+                    res,
+                    RenderTargetParams {
+                        sample_count: 1,
+                        depth: true,
+                    },
+                );
+                t.texture.set_filter(FilterMode::Nearest);
+                t
+            }
+        };
         set_camera(&SunCamera {
             matrix,
             target: &target,

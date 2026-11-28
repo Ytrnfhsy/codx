@@ -459,6 +459,7 @@ pub fn render_world(
                 lo,
                 hi,
                 shadow_res(settings),
+                g.shadow.take(),
             ));
         }
     }
