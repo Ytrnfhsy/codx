@@ -161,6 +161,10 @@ pub struct ServerConfig {
     /// The admin's player list shows each address's country, asked of ip-api.com (the
     /// players' addresses go to that service; false keeps them here).
     pub geoip: bool,
+    /// Threads the visibility check may use: 1 (the default) keeps the server on one core,
+    /// 0 takes one per core. With 64 people in a battle royale it is the costliest part of
+    /// the tick; more threads give the same answer sooner.
+    pub threads: usize,
     /// The dice's seed: the same seed plays the same match (screenshots, tests). None (the
     /// default, left out of server.json) seeds them from the clock.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -230,6 +234,7 @@ impl Default for ServerConfig {
             require_same_version: true,
             data_dir: "data".into(),
             geoip: true,
+            threads: 1,
             seed: None,
             public: None,
             master: toon_shared::consts::MASTER_DEFAULT.into(),
