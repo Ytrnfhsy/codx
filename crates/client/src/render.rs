@@ -471,6 +471,27 @@ pub fn render_world(
     });
     set_camera(&view.cam);
     clear_background(fog);
+    // through a scope only its round window is seen (the HUD blacks out the rest): the
+    // world is drawn just in the square round it, half the screen's pixels at 16:9
+    let scope_window = (g.killcam.is_none() && g.alive && g.scoped()).then(|| {
+        let (w, h) = view.cam.render_target.as_ref().map_or_else(
+            || (screen_width(), screen_height()),
+            |t| (t.texture.width(), t.texture.height()),
+        );
+        // (as the HUD's mask: radius 0.46 of the height; a few pixels spare)
+        let r = h * 0.46 + 3.0;
+        let x = (w * 0.5 - r).max(0.0).floor();
+        let y = (h * 0.5 - r).max(0.0).floor();
+        (
+            x as i32,
+            y as i32,
+            (w - 2.0 * x).ceil() as i32,
+            (h - 2.0 * y).ceil() as i32,
+        )
+    });
+    if scope_window.is_some() {
+        crate::mesh::quad_gl().scissor(scope_window);
+    }
     mats.set_view(view.pos, fog, fog_near, fog_far);
 
     // sky (follows the camera, no fog)
@@ -1021,6 +1042,9 @@ pub fn render_world(
     }
     g.frame_mesh = m;
     g.fx_mesh = shadows;
+    if scope_window.is_some() {
+        crate::mesh::quad_gl().scissor(None);
+    }
     tags
 }
 
