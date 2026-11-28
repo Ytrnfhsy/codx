@@ -235,3 +235,26 @@ powershell -ExecutionPolicy Bypass -File tools\profile-client.ps1 -Out profile -
 | tick, 4 потоки | 6.919 ms | 7.759 ms | 14.092 ms | 44.455 ms |
 
 `cargo run --release -p toon_server --example bench -- br64 --threads 4`
+
+### Відеокарта: таймери й ціна кожної опції
+
+**GPU-таймери.** Якщо драйвер їх має (`GL_ARB_timer_query` або OpenGL ≥ 3.3), звіт `--profile`
+додає рядки `gpu: …`: час самої відеокарти на світ із тінями, зброю в руках, екранний прохід
+(розв'язання MSAA, градація, FXAA, bloom) і HUD. macroquad збирає намальоване й відправляє
+відеокарті пізніше, тож під час заміру кожна частина відправляється одразу після себе — кадр
+трохи повільніший, ніж без заміру; у шапці звіту видно, чи таймери були.
+
+**Окремі налаштування.** `--set ключ=значення` змінює одне налаштування поверх пресету лише на
+цей запуск (`--video high --set msaa=false`); ключі ті самі, що в settings.json.
+
+**Ціна кожної опції «Високих»** — один скрипт (~15 хв):
+
+```sh
+tools/option-costs.sh option-costs 20                                         # Linux, macOS
+powershell -ExecutionPolicy Bypass -File tools\option-costs.ps1 -Out option-costs -Secs 20 -Bin .\toon-warfare.exe   # Windows
+```
+
+Три сцени (`tdm`, `br-town`, `scope8x`) — спершу з чистими «Високими», потім щоразу з однією
+опцією, зниженою до рівня «Низьких»: MSAA, тіні, якість тіней 1, контури, bloom, трава, масштаб
+рендеру 0,8, дальність 0,8, текстури. `option-costs/summary.md` — зведена таблиця: кадр, різниця
+з «Високими», p99, 1% low. Що з'їдає найбільше — тому й шукати дешевший варіант.

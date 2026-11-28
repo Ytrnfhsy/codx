@@ -1097,6 +1097,14 @@ pub fn trs(t: Vec3, yaw: f32, pitch: f32, roll: f32) -> Mat4 {
         * Mat4::from_rotation_z(roll)
 }
 
+/// Sends what macroquad has gathered to the graphics card now rather than at the frame's
+/// end (the GPU timers measure each part of a frame this way).
+#[allow(unsafe_code)]
+pub fn flush_draws() {
+    // SAFETY: as for `quad_gl`
+    unsafe { get_internal_gl() }.flush();
+}
+
 /// macroquad's own drawing context (the batcher behind `draw_*`), for the few things its
 /// safe API does not cover (raw meshes with our pipelines, scissor, depth).
 ///

@@ -41,6 +41,9 @@ pub(crate) struct Args {
     pub(crate) profile_out: Option<String>,
     /// (Measurements) a video preset for this run only: low, medium, high, ultra.
     pub(crate) video: Option<String>,
+    /// (Measurements) single settings on top of the preset, `key=value` (as in
+    /// settings.json: `msaa=false`, `shadow_quality=1`, `render_scale=0.8`)
+    pub(crate) set: Vec<(String, String)>,
     /// (smoke tests) hold the trigger down once alive
     pub(crate) hold_fire: bool,
     /// (smoke tests) hold the trigger for a second, then let go (a bow's shot)
@@ -142,6 +145,12 @@ fn parse(v: Vec<String>) -> Args {
             }
             "--profile-out" => {
                 a.profile_out = next;
+                i += 1;
+            }
+            "--set" => {
+                if let Some((k, v)) = next.as_deref().and_then(|s| s.split_once('=')) {
+                    a.set.push((k.to_string(), v.to_string()));
+                }
                 i += 1;
             }
             "--video" => {
