@@ -66,6 +66,26 @@ pub struct Chunk {
 #[derive(Default, Clone)]
 pub struct MeshBuilder {
     pub chunks: Vec<Chunk>,
+    /// The chunks in the graphics card's own buffers, once the mesh is done (`freeze`):
+    /// drawing then copies nothing.
+    gpu: Option<std::rc::Rc<GpuMesh>>,
+}
+
+/// A finished mesh's chunks in the graphics card's buffers: (vertices, indices, index count).
+pub struct GpuMesh(Vec<(miniquad::BufferId, miniquad::BufferId, usize)>);
+
+impl Drop for GpuMesh {
+    #[allow(unsafe_code)]
+    fn drop(&mut self) {
+        // (a draw call gathered this frame may still name the buffers: send it first)
+        flush_draws();
+        // SAFETY: on the main thread, as for `quad_gl`
+        let ctx = unsafe { get_internal_gl() }.quad_context;
+        for (v, i, _) in self.0.drain(..) {
+            ctx.delete_buffer(v);
+            ctx.delete_buffer(i);
+        }
+    }
 }
 
 const BOX_FACES: [(Vec3, [Vec3; 4]); 6] = [
@@ -132,6 +152,7 @@ impl MeshBuilder {
     }
 
     pub fn clear(&mut self) {
+        self.gpu = None;
         for c in &mut self.chunks {
             c.verts.clear();
             c.idx.clear();
@@ -149,6 +170,7 @@ impl MeshBuilder {
     }
 
     fn chunk_with(&mut self, n: usize, ni: usize) -> &mut Chunk {
+        self.gpu = None;
         let need_new = match self
             .chunks
             .iter()
@@ -397,6 +419,7 @@ impl MeshBuilder {
             return;
         }
         let mut remap = vec![u16::MAX; verts.len()];
+        self.gpu = None;
         self.chunks.push(Chunk::default());
         for tri in idx.as_chunks::<3>().0 {
             let last = self.chunks.last().unwrap();
@@ -421,11 +444,45 @@ impl MeshBuilder {
         self.draw_tex(None);
     }
 
+    /// Puts the finished mesh into the graphics card's own buffers: from now on drawing it
+    /// sends nothing (a level's static geometry; changing the mesh later drops them).
+    #[allow(unsafe_code)]
+    pub fn freeze(&mut self) {
+        use miniquad::{BufferSource, BufferType, BufferUsage};
+        // SAFETY: on the main thread, as for `quad_gl`
+        let ctx = unsafe { get_internal_gl() }.quad_context;
+        let parts = self
+            .chunks
+            .iter()
+            .filter(|c| !c.idx.is_empty())
+            .map(|c| {
+                let v = ctx.new_buffer(
+                    BufferType::VertexBuffer,
+                    BufferUsage::Immutable,
+                    BufferSource::slice(&c.verts),
+                );
+                let i = ctx.new_buffer(
+                    BufferType::IndexBuffer,
+                    BufferUsage::Immutable,
+                    BufferSource::slice(&c.idx),
+                );
+                (v, i, c.idx.len())
+            })
+            .collect();
+        self.gpu = Some(std::rc::Rc::new(GpuMesh(parts)));
+    }
+
     /// Submits all chunks with `tex` bound as the shader's `Texture` (detail atlas).
     pub fn draw_tex(&self, tex: Option<&Texture2D>) {
         let gl = quad_gl();
         gl.texture(tex);
         gl.draw_mode(DrawMode::Triangles);
+        if let Some(g) = &self.gpu {
+            for &(v, i, n) in &g.0 {
+                gl.static_geometry(v, i, n);
+            }
+            return;
+        }
         for c in &self.chunks {
             if !c.verts.is_empty() {
                 gl.geometry(&c.verts, &c.idx);
@@ -453,6 +510,12 @@ pub const OUTLINE: [u8; 3] = [24, 22, 30];
 impl ToonMesh {
     pub fn new() -> Self {
         Self::default()
+    }
+    /// All three parts into the graphics card's own buffers (`MeshBuilder::freeze`).
+    pub fn freeze(&mut self) {
+        self.fill.freeze();
+        self.outline.freeze();
+        self.decals.freeze();
     }
     pub fn clear(&mut self) {
         self.fill.clear();

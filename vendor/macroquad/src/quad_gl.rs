@@ -36,6 +36,9 @@ struct DrawCall {
     uniforms: Option<Vec<u8>>,
     render_pass: Option<RenderPass>,
     capture: bool,
+    /// (toon-warfare) Geometry already in the graphics card's own buffers (vertex, index):
+    /// drawn as it is, nothing copied into the batch.
+    buffers: Option<(miniquad::BufferId, miniquad::BufferId)>,
 }
 
 impl DrawCall {
@@ -61,6 +64,7 @@ impl DrawCall {
             uniforms,
             render_pass,
             capture: false,
+            buffers: None,
         }
     }
 }
@@ -704,6 +708,8 @@ impl QuadGl {
         let time = (miniquad::date::now() - self.start_time) as f32;
         let time = glam::vec4(time, time.sin(), time.cos(), 0.);
 
+        // the pass open now (`Some(target)`, the screen being `Some(None)`)
+        let mut open: Option<Option<RenderPass>> = None;
         for (dc, bindings) in self.draw_calls[0..self.draw_calls_count]
             .iter_mut()
             .zip(self.draw_calls_bindings.iter_mut())
@@ -718,30 +724,55 @@ impl QuadGl {
                 (screen_width as u32, screen_height as u32)
             };
 
+            // (toon-warfare) one pass for a run of draw calls into the same target: ending a
+            // pass resolves a multisampled target into its texture, a whole-screen copy, so
+            // ending it after every call cost a copy per call
             if pipeline.wants_screen_texture {
+                if open.take().is_some() {
+                    ctx.end_render_pass();
+                }
                 self.state.snapshotter.snapshot(ctx, dc.render_pass);
             }
-
-            if let Some(render_pass) = dc.render_pass {
-                ctx.begin_pass(Some(render_pass), PassAction::Nothing);
-            } else {
-                ctx.begin_default_pass(PassAction::Nothing);
+            if open != Some(dc.render_pass) {
+                if open.is_some() {
+                    ctx.end_render_pass();
+                }
+                if let Some(render_pass) = dc.render_pass {
+                    ctx.begin_pass(Some(render_pass), PassAction::Nothing);
+                } else {
+                    ctx.begin_default_pass(PassAction::Nothing);
+                }
+                open = Some(dc.render_pass);
             }
 
-            ctx.buffer_update(
-                bindings.vertex_buffers[0],
-                BufferSource::slice(
-                    &self.batch_vertex_buffer
-                        [dc.vertices_start..(dc.vertices_start + dc.vertices_count)],
-                ),
-            );
-            ctx.buffer_update(
-                bindings.index_buffer,
-                BufferSource::slice(
-                    &self.batch_index_buffer
-                        [dc.indices_start..(dc.indices_start + dc.indices_count)],
-                ),
-            );
+            let mut own;
+            let bindings = match dc.buffers {
+                Some((vertex, index)) => {
+                    own = Bindings {
+                        vertex_buffers: vec![vertex],
+                        index_buffer: index,
+                        images: vec![white_texture, white_texture],
+                    };
+                    &mut own
+                }
+                None => {
+                    ctx.buffer_update(
+                        bindings.vertex_buffers[0],
+                        BufferSource::slice(
+                            &self.batch_vertex_buffer
+                                [dc.vertices_start..(dc.vertices_start + dc.vertices_count)],
+                        ),
+                    );
+                    ctx.buffer_update(
+                        bindings.index_buffer,
+                        BufferSource::slice(
+                            &self.batch_index_buffer
+                                [dc.indices_start..(dc.indices_start + dc.indices_count)],
+                        ),
+                    );
+                    bindings
+                }
+            };
 
             bindings.images[0] = dc.texture.unwrap_or(white_texture);
             bindings.images[1] = self
@@ -785,7 +816,6 @@ impl QuadGl {
                 pipeline.uniforms_data.len(),
             );
             ctx.draw(0, dc.indices_count as i32, 1);
-            ctx.end_render_pass();
 
             if dc.capture {
                 telemetry::track_drawcall(&pipeline.pipeline, bindings, dc.indices_count);
@@ -795,6 +825,10 @@ impl QuadGl {
             dc.indices_count = 0;
             dc.vertices_start = 0;
             dc.indices_start = 0;
+            dc.buffers = None;
+        }
+        if open.is_some() {
+            ctx.end_render_pass();
         }
 
         self.draw_calls_count = 0;
@@ -939,6 +973,7 @@ impl QuadGl {
             self.draw_calls[self.draw_calls_count].capture = self.state.capture;
             self.draw_calls[self.draw_calls_count].indices_start = self.batch_index_buffer.len();
             self.draw_calls[self.draw_calls_count].vertices_start = self.batch_vertex_buffer.len();
+            self.draw_calls[self.draw_calls_count].buffers = None;
 
             self.draw_calls_count += 1;
             self.state.break_batching = false;
@@ -953,6 +988,55 @@ impl QuadGl {
         dc.indices_count += indices.len();
 
         dc.texture = self.state.texture;
+    }
+
+    /// (toon-warfare) Draws `indices` indices of geometry already in the graphics card's
+    /// buffers (`vertex` of `Vertex`, `index` of u16), with the current material, texture,
+    /// model matrix and target: one draw call of its own, nothing copied.
+    pub fn static_geometry(
+        &mut self,
+        vertex: miniquad::BufferId,
+        index: miniquad::BufferId,
+        indices: usize,
+    ) {
+        let pip = self.state.pipeline.unwrap_or(
+            self.pipelines
+                .get(self.state.draw_mode, self.state.depth_test_enable),
+        );
+        let uniforms = self.state.pipeline.map(|pipeline| {
+            self.pipelines
+                .get_quad_pipeline_mut(pipeline)
+                .uniforms_data
+                .clone()
+        });
+        if self.draw_calls_count >= self.draw_calls.len() {
+            self.draw_calls.push(DrawCall::new(
+                self.state.texture,
+                self.state.model(),
+                self.state.draw_mode,
+                pip,
+                None,
+                self.state.render_pass,
+            ));
+        }
+        let dc = &mut self.draw_calls[self.draw_calls_count];
+        dc.texture = self.state.texture;
+        dc.uniforms = uniforms;
+        dc.vertices_count = 0;
+        dc.indices_count = indices;
+        dc.vertices_start = self.batch_vertex_buffer.len();
+        dc.indices_start = self.batch_index_buffer.len();
+        dc.clip = self.state.clip;
+        dc.viewport = self.state.viewport;
+        dc.model = self.state.model();
+        dc.pipeline = pip;
+        dc.draw_mode = self.state.draw_mode;
+        dc.render_pass = self.state.render_pass;
+        dc.capture = self.state.capture;
+        dc.buffers = Some((vertex, index));
+        self.draw_calls_count += 1;
+        // (what comes next never joins this call)
+        self.state.break_batching = true;
     }
 
     pub fn delete_pipeline(&mut self, pipeline: GlPipeline) {

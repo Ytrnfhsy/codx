@@ -31,6 +31,7 @@ mod summary;
 mod textures;
 mod ui;
 mod updater;
+mod video_check;
 
 use args::{parse_args, Args};
 use game::{GameClient, Overlay, Welcome};
@@ -186,6 +187,7 @@ struct App {
     low_res: Option<(RenderTarget, i32)>,
     reel_rt: Option<RenderTarget>,
     prev_mouse: Vec2,
+    video_check: video_check::VideoCheck,
 }
 
 /// The game's main loop: one frame of the current screen, then the frame is shown.
@@ -225,6 +227,24 @@ async fn amain(args: Args) {
                 app.settings.skin,
                 matches!(screen, Screen::Game(_)),
             );
+        }
+        if let Screen::Game(g) = &mut screen {
+            // (only real play counts: not the lobby, a killcam or the results)
+            let playing = g.alive && !g.in_br_lobby() && g.killcam.is_none() && !g.summary_active();
+            if let Some(p) = app.video_check.frame(input.dt, playing, &mut app.settings) {
+                g.center_msg(
+                    format!(
+                        "{} «{}»",
+                        t(
+                            "Графіку знижено для плавності:",
+                            "Graphics lowered to keep it smooth:"
+                        ),
+                        p.name()
+                    ),
+                    5.0,
+                    Color::new(1.0, 0.85, 0.4, 1.0),
+                );
+            }
         }
         let flow = match &mut screen {
             Screen::Menu => {
@@ -338,6 +358,14 @@ async fn load(args: Args) -> App {
     if let Some(r) = args.render_scale {
         settings.render_scale = r;
     }
+    // the first launch starts on High; the first match steps it down if this computer
+    // cannot keep it smooth (`video_check`). Automated runs keep their settings.
+    let automated = args.auto || args.shot.is_some() || args.profile.is_some();
+    if settings.fresh && !automated {
+        settings.apply_preset(settings::Preset::High);
+    } else if !settings.video_checked && automated {
+        settings.video_checked = true;
+    }
     // (measurements: the preset for this run only; the saved settings stay as they are)
     if let Some(p) = args.video.as_deref().and_then(settings::Preset::parse) {
         settings.apply_preset(p);
@@ -350,11 +378,11 @@ async fn load(args: Args) -> App {
     let audio = audio::Audio::load(settings.volume, !args.no_sound).await;
     let backdrop = {
         let map = toon_shared::maps::build(MapId::Market);
-        Backdrop {
-            mesh: game::build_map_mesh(&map),
-            sky: game::build_sky(&map),
-            map,
-        }
+        let mut mesh = game::build_map_mesh(&map);
+        let mut sky = game::build_sky(&map);
+        mesh.freeze();
+        sky.freeze();
+        Backdrop { mesh, sky, map }
     };
     let menu = MenuState::new(!args.no_update);
     App {
@@ -377,6 +405,7 @@ async fn load(args: Args) -> App {
         low_res: None,
         reel_rt: None,
         prev_mouse: Vec2::ZERO,
+        video_check: Default::default(),
         args,
     }
 }
@@ -1059,7 +1088,7 @@ fn render_game(app: &mut App, g: &mut GameClient) -> (render::View, Vec<render::
         (screen_width() * scale).max(64.0) as u32,
         (screen_height() * scale).max(64.0) as u32,
     );
-    let samples = if settings.msaa { 4 } else { 1 };
+    let samples = settings.msaa.max(1) as i32;
     if low_res
         .as_ref()
         .map(|(t, s): &(RenderTarget, i32)| {
