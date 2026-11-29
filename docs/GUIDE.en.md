@@ -914,7 +914,10 @@ and **bloom** (the sun, fire, flashes).
   geometry from simple boxes, hundreds of triangles per character.
 * **Settings → Video** (in the main menu and in the pause menu) has everything that affects speed:
   * **quality presets** "Low / Medium / High / Max" in one click (the options below can then be
-    tweaked, and the quality becomes "custom");
+    tweaked, and the quality becomes "custom"). The first launch starts on High, and in the first
+    match the game watches how smooth it is: if the slowest 1% of frames fall under 45 FPS, it
+    steps the preset down (saying so in the middle of the screen) and watches again. Options you
+    changed yourself are left alone; the check happens once;
   * **render scale**: 3D is drawn at a lower resolution and scaled up (the HUD stays sharp).
     50–70% helps old integrated graphics a lot;
   * **view distance** (50–100%): on big maps nearer fog, less ground and fewer houses in view;

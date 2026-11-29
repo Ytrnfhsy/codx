@@ -71,6 +71,13 @@ pub struct Settings {
     /// (Measurements) set for this run only: nothing is written back (`--video`).
     #[serde(skip)]
     pub read_only: bool,
+    /// There was no settings file: the game's first launch on this computer.
+    #[serde(skip)]
+    pub fresh: bool,
+    /// The video preset was tried in a real match (the first launch's check, `video_check`).
+    /// Settings files from before it count as checked: their owners chose already.
+    #[serde(default = "yes")]
+    pub video_checked: bool,
     /// A number this installation made up once: servers keep our records under it.
     #[serde(default)]
     pub player_key: u64,
@@ -157,6 +164,8 @@ impl Settings {
         use toon_shared::lang::t;
         Settings {
             read_only: false,
+            fresh: false,
+            video_checked: false,
             player_key: 0,
             party_token: String::new(),
             play_mode: "br".into(),
@@ -215,10 +224,15 @@ fn path() -> PathBuf {
 
 impl Settings {
     pub fn load() -> Settings {
-        let mut s: Settings = std::fs::read_to_string(path())
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
+        let text = std::fs::read_to_string(path()).ok();
+        let mut s: Settings = text
+            .as_deref()
+            .and_then(|t| serde_json::from_str(t).ok())
             .unwrap_or_default();
+        // (the window's setup reads the settings first and writes them back: whether
+        // there was a file is what the process's first look found)
+        static FRESH: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        s.fresh = *FRESH.get_or_init(|| text.is_none());
         if s.player_key == 0 {
             use std::hash::{BuildHasher, Hasher};
             let mut h = std::collections::hash_map::RandomState::new().build_hasher();
@@ -259,7 +273,8 @@ impl Settings {
     }
 
     pub fn save(&self) {
-        if self.read_only {
+        // (tests never write the real settings file)
+        if self.read_only || cfg!(test) {
             return;
         }
         let p = path();
