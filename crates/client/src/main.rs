@@ -378,11 +378,11 @@ async fn load(args: Args) -> App {
     let audio = audio::Audio::load(settings.volume, !args.no_sound).await;
     let backdrop = {
         let map = toon_shared::maps::build(MapId::Market);
-        Backdrop {
-            mesh: game::build_map_mesh(&map),
-            sky: game::build_sky(&map),
-            map,
-        }
+        let mut mesh = game::build_map_mesh(&map);
+        let mut sky = game::build_sky(&map);
+        mesh.freeze();
+        sky.freeze();
+        Backdrop { mesh, sky, map }
     };
     let menu = MenuState::new(!args.no_update);
     App {

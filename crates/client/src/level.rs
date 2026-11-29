@@ -499,6 +499,9 @@ impl Level {
         } else {
             ToonMesh::new()
         };
+        let (mut near, mut far) = (near, far);
+        near.freeze();
+        far.freeze();
         (near, far, lo, hi)
     }
 
@@ -579,7 +582,11 @@ impl Level {
         let (i0, j0) = (ti * TILE_CELLS, tj * TILE_CELLS);
         tile.ground = LODS
             .iter()
-            .map(|&s| ground_mesh(m, &self.colors, i0, j0, s))
+            .map(|&s| {
+                let mut g = ground_mesh(m, &self.colors, i0, j0, s);
+                g.freeze();
+                g
+            })
             .collect();
         let mut lo = vec3(
             m.origin.x + i0 as f32 * m.cell,
@@ -598,7 +605,9 @@ impl Level {
         }
         tile.water = wet.then(|| {
             hi.y = hi.y.max(m.water);
-            water_mesh(m, i0, j0)
+            let mut w = water_mesh(m, i0, j0);
+            w.freeze();
+            w
         });
         tile.ground_y = (lo.y, hi.y);
         tile.min = lo;
@@ -736,9 +745,11 @@ impl Level {
                     }
                     built += 1;
                     let _p = toon_shared::prof::scope("  world: grass (building)");
-                    cache
-                        .1
-                        .insert((ci, cj), grass_chunk(m, world, ci, cj, density));
+                    cache.1.insert((ci, cj), {
+                        let mut g = grass_chunk(m, world, ci, cj, density);
+                        g.freeze();
+                        g
+                    });
                 }
                 cache.1[&(ci, cj)].draw();
             }
