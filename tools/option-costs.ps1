@@ -8,7 +8,7 @@ New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $common = @("--no-sound", "--no-update", "--no-vsync", "--profile", "$Secs", "--video", "high")
 $game = @("--host", "--seed", "7", "--auto")
 $variants = [ordered]@{
-    "high" = ""; "no-msaa" = "msaa=false"; "no-shadows" = "shadows=false"; "shadows-1" = "shadow_quality=1";
+    "high" = ""; "msaa-4" = "msaa=4"; "no-msaa" = "msaa=0"; "fxaa" = "msaa=0 fxaa=true"; "no-shadows" = "shadows=false"; "shadows-1" = "shadow_quality=1";
     "no-outlines" = "outlines=false"; "no-bloom" = "bloom=false"; "no-grass" = "grass=0";
     "scale-0.8" = "render_scale=0.8"; "view-0.8" = "view_distance=0.8"; "no-textures" = "textures=false"
 }
@@ -21,7 +21,7 @@ foreach ($scene in $scenes.Keys) {
     foreach ($name in $variants.Keys) {
         Write-Host "== $scene / $name"
         $set = @()
-        if ($variants[$name]) { $set = @("--set", $variants[$name]) }
+        foreach ($kv in ($variants[$name] -split ' ' | Where-Object { $_ })) { $set += @("--set", $kv) }
         & $Bin @common @set --profile-out "$Out\$scene-$name.md" @($scenes[$scene]) | Out-Null
     }
 }

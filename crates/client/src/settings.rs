@@ -103,9 +103,10 @@ pub struct Settings {
     pub vsync: bool,
     /// Battle royale character (`toon_shared::skins`).
     pub skin: u8,
-    /// Smooth jagged edges (4× multisampling).
-    #[serde(default = "yes")]
-    pub msaa: bool,
+    /// Smooth jagged edges: multisampling, 0 (off), 2 or 4 samples a pixel. (Settings
+    /// files from before kept it as on/off: on reads as 4.)
+    #[serde(default = "four", deserialize_with = "samples")]
+    pub msaa: u8,
     /// Colour grading of the finished picture (contrast, richer colours, darker corners).
     #[serde(default = "yes")]
     pub color_grade: bool,
@@ -178,7 +179,7 @@ impl Settings {
             textures: true,
             render_scale: 1.0,
             vsync: true,
-            msaa: true,
+            msaa: 4,
             color_grade: true,
             fxaa: false,
             bloom: false,
@@ -367,10 +368,12 @@ impl Settings {
     /// Sets every video option that decides speed to the preset's values.
     pub fn apply_preset(&mut self, p: Preset) {
         let (scale, shadows, sq, textures, outlines, msaa, view, fx) = match p {
-            Preset::Low => (0.6, false, 1, false, false, false, 0.6, 0),
-            Preset::Medium => (0.8, true, 1, true, true, false, 0.8, 1),
-            Preset::High => (1.0, true, 2, true, true, true, 1.0, 1),
-            Preset::Ultra => (1.0, true, 3, true, true, true, 1.0, 2),
+            Preset::Low => (0.6, false, 1, false, false, 0, 0.6, 0),
+            Preset::Medium => (0.8, true, 1, true, true, 0, 0.8, 1),
+            // (4× multisampling was half of High's frame on a laptop's own graphics,
+            // docs/PERF.md; 2× is most of the look for much less)
+            Preset::High => (1.0, true, 2, true, true, 2, 1.0, 1),
+            Preset::Ultra => (1.0, true, 3, true, true, 4, 1.0, 2),
         };
         // (without multisampling the quick smoothing takes over; glow from High up)
         self.fxaa = matches!(p, Preset::Medium);
@@ -423,6 +426,34 @@ fn yes() -> bool {
     true
 }
 
+fn four() -> u8 {
+    4
+}
+
+/// Multisampling's samples from a number, or from the old on/off.
+fn samples<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Old {
+        OnOff(bool),
+        Samples(u8),
+    }
+    Ok(match Old::deserialize(d)? {
+        Old::OnOff(on) => {
+            if on {
+                4
+            } else {
+                0
+            }
+        }
+        Old::Samples(n) => match n {
+            0 | 1 => 0,
+            2 | 3 => 2,
+            _ => 4,
+        },
+    })
+}
+
 fn one() -> u8 {
     1
 }
@@ -442,9 +473,25 @@ mod override_tests {
             ("no_such_thing".into(), "1".into()),
             ("grass".into(), "lots".into()),
         ]);
-        assert!(!o.msaa && o.shadows);
+        assert!(o.msaa == 0 && o.shadows);
         assert_eq!((o.shadow_quality, o.render_scale), (1, 0.8));
         // (the wrong kind of value leaves the setting as it was)
         assert_eq!(o.grass, s.grass);
+    }
+
+    #[test]
+    fn old_on_off_multisampling_still_reads() {
+        let read = |v: &str| -> u8 {
+            let mut j = serde_json::to_value(Settings::default()).unwrap();
+            j["msaa"] = serde_json::from_str(v).unwrap();
+            serde_json::from_value::<Settings>(j).unwrap().msaa
+        };
+        assert_eq!(
+            (read("true"), read("false"), read("2"), read("8")),
+            (4, 0, 2, 4)
+        );
+        let mut j = serde_json::to_value(Settings::default()).unwrap();
+        j.as_object_mut().unwrap().remove("msaa");
+        assert_eq!(serde_json::from_value::<Settings>(j).unwrap().msaa, 4);
     }
 }

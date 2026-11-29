@@ -247,12 +247,20 @@ pub fn video_page(ui: &mut Ui, s: &mut Settings, x: f32, y: f32, pw: f32) -> boo
     ui.toggle(t("Тіні", "Shadows"), &mut s.shadows, x0, row(1));
     ui.toggle(t("Текстури", "Textures"), &mut s.textures, col2, row(1));
     ui.toggle(t("Контури", "Outlines"), &mut s.outlines, x0, row(2));
-    ui.toggle(
-        t("Згладжування країв", "Anti-aliasing"),
-        &mut s.msaa,
-        col2,
-        row(2),
-    );
+    // (a click goes round: off, 2×, 4×)
+    let mut on = s.msaa > 0;
+    let label = match s.msaa {
+        0 => t("Згладжування країв", "Anti-aliasing").to_string(),
+        n => format!("{} {n}×", t("Згладжування країв", "Anti-aliasing")),
+    };
+    ui.toggle(&label, &mut on, col2, row(2));
+    if on != (s.msaa > 0) {
+        s.msaa = match s.msaa {
+            0 => 2,
+            2 => 4,
+            _ => 0,
+        };
+    }
 
     ui.toggle(
         t("Кольорокорекція", "Colour grading"),

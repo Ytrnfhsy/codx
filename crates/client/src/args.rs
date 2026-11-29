@@ -44,7 +44,7 @@ pub(crate) struct Args {
     /// (Measurements) a video preset for this run only: low, medium, high, ultra.
     pub(crate) video: Option<String>,
     /// (Measurements) single settings on top of the preset, `key=value` (as in
-    /// settings.json: `msaa=false`, `shadow_quality=1`, `render_scale=0.8`)
+    /// settings.json: `msaa=0`, `shadow_quality=1`, `render_scale=0.8`)
     pub(crate) set: Vec<(String, String)>,
     /// (smoke tests) hold the trigger down once alive
     pub(crate) hold_fire: bool,

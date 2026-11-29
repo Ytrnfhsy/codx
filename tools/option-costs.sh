@@ -13,7 +13,9 @@ COMMON="--no-sound --no-update --no-vsync --profile $SECS --video high"
 GAME="--host --seed 7 --auto"
 VARIANTS=(
     "high:"
-    "no-msaa:msaa=false"
+    "msaa-4:msaa=4"
+    "no-msaa:msaa=0"
+    "fxaa:msaa=0 fxaa=true"
     "no-shadows:shadows=false"
     "shadows-1:shadow_quality=1"
     "no-outlines:outlines=false"
@@ -26,9 +28,10 @@ VARIANTS=(
 run() { # scene variant args...
     local scene=$1 variant=$2
     shift 2
-    local name=${variant%%:*} set=${variant#*:}
+    local name=${variant%%:*} set=() kv
+    for kv in ${variant#*:}; do set+=(--set "$kv"); done
     echo "== $scene / $name"
-    "$BIN" $COMMON ${set:+--set $set} --profile-out "$OUT/$scene-$name.md" "$@"
+    "$BIN" $COMMON "${set[@]}" --profile-out "$OUT/$scene-$name.md" "$@"
 }
 for v in "${VARIANTS[@]}"; do run tdm "$v" $GAME --map depot --mode tdm --bots 9 --gun uar15; done
 for v in "${VARIANTS[@]}"; do run br-town "$v" $GAME --map island --mode br --bots 31 --team spec \

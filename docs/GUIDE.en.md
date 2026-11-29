@@ -919,7 +919,8 @@ and **bloom** (the sun, fire, flashes).
     50–70% helps old integrated graphics a lot;
   * **view distance** (50–100%): on big maps nearer fog, less ground and fewer houses in view;
   * **shadows** and their **quality** (a 1024 / 2048 / 4096 shadow map), **textures**, **cartoon
-    outlines** (off: half the triangles), **edge smoothing**;
+    outlines** (off: half the triangles), **edge smoothing** (off / 2× / 4×, a click goes
+    round; High takes 2×, Ultra 4×);
   * **effects** (smoke, dust, sparks: few / normal / many);
   * **fullscreen**, **vertical sync** and **FPS limit**.
 * **FPS stuck at 60?** That is vertical sync (vsync): frames are tied to the monitor's refresh

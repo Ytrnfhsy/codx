@@ -1059,7 +1059,7 @@ fn render_game(app: &mut App, g: &mut GameClient) -> (render::View, Vec<render::
         (screen_width() * scale).max(64.0) as u32,
         (screen_height() * scale).max(64.0) as u32,
     );
-    let samples = if settings.msaa { 4 } else { 1 };
+    let samples = settings.msaa.max(1) as i32;
     if low_res
         .as_ref()
         .map(|(t, s): &(RenderTarget, i32)| {
