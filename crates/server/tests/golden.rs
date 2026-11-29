@@ -185,6 +185,20 @@ impl Human {
 }
 
 fn play(map: MapId, mode: Mode, seed: u64, bots: usize, human: bool, secs: f32) -> u64 {
+    play_with(map, mode, seed, bots, human, secs, 1, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn play_with(
+    map: MapId,
+    mode: Mode,
+    seed: u64,
+    bots: usize,
+    human: bool,
+    secs: f32,
+    threads: usize,
+    everyone_watches: bool,
+) -> u64 {
     let dir = std::env::temp_dir().join(format!("tw-golden-{}-{seed}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut cfg = ServerConfig {
@@ -195,8 +209,10 @@ fn play(map: MapId, mode: Mode, seed: u64, bots: usize, human: bool, secs: f32) 
     };
     cfg.br.bots = bots;
     cfg.br.max_players = cfg.br.max_players.max(bots + 1);
+    cfg.threads = threads;
     let mut g = Game::new(cfg);
     g.rng = Rng::new(seed);
+    g.everyone_watches = everyone_watches;
     g.change_map(map, mode);
     let mut human = human.then(|| {
         let id = g
@@ -321,4 +337,12 @@ fn a_match_replays_exactly() {
     let a = play(MapId::Depot, Mode::Tdm, 5, 8, true, 20.0);
     let b = play(MapId::Depot, Mode::Tdm, 5, 8, true, 20.0);
     assert_eq!(a, b);
+}
+
+/// The visibility check shared out among threads gives the same game as on one.
+#[test]
+fn threads_do_not_change_the_game() {
+    let one = play_with(MapId::Island, Mode::Br, 0x7e, 23, true, 40.0, 1, true);
+    let four = play_with(MapId::Island, Mode::Br, 0x7e, 23, true, 40.0, 4, true);
+    assert_eq!(one, four);
 }

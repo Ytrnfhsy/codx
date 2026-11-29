@@ -181,6 +181,27 @@ pub fn series(name: &str) -> Vec<f32> {
     })
 }
 
+/// Every frame's numbers as CSV: a column per name, a row per frame.
+pub fn csv() -> String {
+    BOOK.with(|b| {
+        let b = b.borrow();
+        let mut out = String::from("frame");
+        for n in &b.order {
+            out.push(',');
+            out += &n.trim().replace(',', ";");
+        }
+        out.push('\n');
+        for f in 0..b.frames {
+            out += &f.to_string();
+            for (_, v) in &b.series {
+                out += &format!(",{:.3}", v.get(f).copied().unwrap_or(0.0));
+            }
+            out.push('\n');
+        }
+        out
+    })
+}
+
 /// A Markdown table of `lines` (times in ms, values as they are).
 pub fn table(lines: &[Line]) -> String {
     let mut out = String::from("| | mean | p50 | p99 | max |\n|---|---:|---:|---:|---:|\n");

@@ -8,6 +8,7 @@ mod character;
 mod clock;
 mod effects;
 mod game;
+mod gpu_timer;
 mod highlights;
 mod hud;
 mod killcam;
@@ -197,7 +198,12 @@ async fn amain(args: Args) {
     let mut fullscreen_now = app.settings.fullscreen;
     let mut profiling = app.args.profile.map(|secs| {
         let game = app.args.host || app.args.connect.is_some();
-        profile::ProfileRun::new(secs, app.args.profile_out.clone(), game)
+        profile::ProfileRun::new(
+            secs,
+            app.args.profile_out.clone(),
+            app.args.profile_csv.clone(),
+            game,
+        )
     });
     let mut last_shown = Instant::now();
     loop {
@@ -222,6 +228,7 @@ async fn amain(args: Args) {
         }
         let flow = match &mut screen {
             Screen::Menu => {
+                gpu_timer::begin("gpu: menu");
                 let _p = toon_shared::prof::scope("menu");
                 menu_frame(&mut app, &input).await
             }
@@ -334,6 +341,10 @@ async fn load(args: Args) -> App {
     // (measurements: the preset for this run only; the saved settings stay as they are)
     if let Some(p) = args.video.as_deref().and_then(settings::Preset::parse) {
         settings.apply_preset(p);
+        settings.read_only = true;
+    }
+    if !args.set.is_empty() {
+        settings = settings.with_overrides(&args.set);
         settings.read_only = true;
     }
     let audio = audio::Audio::load(settings.volume, !args.no_sound).await;
@@ -564,8 +575,12 @@ async fn menu_frame(app: &mut App, input: &FrameInput) -> Flow {
             show_mouse(true);
             *grabbed = false;
         }
-        draw_backdrop(backdrop, mats);
+        {
+            let _p = toon_shared::prof::scope("  menu: backdrop");
+            draw_backdrop(backdrop, mats);
+        }
         if menu.page == menu::Page::Lobby {
+            let _p = toon_shared::prof::scope("  menu: lobby podiums");
             render::draw_lobby_scene(
                 mats,
                 &lobby::cast(menu, settings),
@@ -586,7 +601,11 @@ async fn menu_frame(app: &mut App, input: &FrameInput) -> Flow {
             hot: false,
         };
         let running = server.as_ref().filter(|s| s.is_running()).map(|s| s.port);
-        match menu::draw_menu(&mut ui, menu, settings, running) {
+        let action = {
+            let _p = toon_shared::prof::scope("  menu: pages");
+            menu::draw_menu(&mut ui, menu, settings, running)
+        };
+        match action {
             Some(MenuAction::Matched { address }) => {
                 menu.error = None;
                 netclient::MATCHED.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -800,6 +819,7 @@ async fn game_frame(app: &mut App, input: &FrameInput, g: &mut GameClient) -> Fl
         g.update(input.dt, &app.settings, Some(&app.audio));
     }
     let (view, tags) = render_game(app, g);
+    gpu_timer::begin("gpu: hud");
     let _p = scope("hud");
     draw_game_hud(app, input, g, &chars_for_ui, &view, &tags)
 }
@@ -1109,14 +1129,17 @@ fn render_game(app: &mut App, g: &mut GameClient) -> (render::View, Vec<render::
         let target = low_res.as_ref().map(|l| l.0.clone());
         let view = render::make_view(g, settings, target.clone());
         let tags = {
+            gpu_timer::begin("gpu: world (and shadows)");
             let _p = toon_shared::prof::scope("world");
             render::render_world(g, mats, settings, &view)
         };
         {
+            gpu_timer::begin("gpu: viewmodel");
             let _p = toon_shared::prof::scope("viewmodel");
             render::render_viewmodel(g, mats, settings, target.clone());
         }
         set_default_camera();
+        gpu_timer::begin("gpu: screen pass (MSAA resolve, grade, FXAA, bloom)");
         let _post = toon_shared::prof::scope("screen pass (grade, FXAA, bloom)");
         if let Some(rt) = &target {
             clear_background(BLACK);

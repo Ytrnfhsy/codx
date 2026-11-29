@@ -14,6 +14,7 @@ const WARM_UP: f32 = 5.0;
 pub struct ProfileRun {
     secs: f32,
     out: String,
+    csv: Option<String>,
     /// Measuring a game (`--host` or `--connect`), not the menu.
     game: bool,
     on_screen_since: Option<Instant>,
@@ -21,11 +22,12 @@ pub struct ProfileRun {
 }
 
 impl ProfileRun {
-    pub fn new(secs: f32, out: Option<String>, game: bool) -> ProfileRun {
+    pub fn new(secs: f32, out: Option<String>, csv: Option<String>, game: bool) -> ProfileRun {
         prof::enable();
         ProfileRun {
             secs,
             out: out.unwrap_or_else(|| "profile.md".into()),
+            csv,
             game,
             on_screen_since: None,
             started: None,
@@ -35,6 +37,8 @@ impl ProfileRun {
     /// Once a frame, after it is shown: true once the measuring is over and the report
     /// written.
     pub fn frame(&mut self, in_game: bool, present_ms: f64, frame_ms: f64, s: &Settings) -> bool {
+        crate::gpu_timer::frame_end();
+        crate::gpu_timer::start();
         prof::time("present (swap, GPU, vsync)", present_ms);
         prof::time("frame", frame_ms);
         prof::frame_end();
@@ -50,6 +54,9 @@ impl ProfileRun {
                 false
             }
             Some(t) if t.elapsed().as_secs_f32() >= self.secs => {
+                if let Some(csv) = &self.csv {
+                    let _ = std::fs::write(csv, prof::csv());
+                }
                 let report = report(s);
                 match std::fs::write(&self.out, &report) {
                     Ok(()) => println!("profile written: {}", self.out),
@@ -82,6 +89,7 @@ fn report(s: &Settings) -> String {
         "# Client profile\n\n`toon-warfare {}`\n\n\
          {} × {} px, render scale {:.2}, shadows {} (quality {}), textures {}, outlines {}, \
          MSAA {}, FXAA {}, bloom {}, grass {}, effects {}, view distance {:.1}, vsync {}\n\n\
+         GPU timers: {}\n\n\
          {frames} frames: **{:.1} FPS on average ({mean:.2} ms), p99 {p99:.2} ms, \
          1% low {:.1} FPS ({worst_mean:.2} ms)**\n\n{}",
         args.join(" "),
@@ -99,6 +107,12 @@ fn report(s: &Settings) -> String {
         s.effects,
         s.view_distance,
         crate::VSYNC_AT_START.load(std::sync::atomic::Ordering::Relaxed),
+        if crate::gpu_timer::active() {
+            "yes (\"gpu: …\" rows; each part's drawing is sent to the card at its end, so the \
+             frame is a little slower than unmeasured)"
+        } else {
+            "not supported by this driver"
+        },
         fps(mean),
         fps(worst_mean),
         prof::table(&lines)

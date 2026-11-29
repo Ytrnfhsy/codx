@@ -233,6 +233,30 @@ impl Settings {
         s
     }
 
+    /// These settings with some changed by name, as in settings.json (`--set msaa=false`).
+    /// A value is read as JSON (true, 0.8, 2) or else taken as text; an unknown name or a
+    /// value of the wrong kind is reported and left out.
+    pub fn with_overrides(&self, set: &[(String, String)]) -> Settings {
+        let Ok(serde_json::Value::Object(mut map)) = serde_json::to_value(self) else {
+            return self.clone();
+        };
+        for (k, v) in set {
+            if !map.contains_key(k) {
+                eprintln!("--set: no setting `{k}`");
+                continue;
+            }
+            let v = serde_json::from_str(v).unwrap_or(serde_json::Value::String(v.clone()));
+            let old = map.insert(k.clone(), v);
+            if serde_json::from_value::<Settings>(serde_json::Value::Object(map.clone())).is_err() {
+                eprintln!("--set: `{k}` cannot be that");
+                if let Some(old) = old {
+                    map.insert(k.clone(), old);
+                }
+            }
+        }
+        serde_json::from_value(serde_json::Value::Object(map)).unwrap_or_else(|_| self.clone())
+    }
+
     pub fn save(&self) {
         if self.read_only {
             return;
@@ -401,4 +425,26 @@ fn yes() -> bool {
 
 fn one() -> u8 {
     1
+}
+
+#[cfg(test)]
+mod override_tests {
+    use super::*;
+
+    #[test]
+    fn single_settings_change_by_name() {
+        let mut s = Settings::default();
+        s.apply_preset(Preset::High);
+        let o = s.with_overrides(&[
+            ("msaa".into(), "false".into()),
+            ("shadow_quality".into(), "1".into()),
+            ("render_scale".into(), "0.8".into()),
+            ("no_such_thing".into(), "1".into()),
+            ("grass".into(), "lots".into()),
+        ]);
+        assert!(!o.msaa && o.shadows);
+        assert_eq!((o.shadow_quality, o.render_scale), (1, 0.8));
+        // (the wrong kind of value leaves the setting as it was)
+        assert_eq!(o.grass, s.grass);
+    }
 }

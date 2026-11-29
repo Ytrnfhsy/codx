@@ -740,6 +740,7 @@ An example: [`server.example.json`](../server.example.json). The main fields:
 | `public` | show the server on the game's public list (`null`: not asked yet) |
 | `master` | the public list's address (`https://master.pagani.com.ua`) |
 | `geoip` | the country by IP on the "Players" page (asked of ip-api.com: the players' addresses go to that service; `false` turns it off) |
+| `threads` | how many threads the enemy visibility check may use (1, the default, keeps it on one core; 0 takes one per core). In a battle royale with dozens of people it is the costliest part of the tick; more threads give the same answer sooner |
 | `require_same_version` | let in only players with the same game version as the server (`true`; see [Updates](#updates)) |
 | `data_dir` | where to keep `bans.json`, `br_stats.json` and `players.json` |
 | `tuning` | movement and every gun's settings (see [Gun physics](#gun-physics-and-fine-tuning)) |

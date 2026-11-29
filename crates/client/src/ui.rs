@@ -70,7 +70,7 @@ impl Fonts {
         bold.set_filter(FilterMode::Linear);
         let mut chars: Vec<char> = (32u8..127).map(|c| c as char).collect();
         chars.extend(
-            "АБВГҐДЕЄЖЗИІЇЙКЛМНОПРСТУФХЦЧШЩЬЮЯабвгґдеєжзиіїйклмнопрстуфхцчшщьюя'—·«»…×°☠✦★☆▮▄▁"
+            "АБВГҐДЕЄЖЗИІЇЙКЛМНОПРСТУФХЦЧШЩЬЮЯабвгґдеєжзиіїйклмнопрстуфхцчшщьюя'—·«»…×°☠✦★☆▮▄▁→"
                 .chars(),
         );
         // Grow each atlas while it is still empty (growing later re-packs every glyph, which is
@@ -78,15 +78,19 @@ impl Fonts {
         // packer and make every later growth cascade until the texture size overflows.
         regular.populate_font_cache(&['—'], 1000);
         bold.populate_font_cache(&['—'], 1000);
+        // (every size the game writes in: a glyph first met in the middle of a game is
+        // added to the atlas, which is then sent to the graphics card whole — a frame's
+        // hitch, like the medkit's [H] at 11 px the moment one lands in a battle royale)
         for size in [
-            12u16, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 28, 30, 34,
+            11u16, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 28, 30, 32, 34,
         ] {
             regular.populate_font_cache(&chars, size);
             bold.populate_font_cache(&chars, size);
         }
         // the few big headings only need their own letters
-        let big: [(u16, &str); 3] = [
+        let big: [(u16, &str); 4] = [
             (64, "TOON WARFARE"),
+            (40, "TOON WARFARE"),
             (48, "ПЕРЕМОГА!ПОРАЗКАМАТЧ ЗАВЕРШЕНОVICTORYDEFEATMATCH OVER"),
             (46, "0123456789"),
         ];
@@ -94,6 +98,22 @@ impl Fonts {
             let chars: Vec<char> = text.chars().collect();
             regular.populate_font_cache(&chars, size);
             bold.populate_font_cache(&chars, size);
+        }
+        // the atlases go to the graphics card the first time each font draws: draw an
+        // invisible letter with both now, not in the middle of a game (in a battle royale
+        // the first bold text is the medkit's count on landing: a 15 ms hitch)
+        for font in [&regular, &bold] {
+            draw_text_ex(
+                "a",
+                -100.0,
+                -100.0,
+                TextParams {
+                    font: Some(font),
+                    font_size: 12,
+                    color: Color::new(0.0, 0.0, 0.0, 0.0),
+                    ..Default::default()
+                },
+            );
         }
         Fonts { regular, bold }
     }

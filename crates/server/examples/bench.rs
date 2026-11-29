@@ -3,6 +3,7 @@
 //!
 //!   cargo run --release -p toon_server --example bench            # every scene
 //!   cargo run --release -p toon_server --example bench -- br64    # one of them
+//!   cargo run --release -p toon_server --example bench -- br64 --threads 4
 //!
 //! Scenes:
 //! * `br64` — a battle royale on the Island with 64 players, 180 s from the plane to the
@@ -57,7 +58,17 @@ const SCENES: [Scene; 2] = [
 ];
 
 fn main() {
-    let only: Vec<String> = std::env::args().skip(1).collect();
+    let mut only: Vec<String> = std::env::args().skip(1).collect();
+    // `--threads N`: the visibility check's threads (server.json's `threads`)
+    let threads = only
+        .iter()
+        .position(|a| a == "--threads")
+        .and_then(|i| {
+            let n = only.get(i + 1)?.parse().ok();
+            only.drain(i..(i + 2).min(only.len()));
+            n
+        })
+        .unwrap_or(1);
     println!("# Server benchmark\n");
     println!(
         "`cargo run --release -p toon_server --example bench {}`, {} {}\n",
@@ -67,7 +78,7 @@ fn main() {
     );
     for scene in SCENES.iter() {
         if only.is_empty() || only.iter().any(|o| o == scene.name) {
-            run(scene);
+            run(scene, threads);
         }
     }
     if let Some(peak) = peak_mb() {
@@ -75,7 +86,7 @@ fn main() {
     }
 }
 
-fn run(s: &Scene) {
+fn run(s: &Scene, threads: usize) {
     let dir = std::env::temp_dir().join(format!("tw-bench-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut cfg = ServerConfig {
@@ -91,6 +102,7 @@ fn run(s: &Scene) {
         cfg.bots = s.players - 1;
         cfg.max_players = s.players;
     }
+    cfg.threads = threads;
     let mut g = Game::new(cfg);
     g.rng = Rng::new(s.seed);
     g.everyone_watches = true;
@@ -219,8 +231,15 @@ fn run(s: &Scene) {
     let (frames, lines) = prof::lines();
     let tps = 1.0 / TICK_DT as f64;
     println!(
-        "## {} — {:?} on {:?}, {} players, {:.0} s ({} ticks), seed {:#x}\n",
-        s.name, s.mode, s.map, s.players, s.secs, frames, s.seed
+        "## {} — {:?} on {:?}, {} players, {:.0} s ({} ticks), seed {:#x}, {} thread(s)\n",
+        s.name,
+        s.mode,
+        s.map,
+        s.players,
+        s.secs,
+        frames,
+        s.seed,
+        g.threads()
     );
     println!(
         "Ran in {wall:.1} s ({:.0}× real time).\n",

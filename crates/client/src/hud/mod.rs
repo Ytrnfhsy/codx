@@ -16,6 +16,7 @@ use icons::*;
 use markers::*;
 pub use minimap::big_map_rect;
 use overlay::*;
+use toon_shared::prof;
 mod chat;
 mod icons;
 mod overlay;
@@ -217,6 +218,7 @@ impl GameClient {
             }
         }
 
+        let markers = prof::scope("  hud: markers, pings");
         if self.mode == Mode::Sab {
             self.draw_sab_markers(ui, view);
         }
@@ -225,8 +227,12 @@ impl GameClient {
             self.draw_pings(ui, view);
             self.draw_squad_world(ui, view);
         }
-        self.draw_squad_panel(ui);
-        self.draw_br_out(ui);
+        drop(markers);
+        {
+            let _p = prof::scope("  hud: squad, knocked out");
+            self.draw_squad_panel(ui);
+            self.draw_br_out(ui);
+        }
         if self.alive && self.body.swimming(&self.world) {
             let (w, h) = (screen_width(), screen_height());
             ui.centered(
@@ -314,12 +320,21 @@ impl GameClient {
         if self.alive {
             self.draw_pilot_hud(ui);
         }
-        self.draw_minimap(ui);
+        {
+            let _p = prof::scope("  hud: minimap");
+            self.draw_minimap(ui);
+        }
         self.draw_score_panel(ui);
-        self.draw_br_alerts(ui);
-        self.draw_br_inventory(ui);
-        self.draw_killfeed(ui);
-        self.draw_chat(ui);
+        {
+            let _p = prof::scope("  hud: battle royale panels");
+            self.draw_br_alerts(ui);
+            self.draw_br_inventory(ui);
+        }
+        {
+            let _p = prof::scope("  hud: kill feed, chat");
+            self.draw_killfeed(ui);
+            self.draw_chat(ui);
+        }
         if self.big_map && self.mode == Mode::Br && self.overlay == Overlay::None {
             self.draw_big_map(ui);
         }

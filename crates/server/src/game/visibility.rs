@@ -77,7 +77,8 @@ impl Game {
     /// through a wall, a floor or the ground. Bots read the world directly and need none.
     pub(super) fn update_visibility(&mut self) {
         let now = self.time;
-        let mut seen: Vec<(u8, u8)> = Vec::new();
+        // who checks this tick, from where (their eyes, and where their eyes will be)
+        let mut viewers: Vec<(&Player, [Vec3; 2])> = Vec::new();
         for v in self.players.iter().flatten() {
             if v.is_bot() && !self.everyone_watches || !v.team.is_playing() {
                 continue;
@@ -99,19 +100,55 @@ impl Game {
             } else {
                 eye
             };
-            for t in self.players.iter().flatten() {
-                if !self.hideable(v, t) || t.body.pos.distance(eye) > Self::SCOPE_RANGE + 50.0 {
-                    continue;
-                }
-                if Self::can_see(&self.world, [eye, ahead], t) {
-                    seen.push((v.id, t.id));
+            viewers.push((v, [eye, ahead]));
+        }
+        let look = |viewers: &[(&Player, [Vec3; 2])]| {
+            let mut seen: Vec<(u8, u8)> = Vec::new();
+            for (v, eyes) in viewers {
+                for t in self.players.iter().flatten() {
+                    if !self.hideable(v, t)
+                        || t.body.pos.distance(eyes[0]) > Self::SCOPE_RANGE + 50.0
+                    {
+                        continue;
+                    }
+                    if Self::can_see(&self.world, *eyes, t) {
+                        seen.push((v.id, t.id));
+                    }
                 }
             }
-        }
+            seen
+        };
+        // (`threads` in server.json: the viewers shared out among that many threads; the
+        // answer is the same, only sooner)
+        let threads = self.threads().min(viewers.len()).max(1);
+        let seen = if threads == 1 {
+            look(&viewers)
+        } else {
+            let per = viewers.len().div_ceil(threads);
+            std::thread::scope(|s| {
+                let parts: Vec<_> = viewers
+                    .chunks(per)
+                    .map(|part| s.spawn(move || look(part)))
+                    .collect();
+                parts
+                    .into_iter()
+                    .flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                    .collect::<Vec<_>>()
+            })
+        };
         for (v, t) in seen {
             if let Some(p) = self.pm(v) {
                 p.seen_at[t as usize] = now;
             }
+        }
+    }
+
+    /// How many threads the visibility check may use (`threads` in server.json, 0: one
+    /// per processor core).
+    pub fn threads(&self) -> usize {
+        match self.cfg.threads {
+            0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
+            n => n,
         }
     }
 

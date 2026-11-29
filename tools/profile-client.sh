@@ -13,7 +13,7 @@ GAME="--host --seed 7 --auto"
 scene() { # name args...
     local name=$1
     shift
-    for v in low high; do
+    for v in low medium high; do
         echo "== $name ($v)"
         "$BIN" $COMMON --video $v --profile-out "$OUT/$name-$v.md" "$@"
     done
