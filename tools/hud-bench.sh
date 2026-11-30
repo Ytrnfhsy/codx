@@ -3,7 +3,7 @@
 #   tools/hud-bench.sh OUT_DIR [BIN]
 # Scenes of 20 s each: a battle royale squad of four (markers, downed badges, arrows), the
 # same with squadmates' silhouettes turned on (BR_XRAY=1; a build that has the option) and a
-# full team deathmatch team (six allies' markers). Prints hud / world / frame from each
+# full team deathmatch team (six allies' names). Prints hud / world / frame from each
 # report (docs/PERF.md keeps the numbers).
 set -u
 OUT=${1:?usage: tools/hud-bench.sh OUT_DIR [BIN]}

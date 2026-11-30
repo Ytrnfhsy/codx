@@ -69,17 +69,19 @@ Modes:
   nobody is left on their feet the squad is out; the last squad wins. Bots in squads land
   together, keep close to the leader (a real player) and pick up the downed.
   **Seeing your own.** Every squadmate has their own colour, the same everywhere: you are
-  yellow, then blue, green, orange (in team modes, the team's colour). Over a squadmate in sight
-  there is a marker, an arrow in their colour, with the distance under it; the name shows only
-  when they are near the crosshair. The marker is HUD, so it shows through walls too. In team
-  deathmatch and Sabotage the arrow is smaller and the distance shows only beyond 15 m. Anyone
-  off the screen gets an arrow on its edge with the distance. A knocked-down squadmate: a notice
-  at the top, "<name> is down — 45 m", with its own sound (seen through a scope too), a red badge
-  over them ringed in their colour with the time left before they bleed out going round it
-  (green while being picked up), a red pulsing arrow on the screen's edge, their state and
-  seconds on the minimap and the squad panel; then "Being picked up: <name>" or "<name> is
-  lost". The settings have "Squadmates through walls (battle royale)": a squadmate's shape in
-  their colour behind walls (off by default; team modes have no silhouettes).
+  yellow, then blue, green, orange. Over a squadmate in sight there is a marker, an arrow in their
+  colour, with the distance under it; the name shows only when they are near the crosshair. The
+  marker is HUD, so it shows through walls too. Anyone off the screen gets an arrow on its edge
+  with the distance. A knocked-down squadmate: a notice at the top, "<name> is down — 45 m",
+  with its own sound (seen through a scope too), a red badge over them ringed in their colour
+  with the time left before they bleed out going round it (green while being picked up), a red
+  pulsing arrow on the screen's edge, their state and seconds on the minimap and the squad
+  panel; then "Being picked up: <name>" or "<name> is lost". The settings have "Squadmates
+  through walls (battle royale)": a squadmate's shape in their colour behind walls (off by
+  default). None of this is in team deathmatch and Sabotage: there an ally has only their name
+  over them in the team's colour, when they are really in sight (not through walls) and within
+  60 m (the font follows the screen's height); no arrows, distances or silhouettes, allies are
+  on the minimap only.
   Everybody lands with only a **knife** (left mouse button or `V`) and finds everything else.
   **Vehicles**: jeeps stand by every town and village and at the bases, boats on the lake and
   the river (`F`: get in / out). The first one in drives (`W`/`S`: throttle and brake,
