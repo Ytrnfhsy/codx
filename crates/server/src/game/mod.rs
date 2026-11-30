@@ -241,6 +241,8 @@ pub struct Game {
     /// (Benchmarks) bots count as players who watch: what they may see and the loot near
     /// them are worked out for them too, as for a server full of people.
     pub everyone_watches: bool,
+    /// (Testing, `bots passive on`) bots walk and do their jobs but never shoot or throw.
+    pub bots_passive: bool,
     pub next_housekeeping: f64,
     pub match_started: bool,
     /// Route searches bots may still make this tick.
@@ -340,6 +342,7 @@ impl Game {
             public: Default::default(),
             kicked: Vec::new(),
             everyone_watches: false,
+            bots_passive: false,
             next_housekeeping: 0.0,
             match_started: false,
             path_budget: 0,

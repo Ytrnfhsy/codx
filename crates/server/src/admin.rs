@@ -79,6 +79,9 @@ pub const HELP: &str = "Команди:
   give bomb [here|<id|ім'я>] — те саме; here — тому, хто ввів команду в грі
   drop [here|<id|ім'я>]      — скидання припасів приземлиться за 5 м перед гравцем (королівська битва)
   down <id|ім'я> [here|<id|ім'я>] — збити гравця (бота із загону) і покласти пораненим поруч
+  bring <id|ім'я> [метри]    — поставити гравця за N м (типово 3) перед тим, хто ввів команду
+  bots passive on|off        — боти ходять, але не стріляють і не кидають гранат
+  plant here                 — бомбу закладено на найближчій точці (Саботаж)
   tune [movement|weapons|<зброя>]           — показати параметри руху/зброї
   tune <шлях> <значення>     — змінити: tune movement.sprint_speed 8; tune negev.rpm 850
   tune reset [movement|<зброя>|all]         — повернути заводські значення
@@ -224,6 +227,85 @@ fn testing(g: &mut Game, caller: Option<u8>, line: &str) -> Option<String> {
                 Some(p) if p.downed => format!("{} поранений поруч", p.name),
                 _ => "Не вдалося збити (у загоні має стояти ще хтось)".into(),
             }
+        }
+        "bots"
+            if rest
+                .first()
+                .is_some_and(|w| w.eq_ignore_ascii_case("passive")) =>
+        {
+            g.bots_passive = match rest.get(1).map(|w| w.to_lowercase()).as_deref() {
+                Some("on") => true,
+                Some("off") => false,
+                _ => return Some("Використання: bots passive on|off".into()),
+            };
+            if g.bots_passive {
+                "Боти не стріляють і не кидають гранат".into()
+            } else {
+                "Боти знову б'ються".into()
+            }
+        }
+        "bring" => {
+            let Some(target) = rest.first() else {
+                return Some("Використання: bring <id|ім'я> [метри]".into());
+            };
+            let Some(v) = find_player(g, target) else {
+                return Some(format!("Гравця «{target}» не знайдено"));
+            };
+            let m: f32 = rest.get(1).and_then(|s| s.parse().ok()).unwrap_or(3.0);
+            let near = match who(g, None) {
+                Ok(id) => id,
+                Err(e) => return Some(e),
+            };
+            if g.mode == Mode::Br && g.p(v).is_some_and(|p| p.in_plane) {
+                g.br_jump(v);
+            }
+            let Some(at) = ahead(g, near, m.clamp(0.5, 200.0)) else {
+                return Some("Гравця не знайдено".into());
+            };
+            let floor = g
+                .world
+                .floor_below(at + glam::vec3(0.0, 1.5, 0.0), 30.0)
+                .unwrap_or(at.y);
+            let Some(p) = g.pm(v) else {
+                return Some("Гравця не знайдено".into());
+            };
+            p.body.pos = glam::vec3(at.x, floor, at.z);
+            p.body.vel = glam::Vec3::ZERO;
+            p.body.chute = toon_shared::physics::Chute::None;
+            format!("{} за {m:.0} м перед тобою", p.name)
+        }
+        "plant" if rest.first().is_none_or(|w| w.eq_ignore_ascii_case("here")) => {
+            if g.mode != Mode::Sab {
+                return Some("Бомба є лише в режимі Саботаж".into());
+            }
+            let near = match who(g, None) {
+                Ok(id) => id,
+                Err(e) => return Some(e),
+            };
+            let Some(at) = g.p(near).map(|p| p.body.pos) else {
+                return Some("Гравця не знайдено".into());
+            };
+            // the nearest site; planted by the other side
+            let site = if g.map.sites[0].distance(at) <= g.map.sites[1].distance(at) {
+                Team::Allies
+            } else {
+                Team::Axis
+            };
+            g.sab.carrier = None;
+            g.sab.plant = None;
+            g.sab.defuse = None;
+            g.sab.owner = Some(site.enemy());
+            g.sab.planted_at = Some(site);
+            g.sab.pos = g.map.sites[site.index()];
+            g.sab.explode_at = g.time + g.cfg.sab.bomb_timer as f64;
+            g.say(crate::game::Dest::All, || S2C::BombEvent {
+                text: toon_shared::lang::t("Бомбу закладено!", "The bomb is planted!").into(),
+            });
+            format!(
+                "Бомбу закладено на точці {} ({:.0} м)",
+                if site == Team::Allies { "A" } else { "B" },
+                g.sab.pos.distance(at)
+            )
         }
         "give" if rest.first().is_some_and(|w| w.eq_ignore_ascii_case("bomb")) => {
             let id = match who(g, rest.get(1)) {

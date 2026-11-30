@@ -717,3 +717,37 @@ fn give_bomb_here_gives_it_to_the_caller() {
     assert_eq!(g.sab.carrier, Some(me), "{reply}");
     assert!(toon_server::admin::exec_as(&mut g, None, "give bomb here").contains("лише з гри"));
 }
+
+#[test]
+fn testing_commands_plant_bring_and_passive_bots() {
+    use toon_server::admin::exec_as;
+    let (mut g, me) = setup(MapId::Depot, Mode::Sab);
+    for _ in 0..600 {
+        run(&mut g, 0.5);
+        if g.state == MatchState::Playing {
+            break;
+        }
+    }
+    g.pm(me).unwrap().alive = true;
+    // planted on the nearest site
+    let reply = exec_as(&mut g, Some(me), "plant here");
+    let site = g.sab.planted_at.expect(&reply);
+    assert_eq!(g.sab.pos, g.map.sites[site.index()]);
+    // a bot brought 3 m in front of us
+    let bot = g.players.iter().flatten().find(|p| p.is_bot()).unwrap().id;
+    exec_as(&mut g, Some(me), &format!("bring {bot} 3"));
+    let (a, b) = (g.p(me).unwrap().body.pos, g.p(bot).unwrap().body.pos);
+    assert!((glam::vec2(a.x, a.z) - glam::vec2(b.x, b.z)).length() < 3.2);
+    // passive bots: a minute of a match and not one shot
+    assert!(exec_as(&mut g, None, "bots passive on").contains("не стріляють"));
+    let mut shots = 0;
+    for _ in 0..(60.0 / toon_shared::consts::TICK_DT) as usize {
+        g.tick(toon_shared::consts::TICK_DT);
+        shots += g.shots.len();
+        g.shots.clear();
+        g.outbox.clear();
+    }
+    assert_eq!(shots, 0, "passive bots shot");
+    exec_as(&mut g, None, "bots passive off");
+    assert!(!g.bots_passive);
+}
