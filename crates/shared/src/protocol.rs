@@ -696,6 +696,10 @@ pub struct SquadMate {
     pub pos: V3,
     /// The marker they put on the map.
     pub marker: Option<[f32; 2]>,
+    /// Knocked down: seconds left before they bleed out (0 otherwise).
+    pub bleed_left: f32,
+    /// Knocked down and being picked up right now.
+    pub reviving: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
