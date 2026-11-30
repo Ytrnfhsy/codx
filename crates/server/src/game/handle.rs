@@ -6,6 +6,15 @@ impl Game {
     // ---------------------------------------------------------------- client messages
 
     pub fn handle(&mut self, id: u8, msg: C2S) {
+        // an attack (a shot, a knife, a throw) lets go of what the use key was held on
+        if matches!(
+            msg,
+            C2S::Fire { .. } | C2S::Melee | C2S::Grenade { .. } | C2S::Throw { .. }
+        ) {
+            if let Some(p) = self.pm(id) {
+                p.hold = None;
+            }
+        }
         match msg {
             C2S::Hello { .. } => {}
             C2S::JoinTeam(choice) => self.on_join_team(id, choice),

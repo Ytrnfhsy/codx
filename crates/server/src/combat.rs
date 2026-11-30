@@ -601,6 +601,8 @@ impl Game {
         }
         let dealt = amount.min(v.hp.max(0.0));
         v.hp -= amount;
+        // a hurt player lets go of what they held the use key on
+        v.hold = None;
         // knocked down: on the ground with a fresh pool of "bleeding" health
         if v.hp <= 0.0 && can_knock && cause != Cause::World {
             v.downed = true;

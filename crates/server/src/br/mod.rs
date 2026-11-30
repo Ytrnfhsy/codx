@@ -24,7 +24,7 @@ use toon_shared::inventory::{
 };
 use toon_shared::lang::t;
 use toon_shared::physics::{Body, Chute, Stance};
-use toon_shared::protocol::{flags, BrSnap, EntSnap, Item, ItemAction, LootKind, MatchState, S2C};
+use toon_shared::protocol::{BrSnap, EntSnap, Item, ItemAction, LootKind, MatchState, S2C};
 use toon_shared::tr;
 use toon_shared::weapons::{Cause, WeaponId};
 use toon_shared::{look_dir, yaw_of, Mode};

@@ -845,8 +845,41 @@ impl GameClient {
             self.net.send(C2S::Car(CarCmd::Exit));
             self.next_pickup = now + 0.6;
         }
+        // held things (a squadmate down, the bomb): the key going down starts the hold,
+        // coming up (or the thing out of reach) ends it; the server counts the time
+        let hold = if seated || !self.alive {
+            None
+        } else {
+            self.find_hold()
+        };
+        let use_down = key(Action::Use);
+        match self.holding {
+            None if use_down && binds::pressed(Action::Use) => {
+                if let Some(h) = hold {
+                    self.net.send(C2S::Interact {
+                        kind: h.kind,
+                        id: h.id,
+                        action: toon_shared::interact::Action::HoldStart,
+                    });
+                    self.holding = Some(h.target());
+                }
+            }
+            Some(h) if !use_down || hold.map(|t| t.target()) != Some(h) => {
+                self.net.send(C2S::Interact {
+                    kind: h.kind,
+                    id: h.id,
+                    action: toon_shared::interact::Action::HoldCancel,
+                });
+                self.holding = None;
+            }
+            _ => {}
+        }
         if let Some((ent, pick)) = self.pickup_target {
-            if pressed(Action::Use) && now >= self.next_pickup && !self.near_objective() {
+            if pressed(Action::Use)
+                && now >= self.next_pickup
+                && !self.near_objective()
+                && hold.is_none()
+            {
                 self.net.send(C2S::tap(kind_of(pick), ent));
                 // (the box's screen opens at once; the server's refusal closes it)
                 if pick == Pick::DeathBox {

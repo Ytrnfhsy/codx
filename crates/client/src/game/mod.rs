@@ -430,6 +430,8 @@ pub struct GameClient {
     /// Dropped weapon we can pick up right now.
     pub pickup_target: Option<(u16, Pick)>,
     next_pickup: f64,
+    /// What the use key is held on (`interact`: a revive, the bomb), since `HoldStart`.
+    pub holding: Option<toon_shared::interact::Target>,
     spawn_time: f64,
 }
 
@@ -748,6 +750,7 @@ impl GameClient {
             shadow: None,
             pickup_target: None,
             next_pickup: 0.0,
+            holding: None,
             spawn_time: -10.0,
         };
         if !w.motd.is_empty() {

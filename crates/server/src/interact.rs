@@ -8,14 +8,21 @@
 
 use crate::game::Game;
 use glam::Vec3;
-use toon_shared::interact::{Action, Interactable, Kind, Refusal};
+use toon_shared::interact::{Action, Interactable, Kind, Refusal, Target};
+use toon_shared::protocol::flags;
 use toon_shared::protocol::S2C;
+use toon_shared::Mode;
 
 impl Game {
     /// A client's `C2S::Interact`.
     pub fn interact(&mut self, id: u8, kind: Kind, thing: u16, action: Action) {
         // (a cancelled hold needs no answer)
         if action == Action::HoldCancel {
+            if let Some(p) = self.pm(id) {
+                if p.hold == Some(Target { kind, id: thing }) {
+                    p.hold = None;
+                }
+            }
             return;
         }
         // (each request casts a few rays: not more often than the budget allows)
@@ -45,9 +52,25 @@ impl Game {
         if !p.alive || p.downed || p.in_plane {
             return Err(Refusal::NotNow);
         }
-        // (held things wait for the next step: the hold messages)
-        if kind.held() || action != Action::Tap {
+        // a held thing only by holding, the rest only by a tap
+        if kind.held() != (action == Action::HoldStart) {
             return Err(Refusal::WrongAction);
+        }
+        if kind.held() {
+            let pos = self.held_pos(id, kind, thing)?;
+            let it = Interactable {
+                kind,
+                id: thing,
+                pos,
+            };
+            self.p(id)
+                .ok_or(Refusal::NotNow)?
+                .reacher()
+                .server_check(&self.world, &it)?;
+            if let Some(p) = self.pm(id) {
+                p.hold = Some(it.target());
+            }
+            return Ok(());
         }
         // in a seat the key gets out (`CarCmd::Exit`); nothing else is in reach
         if self.seat_of(id).is_some() {
@@ -88,6 +111,75 @@ impl Game {
         } else {
             Err(Refusal::Unavailable)
         }
+    }
+
+    /// Where a held thing is, if player `id` may hold the key on it now: a knocked-down
+    /// squadmate; the site the bomb they carry goes to; the bomb planted on their site.
+    fn held_pos(&self, id: u8, kind: Kind, thing: u16) -> Result<Vec3, Refusal> {
+        let me = self.p(id).ok_or(Refusal::NotNow)?;
+        match kind {
+            Kind::Revive => {
+                let v = self.p(thing as u8).ok_or(Refusal::Gone)?;
+                if thing > u8::MAX as u16 || v.id == id || !(v.alive && v.downed) {
+                    return Err(Refusal::Gone);
+                }
+                if me.squad == 0 || v.squad != me.squad {
+                    return Err(Refusal::Unavailable);
+                }
+                Ok(v.body.pos)
+            }
+            Kind::BombSite { defuse } if self.mode == Mode::Sab => {
+                let site = match thing {
+                    0 => toon_shared::Team::Allies,
+                    1 => toon_shared::Team::Axis,
+                    _ => return Err(Refusal::Gone),
+                };
+                if defuse {
+                    // the bomb lies planted on our own site
+                    if self.sab.planted_at != Some(site) || site != me.team {
+                        return Err(Refusal::Unavailable);
+                    }
+                    Ok(self.sab.pos)
+                } else {
+                    // we carry it, to the enemy's site
+                    if self.sab.carrier != Some(id) || site != me.team.enemy() {
+                        return Err(Refusal::Unavailable);
+                    }
+                    Ok(self.map.sites[site.index()])
+                }
+            }
+            _ => Err(Refusal::Unavailable),
+        }
+    }
+
+    /// Whether player `who` holds the use key on a held thing this tick: a person by a
+    /// hold they started on it that still reaches it (one that no longer reaches is let
+    /// go: they have to press again), a bot by its use key within `bot_reach` (bots move
+    /// onto holds in a later step).
+    pub fn holding(&mut self, who: u8, kind: Kind, thing: u16, pos: Vec3, bot_reach: f32) -> bool {
+        let Some(p) = self.p(who) else { return false };
+        if !p.alive || p.downed {
+            return false;
+        }
+        if p.is_bot() {
+            return p.flags & flags::USE != 0 && p.body.pos.distance(pos) < bot_reach;
+        }
+        let target = Target { kind, id: thing };
+        if p.hold != Some(target) {
+            return false;
+        }
+        let it = Interactable {
+            kind,
+            id: thing,
+            pos,
+        };
+        let ok = p.reacher().server_allows(&self.world, &it);
+        if !ok {
+            if let Some(p) = self.pm(who) {
+                p.hold = None;
+            }
+        }
+        ok
     }
 
     /// Where a thing is, if it is there.

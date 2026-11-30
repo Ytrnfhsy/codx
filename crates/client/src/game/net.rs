@@ -365,9 +365,13 @@ impl GameClient {
             // at once (the box's screen)
             S2C::InteractResult {
                 kind,
+                id,
                 refused: Some(why),
-                ..
             } => {
+                // a hold the server did not take: it is not held
+                if self.holding == Some(toon_shared::interact::Target { kind, id }) {
+                    self.holding = None;
+                }
                 if kind == toon_shared::interact::Kind::DeathBox
                     && self.overlay == Overlay::DeathBox
                 {

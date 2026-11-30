@@ -73,6 +73,9 @@ pub struct Player {
     pub marker: Option<[f32; 2]>,
     /// The death box they look into.
     pub open_box: Option<u16>,
+    /// What they hold the use key on (`interact`: a revive, the bomb), from `HoldStart`
+    /// until it is done, cancelled, or broken off (moved away, shot, hurt).
+    pub hold: Option<toon_shared::interact::Target>,
     /// Out of the battle royale: whom they watch (or a free camera), and who got them.
     pub spectating: Option<u8>,
     pub spec_free: bool,
@@ -280,6 +283,7 @@ impl Player {
             revive: 0.0,
             marker: None,
             open_box: None,
+            hold: None,
             spectating: None,
             spec_free: false,
             killed_by: None,

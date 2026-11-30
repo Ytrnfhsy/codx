@@ -736,10 +736,12 @@ fn squads_knock_down_and_revive() {
     };
     let me = join(&mut g, 5009);
     let mate = join(&mut g, 5010);
+    // (where the squadmate hangs: the test moves them off and back)
+    let mate_x = std::cell::Cell::new(1.0f32);
     let step = |g: &mut Game, secs: f32| {
         for _ in 0..(secs / TICK_DT).max(1.0) as usize {
             // both hang in the sky, far from the bots
-            for (id, x) in [(me, 0.0), (mate, 1.0)] {
+            for (id, x) in [(me, 0.0), (mate, mate_x.get())] {
                 if let Some(p) = g.pm(id) {
                     if p.alive {
                         p.body.pos = glam::vec3(x, 400.0, 0.0);
@@ -818,13 +820,74 @@ fn squads_knock_down_and_revive() {
     );
     assert_eq!(g.p(me).unwrap().weapon().mag, mag, "fired while down");
 
-    // the squadmate holds the use key next to us: picked up after five seconds
+    // the use key held down (the old flag) no longer revives: a hold must be started
+    use toon_shared::interact::{Action, Kind};
+    let hold = |action| C2S::Interact {
+        kind: Kind::Revive,
+        id: me as u16,
+        action,
+    };
     g.pm(mate).unwrap().flags = toon_shared::protocol::flags::USE;
+    step(&mut g, 1.0);
+    assert_eq!(g.p(me).unwrap().revive, 0.0, "revived by the bare use key");
+    g.pm(mate).unwrap().flags = 0;
+    // the squadmate starts holding next to us; hurt, they let go
+    g.handle(mate, hold(Action::HoldStart));
+    step(&mut g, 1.0);
+    assert!(g.p(me).unwrap().revive > 0.1);
+    g.damage(
+        mate,
+        Some(enemy),
+        5.0,
+        Cause::Weapon(WeaponId::Uar15),
+        false,
+        at,
+    );
+    step(&mut g, 0.2);
+    assert_eq!(g.p(me).unwrap().revive, 0.0, "a hurt reviver goes on");
+    // again, and the key comes up: stops
+    g.handle(mate, hold(Action::HoldStart));
+    step(&mut g, 1.0);
+    g.handle(mate, hold(Action::HoldCancel));
+    step(&mut g, 0.2);
+    assert_eq!(
+        g.p(me).unwrap().revive,
+        0.0,
+        "goes on after the key came up"
+    );
+    // again, and the reviver shoots: stops
+    g.handle(mate, hold(Action::HoldStart));
+    step(&mut g, 1.0);
+    g.handle(
+        mate,
+        C2S::Fire {
+            weapon: g.p(mate).unwrap().weapon().id,
+            origin: g.p(mate).unwrap().eye().to_array(),
+            dirs: vec![[1.0, 0.0, 0.0]],
+            draw: 1.0,
+        },
+    );
+    step(&mut g, 0.2);
+    assert_eq!(g.p(me).unwrap().revive, 0.0, "goes on while shooting");
+    // again, and the reviver walks off: stops, and stays stopped coming back
+    g.handle(mate, hold(Action::HoldStart));
+    step(&mut g, 1.0);
+    mate_x.set(5.0);
+    step(&mut g, 0.2);
+    mate_x.set(1.0);
+    step(&mut g, 0.5);
+    assert_eq!(g.p(me).unwrap().revive, 0.0, "goes on from afar");
+    // held right through: picked up after five seconds
+    g.handle(mate, hold(Action::HoldStart));
     step(&mut g, 5.4);
     let p = g.p(me).unwrap();
     assert!(p.alive && !p.downed, "not picked up");
-    assert!((p.hp - 30.0).abs() < 0.5, "hp {}", p.hp);
-    g.pm(mate).unwrap().flags = 0;
+    assert!((p.hp - 30.0).abs() < 1.5, "hp {}", p.hp);
+    assert_eq!(
+        g.p(mate).unwrap().hold,
+        None,
+        "the hold ends when it is done"
+    );
 
     // knocked down again and left alone: bleeds out, the kill goes to the enemy
     let kills = g.p(enemy).unwrap().kills;

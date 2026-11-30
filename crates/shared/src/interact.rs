@@ -184,7 +184,9 @@ impl Kind {
     pub fn cone(self) -> f32 {
         match self {
             Kind::Door { .. } => 0.9,
-            Kind::Seat { .. } | Kind::Revive | Kind::Bomb | Kind::BombSite { .. } => NEAR_CONE,
+            // (a squadmate on the ground, a site: in any direction one looks)
+            Kind::Revive | Kind::BombSite { .. } => std::f32::consts::PI,
+            Kind::Seat { .. } | Kind::Bomb => NEAR_CONE,
             _ => 0.55,
         }
     }
