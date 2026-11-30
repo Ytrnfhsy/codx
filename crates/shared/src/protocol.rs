@@ -98,8 +98,6 @@ pub enum C2S {
     Pong(u32),
     /// Give up spawn protection early (so you can fight).
     DropProtection,
-    /// Swap the current weapon for a dropped one (entity id).
-    PickUp(u16),
     Disconnect,
     /// The player's language, sent before `Hello` and again when it changes: the server
     /// writes its messages to them in it. (Last in the list, and separate from `Hello`, so
@@ -134,8 +132,6 @@ pub enum C2S {
     /// 2 = a free camera, 3 = back to watching. The server picks whom (squadmates only
     /// while the squad is still in).
     Spectate(u8),
-    /// Open or shut door `k` (standing next to it).
-    Door(u16),
     /// Ask for the server's leaderboards.
     Leaderboards,
     /// Battle royale: what the variable scope on gun `slot` magnifies now, tenths (for
@@ -153,6 +149,25 @@ pub enum C2S {
     /// Came with a squad from the main lobby (the same number for all of it): together in
     /// one squad, or on one team.
     PartyTag(u64),
+    /// The use key on a thing (`interact`): its kind and id (an entity, a door's number,
+    /// a squadmate, a site) and whether it is a tap or a hold starting or ending. The
+    /// server checks it and answers with `S2C::InteractResult`.
+    Interact {
+        kind: crate::interact::Kind,
+        id: u16,
+        action: crate::interact::Action,
+    },
+}
+
+impl C2S {
+    /// The use key tapped on a thing.
+    pub fn tap(kind: crate::interact::Kind, id: u16) -> C2S {
+        C2S::Interact {
+            kind,
+            id,
+            action: crate::interact::Action::Tap,
+        }
+    }
 }
 
 /// What a ping points at.
@@ -249,7 +264,6 @@ pub struct Gear {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BoxCmd {
-    Open(u16),
     /// Take thing `idx` (supplies first, then guns).
     Take(u16, u8),
     /// Take all the supplies.
@@ -259,7 +273,6 @@ pub enum BoxCmd {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CarCmd {
-    Enter(u16),
     Exit,
     /// The driver's controls: throttle and steering in -100..100, handbrake.
     Drive {
@@ -890,6 +903,12 @@ pub enum S2C {
     Tuning(Box<crate::tuning::Tuning>),
     /// Latency probe; the client answers with `C2S::Pong`.
     Ping(u32),
+    /// The answer to `C2S::Interact`: done (`refused` None) or why not.
+    InteractResult {
+        kind: crate::interact::Kind,
+        id: u16,
+        refused: Option<crate::interact::Refusal>,
+    },
 }
 
 /// What proves an admin command comes from somebody who knows the password.

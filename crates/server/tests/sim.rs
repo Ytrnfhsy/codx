@@ -268,12 +268,12 @@ fn dropped_weapons_can_be_picked_up_and_scavenged() {
 
     // too far away: nothing happens
     let mine = g.p(me).unwrap().weapon().id;
-    g.handle(me, C2S::PickUp(pk.id));
+    g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, pk.id));
     assert_eq!(g.p(me).unwrap().weapon().id, mine);
 
     // next to it: swap, and our old gun is dropped in its place
     g.pm(me).unwrap().body.pos = pk.pos + glam::vec3(0.8, 0.0, 0.0);
-    g.handle(me, C2S::PickUp(pk.id));
+    g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, pk.id));
     assert_eq!(g.p(me).unwrap().weapon().id, WeaponId::Negev);
     assert_eq!(g.snapshot_for(me).me.weapons[0], WeaponId::Negev);
     assert_eq!(g.pickups.len(), 1);

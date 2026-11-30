@@ -278,7 +278,7 @@ fn inventory_pick_up_heal_and_drop() {
             yaw: 0.0,
             expire: f64::INFINITY,
         });
-        g.handle(me, C2S::PickUp(id));
+        g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, id));
         let p = g.p(me).unwrap();
         assert_eq!(p.empty, 0b10, "the pistol is in the first slot");
         assert_eq!(p.weapons[0].id, WeaponId::Fort17);
@@ -302,7 +302,7 @@ fn inventory_pick_up_heal_and_drop() {
     step(&mut g, 1.0);
     assert_eq!(g.p(me).unwrap().inv.ammo(AmmoType::Sniper), 0);
     for e in [sniper, kits, vest] {
-        g.handle(me, C2S::PickUp(e));
+        g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, e));
     }
     let p = g.p(me).unwrap();
     assert_eq!(p.inv.ammo(AmmoType::Sniper), 10, "no sniper rifle needed");
@@ -313,15 +313,15 @@ fn inventory_pick_up_heal_and_drop() {
 
     // a backpack makes room for the third
     let bag = put(&mut g, LootKind::Backpack(1), 1);
-    g.handle(me, C2S::PickUp(bag));
-    g.handle(me, C2S::PickUp(kits));
+    g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, bag));
+    g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, kits));
     assert_eq!(g.p(me).unwrap().inv.medkits, 3);
 
     // sights: a 4× scope does not go on the pistol, so it waits in the backpack; once
     // there is a rifle it goes on from there; a red dot goes straight on the pistol
     use toon_shared::protocol::{Item, ItemAction};
     let scope = put(&mut g, LootKind::Sight(3), 1);
-    g.handle(me, C2S::PickUp(scope));
+    g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, scope));
     let p = g.p(me).unwrap();
     assert_eq!(p.inv.sights, [0, 0], "no gun takes it yet");
     assert_eq!(p.inv.spare_sights, [0, 0, 1, 0], "kept in the backpack");
@@ -343,7 +343,7 @@ fn inventory_pick_up_heal_and_drop() {
     );
     g.handle(me, C2S::Item(ItemAction::AttachSight { level: 3, slot: 1 }));
     let dot = put(&mut g, LootKind::Sight(1), 1);
-    g.handle(me, C2S::PickUp(dot));
+    g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, dot));
     let p = g.p(me).unwrap();
     assert_eq!(p.inv.sights, [1, 3]);
     assert_eq!(p.inv.spare_sights, [0; 4]);
@@ -368,7 +368,7 @@ fn inventory_pick_up_heal_and_drop() {
         vec![(LootKind::Ammo(AmmoType::Sniper), 4)]
     );
     let back = g.br.loot.last().unwrap().id;
-    g.handle(me, C2S::PickUp(back));
+    g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, back));
     assert_eq!(g.p(me).unwrap().inv.ammo(AmmoType::Sniper), 10);
 
     // the vest takes its share of a hit
@@ -421,7 +421,7 @@ fn inventory_pick_up_heal_and_drop() {
         .find(|pk| pk.w.id == WeaponId::Fort17 && pk.pos.distance(at) < 2.0)
         .map(|pk| pk.id)
         .expect("the pistol on the ground");
-    g.handle(me, C2S::PickUp(pistol));
+    g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, pistol));
     assert_eq!(
         g.p(me).unwrap().empty,
         0b01,
@@ -927,8 +927,14 @@ fn jeeps_drive_carry_and_blow_up() {
         };
         p.empty = 0b10;
     }
-    g.handle(me, C2S::Car(CarCmd::Enter(car_id)));
-    g.handle(friend, C2S::Car(CarCmd::Enter(car_id)));
+    g.handle(
+        me,
+        C2S::tap(toon_shared::interact::Kind::Seat { change: false }, car_id),
+    );
+    g.handle(
+        friend,
+        C2S::tap(toon_shared::interact::Kind::Seat { change: false }, car_id),
+    );
     assert_eq!(g.seat_of(me).map(|s| s.1), Some(0), "the first in drives");
     assert_eq!(g.seat_of(friend).map(|s| s.1), Some(1));
     // the driver cannot shoot, the passenger can
@@ -1194,7 +1200,7 @@ fn attachments_change_the_gun() {
     };
     for k in [MOD_EXTMAG, MOD_SUPPRESSOR, MOD_GRIP] {
         let e = put(&mut g, LootKind::Mod(k));
-        g.handle(me, C2S::PickUp(e));
+        g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, e));
     }
     assert_eq!(
         g.p(me).unwrap().inv.mods[0],
@@ -1223,7 +1229,7 @@ fn attachments_change_the_gun() {
     // a grip the pistol cannot take goes in the backpack
     let e = put(&mut g, LootKind::Mod(MOD_GRIP));
     g.pm(me).unwrap().slot = 1;
-    g.handle(me, C2S::PickUp(e));
+    g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, e));
     let p = g.p(me).unwrap();
     assert_eq!(p.inv.spare_mods[MOD_GRIP as usize - 1], 1);
     // everything off the rifle: the magazine's extra rounds go back in the bag
@@ -1598,7 +1604,10 @@ fn doors_open_shut_and_block() {
         "walked through a shut door"
     );
     // open it, then walk in
-    g.handle(me, C2S::Door(0));
+    g.handle(
+        me,
+        C2S::tap(toon_shared::interact::Kind::Door { open: false }, 0),
+    );
     assert!(g.world.door_open[0], "the door did not open");
     let mut b = toon_shared::physics::Body {
         pos: outside,
@@ -1615,16 +1624,25 @@ fn doors_open_shut_and_block() {
     // it cannot be shut on somebody standing in the doorway
     g.pm(me).unwrap().body.pos = glam::vec3(c.x, d.shut[0].y, c.z);
     g.time += 1.0;
-    g.handle(me, C2S::Door(0));
+    g.handle(
+        me,
+        C2S::tap(toon_shared::interact::Kind::Door { open: false }, 0),
+    );
     assert!(g.world.door_open[0], "shut on a body");
     // from outside it shuts; from far away nothing happens
     g.pm(me).unwrap().body.pos = outside;
     g.time += 1.0;
-    g.handle(me, C2S::Door(0));
+    g.handle(
+        me,
+        C2S::tap(toon_shared::interact::Kind::Door { open: false }, 0),
+    );
     assert!(!g.world.door_open[0]);
     g.pm(me).unwrap().body.pos = outside - inward * 10.0;
     g.time += 1.0;
-    g.handle(me, C2S::Door(0));
+    g.handle(
+        me,
+        C2S::tap(toon_shared::interact::Kind::Door { open: false }, 0),
+    );
     assert!(!g.world.door_open[0], "opened from 10 m away");
     // somebody inside, standing where it swings in: it opens out of the room instead
     let ob = g.world.door_box(0, 1).unwrap();
@@ -1632,7 +1650,10 @@ fn doors_open_shut_and_block() {
     let inside = glam::vec3(inside.x, d.shut[0].y, inside.z);
     g.pm(me).unwrap().body.pos = inside;
     g.time += 1.0;
-    g.handle(me, C2S::Door(0));
+    g.handle(
+        me,
+        C2S::tap(toon_shared::interact::Kind::Door { open: false }, 0),
+    );
     assert!(
         g.world.door_open[0],
         "could not open the door from beside its hinge"
@@ -1644,7 +1665,10 @@ fn doors_open_shut_and_block() {
         "the door swung through the one who opened it"
     );
     g.time += 1.0;
-    g.handle(me, C2S::Door(0));
+    g.handle(
+        me,
+        C2S::tap(toon_shared::interact::Kind::Door { open: false }, 0),
+    );
     assert!(!g.world.door_open[0]);
     g.time += 1.0;
     // a bot walking up to it opens it

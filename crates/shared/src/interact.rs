@@ -16,6 +16,7 @@
 use crate::lang::{prompt, Text};
 use crate::physics::World;
 use glam::{vec2, Vec3};
+use serde::{Deserialize, Serialize};
 
 /// Weapons and loot on the ground (the use key takes them).
 pub const PICKUP_REACH: f32 = 2.3;
@@ -59,7 +60,7 @@ pub const SITE_NEAR_MARGIN: f32 = 0.4;
 pub const LAG_SLACK: f32 = 0.5;
 
 /// What kind of thing the use key works on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Kind {
     /// A weapon lying on the ground (taken; with a full hand, swapped).
     Weapon,
@@ -79,6 +80,49 @@ pub enum Kind {
     Bomb,
     /// A bomb site: planting there (held), or defusing the bomb planted there (held).
     BombSite { defuse: bool },
+}
+
+/// What the player does with the use key on a thing (`C2S::Interact`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Action {
+    /// A press (things that are not `Kind::held`).
+    Tap,
+    /// The key goes down on a held thing: the server counts the time from here.
+    HoldStart,
+    /// The key came up (or the player turned away) before the time was up.
+    HoldCancel,
+}
+
+/// Why the server turned an interaction down (`S2C::InteractResult`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Refusal {
+    /// It is not there any more (somebody else took it first, it burned out…).
+    Gone,
+    /// Further than the reach and the lag margin.
+    TooFar,
+    /// A wall or the like between the hand and it.
+    Blocked,
+    /// Not in this state (knocked down, dead, in the plane, in a seat…).
+    NotNow,
+    /// Wanted held, was tapped (or the other way round).
+    WrongAction,
+    /// Taken already, no room, no free seat, too soon after the last time.
+    Unavailable,
+}
+
+impl Refusal {
+    /// What the player is told.
+    pub fn text(self) -> Text {
+        use crate::lang::refusal as r;
+        match self {
+            Refusal::Gone => r::GONE,
+            Refusal::TooFar => r::TOO_FAR,
+            Refusal::Blocked => r::BLOCKED,
+            Refusal::NotNow => r::NOT_NOW,
+            Refusal::WrongAction => r::WRONG_ACTION,
+            Refusal::Unavailable => r::UNAVAILABLE,
+        }
+    }
 }
 
 /// How a reach is measured.
@@ -225,7 +269,18 @@ impl Reacher {
     /// The server's check of what a client asks to use: near enough with `LAG_SLACK` on
     /// every limit, and reachable by hand (not through a wall).
     pub fn server_allows(&self, world: &World, it: &Interactable) -> bool {
-        self.within(it, LAG_SLACK) && self.sees(world, it)
+        self.server_check(world, it).is_ok()
+    }
+
+    /// `server_allows`, saying why not.
+    pub fn server_check(&self, world: &World, it: &Interactable) -> Result<(), Refusal> {
+        if !self.within(it, LAG_SLACK) {
+            Err(Refusal::TooFar)
+        } else if !self.sees(world, it) {
+            Err(Refusal::Blocked)
+        } else {
+            Ok(())
+        }
     }
 
     fn within(&self, it: &Interactable, slack: f32) -> bool {

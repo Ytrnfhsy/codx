@@ -105,7 +105,7 @@ fn random_msg(rng: &mut Rng, life: u16, seq: &mut u32) -> C2S {
         },
         15 => C2S::Pong(rng.next_u64() as u32),
         16 => C2S::DropProtection,
-        17 => C2S::PickUp(rng.below(65536) as u16),
+        17 => C2S::tap(toon_shared::interact::Kind::Weapon, rng.below(65536) as u16),
         _ => C2S::BrJump,
     }
 }
@@ -169,29 +169,58 @@ fn random_br_msg(rng: &mut Rng, g: &Game) -> C2S {
         },
         4 => C2S::Ready(rng.chance(0.5)),
         5 => C2S::Marker(rng.chance(0.8).then(|| [wild_f32(rng), wild_f32(rng)])),
-        6 => C2S::Car(CarCmd::Enter(any(rng, cars))),
+        6 => C2S::tap(
+            toon_shared::interact::Kind::Seat { change: false },
+            any(rng, cars),
+        ),
         7 => C2S::Car(CarCmd::Exit),
         8 => C2S::Car(CarCmd::Drive {
             throttle: rng.below(256) as u8 as i8,
             steer: rng.below(256) as u8 as i8,
             brake: rng.chance(0.3),
         }),
-        9 => C2S::Box(BoxCmd::Open(any(rng, boxes))),
+        9 => C2S::tap(toon_shared::interact::Kind::DeathBox, any(rng, boxes)),
         10 => C2S::Box(BoxCmd::Take(any(rng, boxes), rng.below(256) as u8)),
         11 => C2S::Box(BoxCmd::TakeAll(any(rng, boxes))),
         12 => C2S::Box(BoxCmd::Close),
         13 => C2S::Spectate(small(rng)),
-        14 => C2S::Door(if rng.chance(0.7) {
-            rng.below(g.world.doors.len().max(1)) as u16
-        } else {
-            rng.below(65536) as u16
-        }),
+        // the use key on anything: every kind and action, near or random ids
+        14 => {
+            use toon_shared::interact::{Action, Kind};
+            let kinds = [
+                Kind::Weapon,
+                Kind::Loot,
+                Kind::DeathBox,
+                Kind::SupplyDrop,
+                Kind::Door {
+                    open: rng.chance(0.5),
+                },
+                Kind::Seat {
+                    change: rng.chance(0.5),
+                },
+                Kind::Revive,
+                Kind::Bomb,
+                Kind::BombSite {
+                    defuse: rng.chance(0.5),
+                },
+            ];
+            let actions = [Action::Tap, Action::HoldStart, Action::HoldCancel];
+            C2S::Interact {
+                kind: kinds[rng.below(kinds.len())],
+                id: if rng.chance(0.7) {
+                    rng.below(g.world.doors.len().max(1)) as u16
+                } else {
+                    rng.below(65536) as u16
+                },
+                action: actions[rng.below(actions.len())],
+            }
+        }
         15 => C2S::SetSkin(rng.below(256) as u8),
         20 => C2S::ScopeZoom {
             slot: small(rng),
             zoom: rng.below(256) as u8,
         },
-        16 => C2S::PickUp(any(rng, loot)),
+        16 => C2S::tap(toon_shared::interact::Kind::Loot, any(rng, loot)),
         17 => C2S::Item(ItemAction::AttachSight {
             level: small(rng),
             slot: small(rng),

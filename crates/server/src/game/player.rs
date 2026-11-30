@@ -112,6 +112,8 @@ pub struct Player {
     pub(super) kicking: bool,
     /// Backpack actions left (refills; nobody needs to drop things a hundred times a second).
     pub item_budget: f32,
+    /// Use-key presses (`interact`) it may still make now.
+    pub use_budget: f32,
     /// Battle royale: still riding the plane.
     pub in_plane: bool,
     /// Battle royale: everything carried besides the guns.
@@ -305,6 +307,7 @@ impl Player {
             kicking: false,
             fall_life: 0,
             item_budget: ITEM_BUDGET_MAX,
+            use_budget: USE_BUDGET_MAX,
             in_plane: false,
             inv: Default::default(),
             ammo_seen: [0; 2],

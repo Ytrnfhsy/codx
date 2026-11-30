@@ -100,6 +100,18 @@ pub mod prompt {
     pub const HOLD: Text = ("утримуй", "hold");
 }
 
+/// Why the server turned an interaction down (`interact::Refusal`).
+pub mod refusal {
+    use super::Text;
+
+    pub const GONE: Text = ("Цього вже немає", "It is gone");
+    pub const TOO_FAR: Text = ("Задалеко", "Too far");
+    pub const BLOCKED: Text = ("Не дотягнутися", "Cannot reach it");
+    pub const NOT_NOW: Text = ("Не зараз", "Not now");
+    pub const WRONG_ACTION: Text = ("Утримуй клавішу", "Hold the key");
+    pub const UNAVAILABLE: Text = ("Не вийшло", "Cannot do that");
+}
+
 /// `format!` in the current language: `tr!("{n} вбивств", "{n} kills")`.
 #[macro_export]
 macro_rules! tr {

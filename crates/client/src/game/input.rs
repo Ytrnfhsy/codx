@@ -847,15 +847,11 @@ impl GameClient {
         }
         if let Some((ent, pick)) = self.pickup_target {
             if pressed(Action::Use) && now >= self.next_pickup && !self.near_objective() {
-                match pick {
-                    Pick::Car(_) => self.net.send(C2S::Car(CarCmd::Enter(ent))),
-                    Pick::Door(_) => self.net.send(C2S::Door(ent)),
-                    Pick::DeathBox => {
-                        self.net.send(C2S::Box(BoxCmd::Open(ent)));
-                        self.overlay = Overlay::DeathBox;
-                        self.inventory_opened = now;
-                    }
-                    _ => self.net.send(C2S::PickUp(ent)),
+                self.net.send(C2S::tap(kind_of(pick), ent));
+                // (the box's screen opens at once; the server's refusal closes it)
+                if pick == Pick::DeathBox {
+                    self.overlay = Overlay::DeathBox;
+                    self.inventory_opened = now;
                 }
                 self.next_pickup = now + 0.6;
             }

@@ -361,6 +361,21 @@ impl GameClient {
                 self.push_chat(line, color);
             }
             S2C::Center { text, secs } => self.center_msg(text, secs as f64, crate::ui::TEXT),
+            // the server turned the use key down: say why, and take back what was shown
+            // at once (the box's screen)
+            S2C::InteractResult {
+                kind,
+                refused: Some(why),
+                ..
+            } => {
+                if kind == toon_shared::interact::Kind::DeathBox
+                    && self.overlay == Overlay::DeathBox
+                {
+                    self.overlay = Overlay::None;
+                }
+                self.center_msg(toon_shared::lang::pick(why.text()), 1.2, crate::ui::TEXT);
+            }
+            S2C::InteractResult { .. } => {}
             S2C::StreakReady(k) => {
                 self.center_msg(
                     tr!(
