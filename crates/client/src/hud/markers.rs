@@ -211,34 +211,6 @@ impl GameClient {
             }
             return;
         }
-        // a squadmate down right next to us
-        if self.alive {
-            if let Some(m) = br.squad.iter().find(|m| {
-                m.id != self.my_id
-                    && m.alive
-                    && m.downed
-                    && Vec3::from_array(m.pos).distance(self.body.pos) < 2.0
-            }) {
-                ui.centered(
-                    &tr!(
-                        "Тримай {} — підняти {}",
-                        "Hold {} — pick up {}",
-                        key(Action::Use),
-                        m.name
-                    ),
-                    w / 2.0,
-                    h * 0.62,
-                    20,
-                    GOOD,
-                );
-                if self.me.progress > 0.0 {
-                    let bw = 220.0;
-                    let (bx, by) = ((w - bw) / 2.0, h * 0.62 + 12.0);
-                    soft_rect(bx, by, bw, 8.0, Color::new(0.0, 0.0, 0.0, 0.6));
-                    draw_rectangle(bx, by, bw * self.me.progress.clamp(0.0, 1.0), 8.0, GOOD);
-                }
-            }
-        }
     }
 
     pub(super) fn draw_sab_markers(&self, ui: &Ui, view: &View) {
@@ -319,72 +291,23 @@ impl GameClient {
                 BAD,
             );
         }
-        // plant / defuse hints & progress
+        // (holding the key on a site or the bomb: the use hint shows it, `draw_use_hint`)
         let (w, h) = (screen_width(), screen_height());
-        if self.me.progress > 0.0 {
-            let bw = 300.0;
-            soft_rect(
-                w / 2.0 - bw / 2.0 - 3.0,
-                h * 0.7 - 3.0,
-                bw + 6.0,
-                22.0,
-                Color::new(0.0, 0.0, 0.0, 0.7),
-            );
-            draw_rectangle(
-                w / 2.0 - bw / 2.0,
-                h * 0.7,
-                bw * self.me.progress,
-                16.0,
+        if self.alive
+            && self.me.progress <= 0.0
+            && self.hold_target.is_none()
+            && b.carrier == Some(self.my_id)
+        {
+            ui.centered(
+                t(
+                    "У тебе бомба — неси її на ворожу точку!",
+                    "You have the bomb — take it to the enemy site!",
+                ),
+                w / 2.0,
+                h - 150.0,
+                18,
                 ACCENT,
             );
-            let label = if b.planted_at.is_some() {
-                t("Знешкодження…", "Defusing…")
-            } else {
-                t("Закладання…", "Planting…")
-            };
-            ui.centered(label, w / 2.0, h * 0.7 - 10.0, 18, TEXT);
-        } else if self.alive {
-            let carrying = b.carrier == Some(self.my_id);
-            let enemy_site = self.map.sites[me.enemy().index()];
-            if carrying && self.body.pos.distance(enemy_site) < toon_shared::interact::SITE_REACH {
-                ui.centered(
-                    &tr!(
-                        "Тримай {}, щоб закласти бомбу",
-                        "Hold {} to plant the bomb",
-                        key(Action::Use)
-                    ),
-                    w / 2.0,
-                    h * 0.7,
-                    22,
-                    ACCENT,
-                );
-            } else if b.planted_at == Some(me)
-                && self.body.pos.distance(Vec3::from_array(b.pos))
-                    < toon_shared::interact::DEFUSE_REACH
-            {
-                ui.centered(
-                    &tr!(
-                        "Тримай {}, щоб знешкодити бомбу",
-                        "Hold {} to defuse the bomb",
-                        key(Action::Use)
-                    ),
-                    w / 2.0,
-                    h * 0.7,
-                    22,
-                    ACCENT,
-                );
-            } else if carrying {
-                ui.centered(
-                    t(
-                        "У тебе бомба — неси її на ворожу точку!",
-                        "You have the bomb — take it to the enemy site!",
-                    ),
-                    w / 2.0,
-                    h - 150.0,
-                    18,
-                    ACCENT,
-                );
-            }
         }
     }
 }
