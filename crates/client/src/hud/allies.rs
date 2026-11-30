@@ -11,6 +11,7 @@ use toon_shared::lang::{pick as pick_text, squad as words};
 
 /// An ally as the HUD draws them.
 pub(super) struct Ally {
+    pub id: u8,
     pub name: String,
     pub feet: Vec3,
     pub color: Color,
@@ -35,6 +36,7 @@ impl GameClient {
                     .iter()
                     .filter(|m| m.id != self.my_id && m.alive)
                     .map(|m| Ally {
+                        id: m.id,
                         name: m.name.clone(),
                         feet: self
                             .remotes
@@ -62,6 +64,7 @@ impl GameClient {
             .iter()
             .filter(|(id, r)| **id != self.my_id && r.alive && r.team == self.team)
             .map(|(id, r)| Ally {
+                id: *id,
                 name: self.name_of(*id).unwrap_or("?").to_string(),
                 feet: r.pos,
                 color: self.tcol(self.team),
@@ -135,6 +138,12 @@ impl GameClient {
         if let Some((left, most)) = a.bleed {
             let col = if a.reviving { GOOD } else { WHITE };
             draw_ring_part(p, r + 8.0 * s, 3.0 * s, (left / most).clamp(0.0, 1.0), col);
+            // (within reach the use hint says it all under the crosshair)
+            if self.hold_target.is_some_and(|h| {
+                h.kind == toon_shared::interact::Kind::Revive && h.id == a.id as u16
+            }) {
+                return;
+            }
             let size = (14.0 * s).max(12.0) as u16;
             let label = if a.reviving {
                 format!("{} · {}", a.name, pick_text(words::BEING_REVIVED))

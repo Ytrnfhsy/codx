@@ -488,15 +488,35 @@ impl GameClient {
             let c = self.mate_color(m.id);
             soft_rect(x, y, 190.0, 30.0, Color::new(0.0, 0.0, 0.0, 0.45));
             draw_rectangle(x, y, 5.0, 30.0, c);
-            // (the status on the right: the name gets what room is left)
-            let status_w = if m.downed {
-                92.0
+            // the status on the right (down: the seconds left, or being picked up; out),
+            // the name in what room is left
+            let status: Option<(String, Color)> = if m.downed {
+                Some(if m.reviving {
+                    (
+                        toon_shared::lang::pick(toon_shared::lang::squad::BEING_REVIVED)
+                            .to_string(),
+                        GOOD,
+                    )
+                } else {
+                    (
+                        format!(
+                            "{} {:.0} {}",
+                            toon_shared::lang::pick(toon_shared::lang::squad::DOWN_SHORT),
+                            m.bleed_left,
+                            t("с", "s")
+                        ),
+                        BAD,
+                    )
+                })
             } else if !m.alive {
-                46.0
+                Some((t("вибув", "out").to_string(), MUTED))
             } else {
-                0.0
+                None
             };
-            let name = ui.fit(&m.name, 14, false, 168.0 - status_w);
+            let status_w = status
+                .as_ref()
+                .map_or(0.0, |(s, _)| ui.width(s, 12, false) + 8.0);
+            let name = ui.fit(&m.name, 14, false, 170.0 - status_w);
             ui.text(
                 &name,
                 x + 12.0,
@@ -519,29 +539,9 @@ impl GameClient {
                 Color::new(0.0, 0.0, 0.0, 0.5),
             );
             draw_rectangle(x + 12.0, y + 20.0, 168.0 * frac.clamp(0.0, 1.0), 5.0, col);
-            if m.downed {
-                // down: how long they have left, or that they are being picked up
-                let (label, col) = if m.reviving {
-                    (
-                        toon_shared::lang::pick(toon_shared::lang::squad::BEING_REVIVED)
-                            .to_string(),
-                        GOOD,
-                    )
-                } else {
-                    (
-                        format!(
-                            "{} {:.0} {}",
-                            toon_shared::lang::pick(toon_shared::lang::squad::DOWN_SHORT),
-                            m.bleed_left,
-                            t("с", "s")
-                        ),
-                        BAD,
-                    )
-                };
+            if let Some((label, c)) = status {
                 let tw = ui.width(&label, 12, false);
-                ui.text(&label, x + 184.0 - tw, y + 14.0, 12, col);
-            } else if !m.alive {
-                ui.text(t("вибув", "out"), x + 140.0, y + 14.0, 12, MUTED);
+                ui.text(&label, x + 184.0 - tw, y + 14.0, 12, c);
             }
             y += 34.0;
         }

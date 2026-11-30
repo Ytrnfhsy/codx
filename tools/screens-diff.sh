@@ -23,6 +23,8 @@ bad=0
 for f in "$A"/*.png; do
     n=$(basename "$f" .png)
     if [ ! -f "$B/$n.png" ]; then echo "$n: missing"; bad=1; continue; fi
+    # (live players in real time: for the eyes, not compared)
+    case $n in look_*) echo "$n: not compared (look at it)"; continue ;; esac
     m=$(mask "$n")
     if [ -n "$m" ]; then
         convert "$f" -fill black -draw "$m" "$D/$n.a.png"

@@ -37,6 +37,14 @@ shot sniper_scope 9 --host --map depot --mode tdm --bots 0 --seed 7 --auto --gun
 shot tdm_fire 9 --host --map depot --mode tdm --bots 0 --seed 7 --auto --gun uar15 --hold-fire --pitch 0.2
 shot esc_menu 8 --host --map depot --mode tdm --bots 0 --seed 7 --auto --open-menu
 shot br_inventory 8 --host --map island --mode br --bots 0 --seed 7 --auto --open-inventory
+# allies and scopes (players move in real time: look at these, screens-diff skips look_*)
+R="--rcon t"
+shot look_mate_wall 12 --host --map depot --mode tdm --bots 5 --seed 7 --auto $R --exec "bots passive on; bring mate 12"
+shot look_mate_down_behind 16 --host --map island --mode br --bots 3 --squad 2 --seed 7 --auto --br-jump $R --exec "bots passive on; land; down mate; bring mate -6"
+shot look_mate_down_front 16 --host --map island --mode br --bots 3 --squad 2 --seed 7 --auto --br-jump --pitch -0.9 $R --exec "bots passive on; land; down mate; bring mate 4"
+for s in 2 3 4; do
+    shot look_sight_$s 14 --host --map island --mode br --bots 1 --seed 7 --auto --br-jump --ads $R --exec "bots passive on; land; give gun scarh; give sight $s"
+done
 [ -n "${XPID:-}" ] && kill "$XPID"
 rm -rf "$WORK"
 ls "$OUT"

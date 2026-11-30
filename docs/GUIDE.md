@@ -843,6 +843,11 @@ sudo systemctl restart toon-server
 | `bring <id\|ім'я> [метри]` | поставити гравця за N м (типово 3) перед вами |
 | `bots passive on\|off` | боти ходять, але не стріляють і не кидають гранат |
 | `plant here` | бомбу закладено на найближчій до вас точці (Саботаж) — перевірити знешкодження |
+| `give gun <зброя>` / `give sight <0..4>` | зброю в руки / приціл на неї (королівська битва) |
+| `land` | на суху землю під собою (з літака одразу) |
+| `bring mate [метри]`, `down mate` | `mate` — ваш перший напарник; мінус метрів — позаду |
+
+Кілька команд — через `;`: `/rcon bots passive on; land; give gun scarh; give sight 3`.
 | `boom <x> <y> <z> [радіус]` або `boom <гравець> [відстань] [радіус]` | вибух у точці чи перед гравцем — перевірити, як ламаються речі |
 | `set <ключ> <значення>` | `scorelimit`, `timelimit`, `sabtime`, `rounds`, `bombtimer`, `planttime`, `defusetime`, `ff`, `autobalance`, `maxplayers`, `password`, `name`, `motd`, `botskill`, `postmatch` |
 | `save` | зберегти поточні налаштування в конфіг |

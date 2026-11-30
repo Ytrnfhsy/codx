@@ -899,6 +899,11 @@ Three ways, all with the same commands:
 | `bring <id\|name> [metres]` | put a player N m (3 by default) in front of you |
 | `bots passive on\|off` | bots walk about but never shoot or throw |
 | `plant here` | the bomb is planted on the site nearest you (Sabotage), to try defusing |
+| `give gun <gun>` / `give sight <0..4>` | a gun in your hand / a sight on it (battle royale) |
+| `land` | onto dry ground below you (straight out of the plane) |
+| `bring mate [metres]`, `down mate` | `mate` is your first squadmate; negative metres: behind |
+
+Several commands at once, with `;`: `/rcon bots passive on; land; give gun scarh; give sight 3`.
 | `boom <x> <y> <z> [radius]` or `boom <player> [distance] [radius]` | an explosion at a point or in front of a player, to try how things break |
 | `set <key> <value>` | `scorelimit`, `timelimit`, `sabtime`, `rounds`, `bombtimer`, `planttime`, `defusetime`, `ff`, `autobalance`, `maxplayers`, `brmaxplayers`, `password`, `name`, `motd`, `botskill`, `spawnprotect`, `postmatch`, `bleedtime`, `revivetime`, `revivehp` |
 | `save` | save the current settings into the config |

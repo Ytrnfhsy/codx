@@ -79,7 +79,7 @@ pub const HELP: &str = "Команди:
   give bomb [here|<id|ім'я>] — те саме; here — тому, хто ввів команду в грі
   drop [here|<id|ім'я>]      — скидання припасів приземлиться за 5 м перед гравцем (королівська битва)
   down <id|ім'я|mate> [here|<id|ім'я>] — збити гравця (бота із загону; mate — першого напарника) і покласти пораненим поруч
-  bring <id|ім'я|mate> [метри] — поставити гравця (mate — свого напарника) за N м (типово 3) перед тим, хто ввів команду
+  bring <id|ім'я|mate> [метри] — поставити гравця (mate — свого напарника) за N м (типово 3) перед тим, хто ввів команду (мінус — позаду)
   bots passive on|off        — боти ходять, але не стріляють і не кидають гранат
   plant here                 — бомбу закладено на найближчій точці (Саботаж)
   give gun <зброя> [here|<id|ім'я>] — зброю в руки, з набоями
@@ -264,7 +264,9 @@ fn testing(g: &mut Game, caller: Option<u8>, line: &str) -> Option<String> {
             if g.mode == Mode::Br && g.p(v).is_some_and(|p| p.in_plane) {
                 g.br_jump(v);
             }
-            let Some(at) = ahead(g, near, m.clamp(0.5, 200.0)) else {
+            // (a negative distance: behind)
+            let m = m.clamp(-200.0, 200.0);
+            let Some(at) = ahead(g, near, if m.abs() < 0.5 { 0.5 } else { m }) else {
                 return Some("Гравця не знайдено".into());
             };
             let floor = g
@@ -277,7 +279,16 @@ fn testing(g: &mut Game, caller: Option<u8>, line: &str) -> Option<String> {
             p.body.pos = glam::vec3(at.x, floor, at.z);
             p.body.vel = glam::Vec3::ZERO;
             p.body.chute = toon_shared::physics::Chute::None;
-            format!("{} за {m:.0} м перед тобою", p.name)
+            format!(
+                "{} за {:.0} м {}",
+                p.name,
+                m.abs(),
+                if m < 0.0 {
+                    "позаду"
+                } else {
+                    "перед тобою"
+                }
+            )
         }
         "plant" if rest.first().is_none_or(|w| w.eq_ignore_ascii_case("here")) => {
             if g.mode != Mode::Sab {
