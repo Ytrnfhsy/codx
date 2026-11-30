@@ -99,6 +99,13 @@ pub struct Settings {
     /// Average mouse movement over two frames: removes the stair-stepping you get when the
     /// mouse reports at a different rate than the game draws frames.
     pub mouse_smoothing: bool,
+    /// A gun on the ground that would replace one in hand: the use key held this long (s)
+    /// swaps it, a shorter tap does not (so passing by does not drop your gun).
+    #[serde(default = "hold_to_swap")]
+    pub swap_hold: f32,
+    /// The old way: a tap swaps at once.
+    #[serde(default)]
+    pub instant_swap: bool,
     pub show_fps: bool,
     pub fullscreen: bool,
     /// Draw cartoon outlines on characters (slightly slower).
@@ -185,6 +192,8 @@ impl Settings {
             volume: 0.7,
             invert_y: false,
             mouse_smoothing: true,
+            swap_hold: 0.25,
+            instant_swap: false,
             show_fps: true,
             fullscreen: false,
             outlines: true,
@@ -443,6 +452,10 @@ impl Settings {
 
 fn yes() -> bool {
     true
+}
+
+fn hold_to_swap() -> f32 {
+    0.25
 }
 
 fn four() -> u8 {

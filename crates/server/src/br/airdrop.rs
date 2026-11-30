@@ -89,6 +89,27 @@ impl Game {
         }
     }
 
+    /// (Testing, `drop here`) a crate that comes down a few metres above `at` (on the
+    /// ground below it) and lands in a second or two. Its id.
+    pub fn br_drop_at(&mut self, at: Vec3) -> u16 {
+        let ground = self
+            .world
+            .floor_below(at + vec3(0.0, 2.0, 0.0), 30.0)
+            .or_else(|| self.world.ground(at.x, at.z))
+            .unwrap_or(at.y);
+        let id = self.new_ent_id();
+        self.br.drops.push(AirDrop {
+            id,
+            pos: vec3(at.x, ground + 8.0, at.z),
+            ground,
+            landed: false,
+            items: Vec::new(),
+            guns: Vec::new(),
+            opening: None,
+        });
+        id
+    }
+
     /// Where the next crate comes down: dry, walkable ground inside the next circle.
     fn br_launch_drop(&mut self) {
         let z = self.br.zone;

@@ -47,7 +47,7 @@ impl GameClient {
             }
             let _p = prof::scope("  update: weapons, actions");
             let shielded = self.update_weapons(dt, can_act, &def, audio);
-            self.update_actions(can_act, shielded);
+            self.update_actions(can_act, shielded, audio);
         } else {
             self.update_dead(playing_input);
         }
@@ -73,6 +73,11 @@ impl GameClient {
     /// Tells the server what changed in the settings (the character, the language).
     fn sync_settings(&mut self, settings: &Settings) {
         self.fx.cap = [350, 1500, 3000][settings.effects.min(2) as usize];
+        self.swap_hold = if settings.instant_swap {
+            0.0
+        } else {
+            settings.swap_hold.clamp(0.0, 2.0)
+        };
         if settings.skin != self.sent_skin {
             self.sent_skin = settings.skin;
             self.net.send(C2S::SetSkin(settings.skin));
@@ -833,7 +838,19 @@ impl GameClient {
     }
 
     /// The use key, «Ready», pings, the battle royale's items and the killstreak.
-    fn update_actions(&mut self, can_act: bool, shielded: bool) {
+    /// The use key tapped on `pick`: asked of the server, and shown at once — a click, and
+    /// a gun or supplies gone from the hints until the server answers (`taking`).
+    fn take(&mut self, ent: u16, pick: Pick, audio: Option<&Audio>) {
+        self.net.send(C2S::tap(kind_of(pick), ent));
+        if let Some(a) = audio {
+            a.play(Sfx::Click, 0.35);
+        }
+        if matches!(pick, Pick::Weapon(_) | Pick::Loot(..)) {
+            self.taking = Some((ent, self.now + 1.0));
+        }
+    }
+
+    fn update_actions(&mut self, can_act: bool, shielded: bool, audio: Option<&Audio>) {
         let now = self.now;
         let key = |a: Action| can_act && binds::down(a);
         let pressed = |a: Action| can_act && binds::pressed(a);
@@ -841,9 +858,8 @@ impl GameClient {
         // dropped weapons: F swaps (unless F is needed for the bomb right here)
         let seated = self.me.seat.is_some();
         self.pickup_target = if seated { None } else { self.find_pickup() };
-        if seated && pressed(Action::Use) && now >= self.next_pickup {
+        if seated && pressed(Action::Use) {
             self.net.send(C2S::Car(CarCmd::Exit));
-            self.next_pickup = now + 0.6;
         }
         // held things (a squadmate down, the bomb): the key going down starts the hold,
         // coming up (or the thing out of reach) ends it; the server counts the time
@@ -889,20 +905,39 @@ impl GameClient {
                 self.crate_opening = None;
             }
         }
-        if let Some((ent, pick)) = self.pickup_target {
-            if pressed(Action::Use)
-                && now >= self.next_pickup
-                && !self.near_objective()
-                && hold.is_none()
-            {
-                self.net.send(C2S::tap(kind_of(pick), ent));
-                // (the box's screen opens at once; the server's refusal closes it)
-                if pick == Pick::DeathBox {
-                    self.overlay = Overlay::DeathBox;
-                    self.inventory_opened = now;
+        // the thing in reach: a tap takes it, but a gun that would replace one in hand
+        // wants the key held a moment (`swap_hold`), so walking past does not swap
+        let target = self
+            .pickup_target
+            .filter(|_| !self.near_objective() && hold.is_none());
+        match target {
+            Some((ent, pick)) if self.swap_needed(pick) => {
+                if pressed(Action::Use) {
+                    self.swap_press = Some((ent, now, false));
                 }
-                self.next_pickup = now + 0.6;
+                match self.swap_press {
+                    Some((e, t0, false)) if e == ent && use_down => {
+                        if now - t0 >= self.swap_hold as f64 {
+                            self.take(ent, pick, audio);
+                            self.swap_press = Some((e, t0, true));
+                        }
+                    }
+                    Some((e, _, true)) if e == ent && use_down => {}
+                    _ => self.swap_press = None,
+                }
             }
+            Some((ent, pick)) => {
+                self.swap_press = None;
+                if pressed(Action::Use) {
+                    self.take(ent, pick, audio);
+                    // (the box's screen opens at once; the server's refusal closes it)
+                    if pick == Pick::DeathBox {
+                        self.overlay = Overlay::DeathBox;
+                        self.inventory_opened = now;
+                    }
+                }
+            }
+            None => self.swap_press = None,
         }
         if let Some((_, _, me, _)) = self.ready {
             if pressed(Action::Ready) {

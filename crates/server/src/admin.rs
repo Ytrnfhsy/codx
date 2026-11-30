@@ -76,6 +76,9 @@ pub const HELP: &str = "Команди:
   givestreak <id|ім'я> <radar|airstrike|artillery|heli|fpv|bomber|nrk> — видати кілстрік
   boom <x> <y> <z> [радіус] | boom <гравець> [відстань] [радіус] — вибух (перевірити, як ламаються речі)
   givebomb <id|ім'я> — дати бомбу гравцю (Саботаж)
+  give bomb [here|<id|ім'я>] — те саме; here — тому, хто ввів команду в грі
+  drop [here|<id|ім'я>]      — скидання припасів приземлиться за 5 м перед гравцем (королівська битва)
+  down <id|ім'я> [here|<id|ім'я>] — збити гравця (бота із загону) і покласти пораненим поруч
   tune [movement|weapons|<зброя>]           — показати параметри руху/зброї
   tune <шлях> <значення>     — змінити: tune movement.sprint_speed 8; tune negev.rpm 850
   tune reset [movement|<зброя>|all]         — повернути заводські значення
@@ -122,6 +125,116 @@ fn profile(arg: Option<&str>) -> String {
             )
         }
     }
+}
+
+/// The testing commands (`drop`, `down`, `give bomb`): `here`/`me` is the caller (in-game
+/// `/rcon`), from the console a player's id or name. None: not one of them.
+fn testing(g: &mut Game, caller: Option<u8>, line: &str) -> Option<String> {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let (cmd, rest) = words.split_first()?;
+    let cmd = cmd.to_lowercase();
+    // whom: `here`/`me` (or nothing) is the caller
+    let who = |g: &Game, w: Option<&&str>| -> Result<u8, String> {
+        match w.map(|w| w.to_lowercase()) {
+            None => caller.ok_or_else(|| "Вкажи гравця (з консолі here не працює)".to_string()),
+            Some(w) if w == "here" || w == "me" => {
+                caller.ok_or_else(|| "here працює лише з гри (/rcon)".to_string())
+            }
+            Some(w) => find_player(g, &w).ok_or(format!("Гравця «{w}» не знайдено")),
+        }
+    };
+    // a point `ahead` metres in front of a player, and where they look along the ground
+    let ahead = |g: &Game, id: u8, m: f32| -> Option<glam::Vec3> {
+        let p = g.p(id)?;
+        let f = toon_shared::look_dir(p.yaw, 0.0);
+        Some(p.body.pos + glam::vec3(f.x, 0.0, f.z).normalize_or_zero() * m)
+    };
+    let reply = match cmd.as_str() {
+        "drop" => {
+            if g.mode != Mode::Br || !g.br.running {
+                return Some("Скидання є лише в раунді королівської битви".into());
+            }
+            let id = match who(g, rest.first()) {
+                Ok(id) => id,
+                Err(e) => return Some(e),
+            };
+            let Some(at) = ahead(g, id, 5.0) else {
+                return Some("Гравця не знайдено".into());
+            };
+            let d = g.br_drop_at(at);
+            format!("Скидання #{d} приземляється за 5 м перед гравцем")
+        }
+        "down" => {
+            if g.mode != Mode::Br || !g.br.running {
+                return Some("Поранені є лише в раунді королівської битви".into());
+            }
+            let Some(target) = rest.first() else {
+                return Some("Використання: down <id|ім'я> [here|<id|ім'я>]".into());
+            };
+            let Some(v) = find_player(g, target) else {
+                return Some(format!("Гравця «{target}» не знайдено"));
+            };
+            let near = match who(g, rest.get(1)) {
+                Ok(id) => id,
+                Err(e) => return Some(e),
+            };
+            // (still in the plane: out first)
+            for id in [v, near] {
+                if g.p(id).is_some_and(|p| p.in_plane) {
+                    g.br_jump(id);
+                }
+            }
+            let (Some(vp), Some(np)) = (g.p(v), g.p(near)) else {
+                return Some("Гравця не знайдено".into());
+            };
+            if !vp.alive || vp.downed {
+                return Some("Гравець має бути живим і на ногах".into());
+            }
+            if vp.squad == 0 || vp.squad != np.squad || v == near {
+                return Some(
+                    "Збити можна лише іншого гравця зі свого загону (запусти з --squad 2..4)"
+                        .into(),
+                );
+            }
+            // next to them, on the floor, and a hit too strong to stand
+            let Some(at) = ahead(g, near, 1.5) else {
+                return Some("Гравця не знайдено".into());
+            };
+            let floor = g
+                .world
+                .floor_below(at + glam::vec3(0.0, 1.0, 0.0), 10.0)
+                .unwrap_or(at.y);
+            if let Some(p) = g.pm(v) {
+                p.body.pos = glam::vec3(at.x, floor, at.z);
+                p.body.vel = glam::Vec3::ZERO;
+                p.body.chute = toon_shared::physics::Chute::None;
+                p.in_plane = false;
+                p.protected_until = 0.0;
+            }
+            let hp = g.p(v).map_or(100.0, |p| p.hp);
+            g.damage(
+                v,
+                None,
+                hp + 1.0,
+                toon_shared::weapons::Cause::Weapon(WeaponId::Uar15),
+                false,
+                at,
+            );
+            match g.p(v) {
+                Some(p) if p.downed => format!("{} поранений поруч", p.name),
+                _ => "Не вдалося збити (у загоні має стояти ще хтось)".into(),
+            }
+        }
+        "give" if rest.first().is_some_and(|w| w.eq_ignore_ascii_case("bomb")) => {
+            let id = match who(g, rest.get(1)) {
+                Ok(id) => id,
+                Err(e) => return Some(e),
+            };
+            return Some(exec_as(g, None, &format!("givebomb {id}")));
+        }
+        _ => return None,
+    };
+    Some(reply)
 }
 
 fn find_player(g: &Game, who: &str) -> Option<u8> {
@@ -189,7 +302,17 @@ pub fn status(g: &Game) -> String {
 
 /// Executes an admin command and returns the textual reply.
 pub fn exec(g: &mut Game, line: &str) -> String {
+    exec_as(g, None, line)
+}
+
+/// `exec` for a player in the game (in-game `/rcon`): `here` or `me` in a command means
+/// them.
+pub fn exec_as(g: &mut Game, caller: Option<u8>, line: &str) -> String {
     let line = line.trim();
+    // (testing commands that act where the caller stands)
+    if let Some(reply) = testing(g, caller, line) {
+        return reply;
+    }
     let (cmd, rest) = match line.split_once(char::is_whitespace) {
         Some((c, r)) => (c.to_lowercase(), r.trim()),
         None => (line.to_lowercase(), ""),

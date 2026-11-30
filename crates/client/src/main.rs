@@ -482,7 +482,7 @@ fn host(settings: &Settings, args: &Args) -> Result<toon_server::ServerHandle, S
     cfg.bots = hs.bots;
     cfg.br.bots = hs.br_bots;
     cfg.br.max_players = hs.br_max_players;
-    cfg.br.squad = hs.br_squad.clamp(1, 4);
+    cfg.br.squad = args.squad.unwrap_or(hs.br_squad).clamp(1, 4);
     cfg.br.weather = args.weather.clone().unwrap_or(hs.br_weather.clone());
     cfg.bot_skill = hs.bot_skill;
     cfg.postmatch_time = hs.postmatch.clamp(5.0, 90.0);

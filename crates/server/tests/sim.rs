@@ -708,3 +708,12 @@ fn the_bomb_is_planted_by_holding_the_key() {
     assert_eq!(g.sab.planted_at, Some(site));
     assert_eq!(g.p(me).unwrap().hold, None);
 }
+
+#[test]
+fn give_bomb_here_gives_it_to_the_caller() {
+    let (mut g, me) = setup(MapId::Depot, Mode::Sab);
+    g.pm(me).unwrap().alive = true;
+    let reply = toon_server::admin::exec_as(&mut g, Some(me), "give bomb");
+    assert_eq!(g.sab.carrier, Some(me), "{reply}");
+    assert!(toon_server::admin::exec_as(&mut g, None, "give bomb here").contains("лише з гри"));
+}

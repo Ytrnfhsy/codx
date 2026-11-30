@@ -69,6 +69,8 @@ pub(crate) struct Args {
     pub(crate) map: Option<String>,
     pub(crate) mode: Option<String>,
     pub(crate) bots: Option<usize>,
+    /// (Hosting) the battle royale's squad size, 1..4 (bots fill our squad).
+    pub(crate) squad: Option<u8>,
     pub(crate) look: Option<(f32, f32)>,
     pub(crate) spec_pos: Option<Vec3>,
     pub(crate) render_scale: Option<f32>,
@@ -218,6 +220,10 @@ fn parse(v: Vec<String>) -> Args {
             }
             "--weather" => {
                 a.weather = next;
+                i += 1;
+            }
+            "--squad" => {
+                a.squad = next.and_then(|s| s.parse().ok());
                 i += 1;
             }
             "--bots" => {

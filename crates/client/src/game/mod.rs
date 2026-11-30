@@ -429,7 +429,14 @@ pub struct GameClient {
     pub shadow: Option<crate::mesh::ShadowMap>,
     /// Dropped weapon we can pick up right now.
     pub pickup_target: Option<(u16, Pick)>,
-    next_pickup: f64,
+    /// The use key held on a gun that would replace one in hand: which, since when, and
+    /// whether the swap went out already (`swap_hold`).
+    pub swap_press: Option<(u16, f64, bool)>,
+    /// A gun or supplies we just asked to take, hidden from the hints at once, and until
+    /// when: back if the server says no (or says nothing in time).
+    pub taking: Option<(u16, f64)>,
+    /// How long that hold must be (0: a tap swaps, `Settings::instant_swap`).
+    pub swap_hold: f32,
     /// What the use key is held on (`interact`: a revive, the bomb), since `HoldStart`.
     pub holding: Option<toon_shared::interact::Target>,
     /// A supply crate the key was held on, until when: its box screen opens by itself when
@@ -754,7 +761,9 @@ impl GameClient {
             pickup_seen: HashMap::new(),
             shadow: None,
             pickup_target: None,
-            next_pickup: 0.0,
+            swap_press: None,
+            taking: None,
+            swap_hold: 0.25,
             holding: None,
             crate_opening: None,
             hold_target: None,

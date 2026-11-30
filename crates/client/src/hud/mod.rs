@@ -383,70 +383,9 @@ impl GameClient {
             ui.text(&hint, x + 12.0, y + 60.0, 13, MUTED);
         }
 
-        // a supply crate to open: hold the key (the bar is the server's count)
+        // what the use key works on: one hint for everything (`draw_use_hint`)
         if self.alive && self.overlay == Overlay::None {
-            if let Some(h) = self
-                .hold_target
-                .filter(|h| h.kind == toon_shared::interact::Kind::SupplyDrop)
-            {
-                let text = format!(
-                    "{} {} — {}",
-                    pick_text(toon_shared::lang::prompt::HOLD),
-                    key(Action::Use),
-                    pick_text(h.kind.prompt())
-                );
-                ui.centered(&text, cx, cy + 90.0, 20, ACCENT);
-                if self.me.progress > 0.0 {
-                    let bw = 220.0;
-                    draw_rectangle(
-                        cx - bw / 2.0,
-                        cy + 104.0,
-                        bw,
-                        8.0,
-                        Color::new(0.0, 0.0, 0.0, 0.5),
-                    );
-                    draw_rectangle(
-                        cx - bw / 2.0,
-                        cy + 104.0,
-                        bw * self.me.progress.clamp(0.0, 1.0),
-                        8.0,
-                        GOOD,
-                    );
-                }
-            }
-        }
-        // dropped weapon prompt
-        if self.alive && self.overlay == Overlay::None {
-            if let Some((_, pick)) = self.pickup_target {
-                let what = pick_label(pick);
-                let text = if self.near_objective() {
-                    tr!(
-                        "{} — відійди від бомби, щоб підібрати",
-                        "{} — step off the bomb to pick it up",
-                        what
-                    )
-                } else {
-                    // the verb from the one table (`lang::prompt`); doors and boxes need
-                    // no name, a car's comes after a colon
-                    let verb = pick_text(crate::game::kind_of(pick).prompt());
-                    match pick {
-                        Pick::Door(_) | Pick::DeathBox => format!("{} — {verb}", key(Action::Use)),
-                        Pick::Car(_) => format!("{} — {verb}: {what}", key(Action::Use)),
-                        _ => format!("{} — {verb} {what}", key(Action::Use)),
-                    }
-                };
-                ui.centered(&text, cx, cy + 90.0, 20, TEXT);
-                // which guns take these rounds
-                if let Pick::Loot(LootKind::Ammo(a), _) = pick {
-                    ui.centered(
-                        &tr!("для: {}", "for: {}", a.guns().join(", ")),
-                        cx,
-                        cy + 114.0,
-                        15,
-                        MUTED,
-                    );
-                }
-            }
+            self.draw_use_hint(ui, cx, cy + 90.0);
         }
 
         // score popups
@@ -873,6 +812,85 @@ impl GameClient {
             let x = x0 - (y / h) * 30.0;
             let a = (0.18 + 0.2 * (k * 0.913).fract()) * fade;
             draw_line(x, y, x - 4.0, y + len, 1.2, Color::new(0.8, 0.85, 0.95, a));
+        }
+    }
+}
+
+impl GameClient {
+    /// The use key's hint under the crosshair: "F — pick up AK", "hold F — revive Taras",
+    /// the verb from the one table (`lang::prompt`); a held thing gets the server's
+    /// progress bar under it.
+    fn draw_use_hint(&self, ui: &Ui, cx: f32, y: f32) {
+        let k = key(Action::Use);
+        if let Some(h) = self.hold_target {
+            let verb = pick_text(h.kind.prompt());
+            // whom: a squadmate's name
+            let name = match h.kind {
+                toon_shared::interact::Kind::Revive => self
+                    .br
+                    .as_ref()
+                    .and_then(|b| b.squad.iter().find(|m| m.id as u16 == h.id))
+                    .map(|m| format!(" {}", m.name))
+                    .unwrap_or_default(),
+                _ => String::new(),
+            };
+            let text = format!(
+                "{} {k} — {verb}{name}",
+                pick_text(toon_shared::lang::prompt::HOLD)
+            );
+            ui.centered(&text, cx, y, 20, ACCENT);
+            if self.me.progress > 0.0 {
+                let bw = 220.0;
+                let bx = cx - bw / 2.0;
+                draw_rectangle(bx, y + 14.0, bw, 8.0, Color::new(0.0, 0.0, 0.0, 0.5));
+                draw_rectangle(
+                    bx,
+                    y + 14.0,
+                    bw * self.me.progress.clamp(0.0, 1.0),
+                    8.0,
+                    GOOD,
+                );
+            }
+            return;
+        }
+        let Some((_, pick)) = self.pickup_target else {
+            return;
+        };
+        let what = pick_label(pick);
+        // a gun that would replace one in hand: hold the key (our own count)
+        if self.swap_needed(pick) {
+            let text = format!(
+                "{} {k} — {} {what}",
+                pick_text(toon_shared::lang::prompt::HOLD),
+                pick_text(toon_shared::lang::prompt::SWAP)
+            );
+            ui.centered(&text, cx, y, 20, TEXT);
+            if let Some((_, t0, false)) = self.swap_press {
+                let k = ((self.now - t0) as f32 / self.swap_hold.max(0.01)).clamp(0.0, 1.0);
+                let bw = 220.0;
+                let bx = cx - bw / 2.0;
+                draw_rectangle(bx, y + 14.0, bw, 8.0, Color::new(0.0, 0.0, 0.0, 0.5));
+                draw_rectangle(bx, y + 14.0, bw * k, 8.0, GOOD);
+            }
+            return;
+        }
+        let verb = pick_text(crate::game::kind_of(pick).prompt());
+        // doors and boxes need no name, a car's comes after a colon
+        let text = match pick {
+            Pick::Door(_) | Pick::DeathBox => format!("{k} — {verb}"),
+            Pick::Car(_) => format!("{k} — {verb}: {what}"),
+            _ => format!("{k} — {verb} {what}"),
+        };
+        ui.centered(&text, cx, y, 20, TEXT);
+        // which guns take these rounds
+        if let Pick::Loot(LootKind::Ammo(a), _) = pick {
+            ui.centered(
+                &tr!("для: {}", "for: {}", a.guns().join(", ")),
+                cx,
+                y + 24.0,
+                15,
+                MUTED,
+            );
         }
     }
 }
