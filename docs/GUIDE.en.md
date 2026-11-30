@@ -999,6 +999,28 @@ crates/
   code is deterministic, so the server sends only the list of blasts and the clients and the
   server end up with the same map (checked by `crates/server/tests/wreck.rs`).
 
+* **Using things** is one system (`shared/interact.rs`, the server's `server/src/interact.rs`):
+  a `Kind` (gun, loot, box, supply crate, door, seat, revive, bomb, site), each with its reach
+  and how it is measured, tap or hold, its weight in the choice, its cone and its hint
+  (`lang::prompt`). `interact::choose` picks the target the same way for the client (the
+  hint), the server (the check: reach with `LAG_SLACK`, rays "not through a wall") and the
+  bots. On the wire, one `C2S::Interact { kind, id, action }` and one answer
+  `S2C::InteractResult` (or why not); holds are counted by the server (`Player::hold`) and
+  broken off by moving away, losing sight, attacking, being hurt. To try it by hand: the
+  `drop`, `down` and `give bomb` commands (see administration).
+
+  **Adding a new thing to use** (say, a light switch, `Kind::Switch`):
+  1. `shared/interact.rs`: the `Switch` variant and its line in each `match` of the table
+     (`reach`, `measure`, `held`, `bias`, `cone`, `lift`, `prompt`; the verb in
+     `lang::prompt`); the compiler points at every place a line is missing.
+  2. `server/src/interact.rs`: where it is (`thing_pos`) and what a tap does (`try_interact`:
+     one `Kind::Switch => …` arm). The state, reach and wall checks are shared already.
+  3. `client/src/game/interact.rs`: add the switches to `usable_things` (where, and the name
+     for the hint). The hint, the feedback, refusals and the bots (through `choose`) work as
+     they are.
+  The protocol changes (a new `Kind` variant): bump `PROTOCOL_VERSION` and rewrite
+  `protocol.lock` (the test says how).
+
 * **The server is authoritative** over health, hits, ammo, the score, the bomb and killstreaks.
 * Movement: **client-side prediction** with the same physics (`shared/physics.rs`) + server checks
   of speed and walls with position corrections.
