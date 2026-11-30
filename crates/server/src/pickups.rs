@@ -3,7 +3,9 @@
 
 use crate::game::{Dest, Game, WState};
 use glam::{vec3, Vec3};
-use toon_shared::interact::{server_within, AMMO_WALK_OVER, PICKUP_HEIGHT, PICKUP_REACH};
+use toon_shared::interact::{
+    server_within, AMMO_WALK_OVER, AMMO_WALK_OVER_HEIGHT, PICKUP_HEIGHT, PICKUP_REACH,
+};
 use toon_shared::protocol::{EntSnap, S2C};
 use toon_shared::tr;
 
@@ -32,9 +34,11 @@ impl Pickup {
     }
 }
 
-fn near(a: Vec3, b: Vec3, r: f32) -> bool {
+/// Walked over: within `AMMO_WALK_OVER` along the ground and `AMMO_WALK_OVER_HEIGHT` up
+/// or down (where the server has the player: no lag margin).
+fn walked_over(a: Vec3, b: Vec3) -> bool {
     let d = a - b;
-    vec3(d.x, 0.0, d.z).length() < r && d.y.abs() < PICKUP_HEIGHT + toon_shared::interact::LAG_SLACK
+    vec3(d.x, 0.0, d.z).length() < AMMO_WALK_OVER && d.y.abs() < AMMO_WALK_OVER_HEIGHT
 }
 
 impl Game {
@@ -184,7 +188,7 @@ impl Game {
                 if pk.w.mag == 0 && pk.w.reserve == 0 {
                     continue;
                 }
-                if !near(pl.body.pos, pk.pos, AMMO_WALK_OVER) {
+                if !walked_over(pl.body.pos, pk.pos) {
                     continue;
                 }
                 let Some(w) = pl.weapons.iter_mut().find(|w| w.id == pk.w.id) else {

@@ -14,6 +14,9 @@ pub const PICKUP_REACH: f32 = 2.3;
 pub const PICKUP_HEIGHT: f32 = 1.8;
 /// Walking this near a gun of a type one carries takes its ammunition.
 pub const AMMO_WALK_OVER: f32 = 1.1;
+/// …and how far above or below the feet that gun may be (the server's own judgement of
+/// where the player is: no lag margin).
+pub const AMMO_WALK_OVER_HEIGHT: f32 = 2.0;
 /// Walking this near battle royale supplies takes them.
 pub const SUPPLIES_WALK_OVER: f32 = 1.3;
 /// A death box or a supply drop: near enough to look inside.
