@@ -2210,3 +2210,80 @@ fn supply_crates_open_by_holding_the_key() {
     assert!(!b.items.is_empty());
     assert_eq!(g.p(me).unwrap().open_box, Some(b.id), "its screen opens");
 }
+
+/// The testing commands: `drop here` brings a crate down in front of us, `down <bot>`
+/// knocks a squadmate bot down next to us.
+#[test]
+fn testing_commands_drop_a_crate_and_knock_a_squadmate_down() {
+    use toon_server::admin::exec_as;
+    let mut cfg = ServerConfig {
+        ready_check: false,
+        data_dir: std::env::temp_dir()
+            .join("tw-br-cmd")
+            .to_string_lossy()
+            .into(),
+        ..Default::default()
+    };
+    cfg.br.bots = 4;
+    cfg.br.max_players = 4;
+    cfg.br.squad = 2;
+    let mut g = Game::new(cfg);
+    g.rng = toon_shared::rng::Rng::new(5);
+    g.change_map(MapId::Island, Mode::Br);
+    let me = g
+        .connect(
+            "127.0.0.1:5020".parse().unwrap(),
+            "Гравець",
+            "",
+            toon_shared::consts::PROTOCOL_VERSION,
+        )
+        .unwrap();
+    g.handle(me, C2S::JoinTeam(None));
+    let step = |g: &mut Game, secs: f32| {
+        for _ in 0..(secs / TICK_DT).max(1.0) as usize {
+            g.tick(TICK_DT);
+            g.outbox.clear();
+            g.shots.clear();
+        }
+    };
+    for _ in 0..(60.0 / TICK_DT) as usize {
+        step(&mut g, TICK_DT);
+        if g.br.running {
+            break;
+        }
+    }
+    assert!(exec_as(&mut g, Some(me), "drop here").contains("5 м"));
+    // (from the console `here` means nobody)
+    assert!(exec_as(&mut g, None, "drop here").contains("лише з гри"));
+    let d = g.br.drops.last().unwrap().clone();
+    let at = g.p(me).unwrap().body.pos;
+    assert!((glam::vec2(d.pos.x, d.pos.z) - glam::vec2(at.x, at.z)).length() < 5.5);
+    step(&mut g, 3.0);
+    assert!(
+        g.br.drops.iter().any(|x| x.id == d.id && x.landed),
+        "not landed"
+    );
+
+    // our squadmate, a bot
+    let squad = g.p(me).unwrap().squad;
+    let mate = g
+        .players
+        .iter()
+        .flatten()
+        .find(|p| p.is_bot() && p.squad == squad)
+        .map(|p| p.id)
+        .expect("a bot in our squad");
+    g.handle(me, C2S::BrJump);
+    let reply = exec_as(&mut g, Some(me), &format!("down {mate}"));
+    let v = g.p(mate).unwrap();
+    assert!(v.downed && v.alive, "{reply}");
+    // an enemy is not ours to knock down
+    let enemy = g
+        .players
+        .iter()
+        .flatten()
+        .find(|p| p.squad != squad)
+        .map(|p| p.id)
+        .unwrap();
+    assert!(exec_as(&mut g, Some(me), &format!("down {enemy}")).contains("загону"));
+}

@@ -890,9 +890,23 @@ Three ways, all with the same commands:
 | `tune …` | fine tuning of movement and every gun (see the section above) |
 | `givestreak <id\|name> <radar\|airstrike\|artillery\|heli\|fpv\|bomber\|nrk>` | give a killstreak |
 | `givebomb <id\|name>` | give the bomb to a living player (Sabotage) |
+| `give bomb [here\|<id\|name>]` | the same; `here` (or nothing) is whoever typed it in the game |
+| `drop [here\|<id\|name>]` | a supply crate lands 5 m in front of the player (battle royale) |
+| `down <id\|name> [here\|<id\|name>]` | knock a player (a bot) of your own squad down, lying 1.5 m in front of you |
 | `boom <x> <y> <z> [radius]` or `boom <player> [distance] [radius]` | an explosion at a point or in front of a player, to try how things break |
 | `set <key> <value>` | `scorelimit`, `timelimit`, `sabtime`, `rounds`, `bombtimer`, `planttime`, `defusetime`, `ff`, `autobalance`, `maxplayers`, `brmaxplayers`, `password`, `name`, `motd`, `botskill`, `spawnprotect`, `postmatch`, `bleedtime`, `revivetime`, `revivehp` |
 | `save` | save the current settings into the config |
+
+**Trying the interactions by hand** (supply crates, reviving, the bomb) on your own host:
+
+```sh
+toon-warfare --host --map island --mode br --bots 7 --squad 2 --rcon test   # squads of 2: a bot is your mate
+toon-warfare --host --map depot --mode sab --bots 5 --rcon test             # Sabotage
+```
+
+In the game: `T` (chat) → `/rcon login test`, then `/rcon drop here`, `/rcon down <mate's name>`
+(the name is in the squad list or `/rcon status`), `/rcon give bomb`. Without `--rcon`, in-game
+administration is off.
 
 > ⚠️ The web panel works over plain HTTP. To manage it over the internet, put an HTTPS proxy
 > (nginx/Caddy, or a Cloudflare Tunnel) in front of it or open the TCP port only to your own IPs.

@@ -835,9 +835,23 @@ sudo systemctl restart toon-server
 | `tune …` | тонке налаштування руху і кожної зброї (див. розділ вище) |
 | `givestreak <id\|ім'я> <radar\|airstrike\|artillery\|heli\|fpv\|bomber\|nrk>` | видати кілстрік |
 | `givebomb <id\|ім'я>` | дати бомбу живому гравцю (Саботаж) |
+| `give bomb [here\|<id\|ім'я>]` | те саме; `here` (або нічого) — тому, хто ввів команду з гри |
+| `drop [here\|<id\|ім'я>]` | скидання припасів приземлиться за 5 м перед гравцем (королівська битва) |
+| `down <id\|ім'я> [here\|<id\|ім'я>]` | збити гравця (бота) зі свого загону — він лежить пораненим за 1,5 м перед вами |
 | `boom <x> <y> <z> [радіус]` або `boom <гравець> [відстань] [радіус]` | вибух у точці чи перед гравцем — перевірити, як ламаються речі |
 | `set <ключ> <значення>` | `scorelimit`, `timelimit`, `sabtime`, `rounds`, `bombtimer`, `planttime`, `defusetime`, `ff`, `autobalance`, `maxplayers`, `password`, `name`, `motd`, `botskill`, `postmatch` |
 | `save` | зберегти поточні налаштування в конфіг |
+
+**Перевірити взаємодії руками** (скидання, підйом пораненого, бомба) на своєму хості:
+
+```sh
+toon-warfare --host --map island --mode br --bots 7 --squad 2 --rcon test   # загін 2: напарник — бот
+toon-warfare --host --map depot --mode sab --bots 5 --rcon test             # Саботаж
+```
+
+У грі: `T` (чат) → `/rcon login test`, далі `/rcon drop here`, `/rcon down <ім'я напарника>`
+(ім'я — у списку загону або `/rcon status`), `/rcon give bomb`. Без `--rcon` адміністрування з гри
+вимкнене.
 
 > ⚠️ Веб-панель працює по HTTP без шифрування. Для керування через інтернет поставте перед нею
 > HTTPS-проксі (nginx/Caddy) або відкривайте TCP-порт лише для своїх IP. Після 5 невдалих спроб

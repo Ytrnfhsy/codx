@@ -315,7 +315,7 @@ impl Game {
         }
         let name = self.p(id).map(|p| p.name.clone()).unwrap_or_default();
         self.logf(format!("RCON від {name}: {cmd}"));
-        let reply = crate::admin::exec(self, cmd);
+        let reply = crate::admin::exec_as(self, Some(id), cmd);
         self.send(id, S2C::RconReply(reply));
     }
 }
