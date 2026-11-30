@@ -42,11 +42,10 @@ fn squeeze(src: &str) -> String {
             '\'' => {
                 out.push(c);
                 let mut ahead = chars.clone();
-                let lit = match (ahead.next(), ahead.next(), ahead.next()) {
-                    (Some('\\'), Some(_), _) => true,
-                    (Some(_), Some('\''), _) => true,
-                    _ => false,
-                };
+                let lit = matches!(
+                    (ahead.next(), ahead.next()),
+                    (Some('\\'), Some(_)) | (Some(_), Some('\''))
+                );
                 if lit {
                     // up to the closing quote
                     let mut esc = false;
