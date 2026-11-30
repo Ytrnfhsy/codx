@@ -884,7 +884,7 @@ pub fn render_world(
         None => g.live_actors(),
     };
     let mut muzzles = Vec::with_capacity(actors.len());
-    // allies seen through walls (`Materials::xray`): their shapes in their colour
+    // squadmates seen through walls (`Materials::xray`): their shapes in their colour
     let mut xray = crate::mesh::MeshBuilder::new();
     let clouds: Vec<(Vec3, f32)> = ents
         .iter()
@@ -915,10 +915,14 @@ pub fn render_world(
             reload: a.reload,
             outline: soldier::outline_at(a.pos.distance(view.pos)),
         };
-        // an ally seen through walls: built once, into the frame and as a silhouette in
-        // their colour (not right next to us: seen anyway, and grass or the ground under
-        // one lying down would light them up whole)
-        let ally = (settings.xray_allies && kc.is_none() && a.pos.distance(view.pos) > 6.0)
+        // a squadmate seen through walls (battle royale only, where the player turned it
+        // on): built once, into the frame and as a silhouette in their colour (not right
+        // next to us: seen anyway, and grass or the ground under one lying down would light
+        // them up whole)
+        let ally = (settings.xray_squad
+            && g.mode.solo()
+            && kc.is_none()
+            && a.pos.distance(view.pos) > 6.0)
             .then(|| g.ally_color(a.id))
             .flatten();
         let muzzle = match ally {

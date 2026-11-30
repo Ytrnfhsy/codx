@@ -145,8 +145,11 @@ pub fn settings_widgets(ui: &mut Ui, s: &mut Settings, x: f32, y: f32, w: f32) {
         row(1),
     );
     ui.toggle(
-        t("Союзники крізь стіни", "Allies through walls"),
-        &mut s.xray_allies,
+        t(
+            "Напарники крізь стіни (королівська битва)",
+            "Squadmates through walls (battle royale)",
+        ),
+        &mut s.xray_squad,
         x,
         row(2),
     );
