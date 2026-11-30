@@ -73,6 +73,8 @@ pub enum Sfx {
     TickHigh,
     /// The alarm when respawns end (sabotage overtime).
     Siren,
+    /// A squadmate knocked down: two falling notes, twice.
+    MateDown,
 }
 
 impl Sfx {
@@ -275,6 +277,7 @@ pub(super) fn all() -> Vec<Sfx> {
         Sfx::Tick,
         Sfx::TickHigh,
         Sfx::Siren,
+        Sfx::MateDown,
     ]);
     for w in WeaponId::all() {
         v.extend([Sfx::MagOutOf(w), Sfx::MagInOf(w), Sfx::BoltOf(w)]);

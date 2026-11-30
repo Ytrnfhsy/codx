@@ -144,6 +144,12 @@ pub fn settings_widgets(ui: &mut Ui, s: &mut Settings, x: f32, y: f32, w: f32) {
         col2,
         row(1),
     );
+    ui.toggle(
+        t("Союзники крізь стіни", "Allies through walls"),
+        &mut s.xray_allies,
+        x,
+        row(2),
+    );
     let li = Lang::ALL.iter().position(|l| *l == s.lang).unwrap_or(0);
     // in the panel's title row, top right
     let d = ui.stepper(

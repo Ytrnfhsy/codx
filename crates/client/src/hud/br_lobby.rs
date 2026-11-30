@@ -488,7 +488,15 @@ impl GameClient {
             let c = self.mate_color(m.id);
             soft_rect(x, y, 190.0, 30.0, Color::new(0.0, 0.0, 0.0, 0.45));
             draw_rectangle(x, y, 5.0, 30.0, c);
-            let name: String = m.name.chars().take(16).collect();
+            // (the status on the right: the name gets what room is left)
+            let status_w = if m.downed {
+                92.0
+            } else if !m.alive {
+                46.0
+            } else {
+                0.0
+            };
+            let name = ui.fit(&m.name, 14, false, 168.0 - status_w);
             ui.text(
                 &name,
                 x + 12.0,
@@ -512,7 +520,26 @@ impl GameClient {
             );
             draw_rectangle(x + 12.0, y + 20.0, 168.0 * frac.clamp(0.0, 1.0), 5.0, col);
             if m.downed {
-                ui.text(t("ПОРАНЕНИЙ", "DOWN"), x + 120.0, y + 14.0, 12, BAD);
+                // down: how long they have left, or that they are being picked up
+                let (label, col) = if m.reviving {
+                    (
+                        toon_shared::lang::pick(toon_shared::lang::squad::BEING_REVIVED)
+                            .to_string(),
+                        GOOD,
+                    )
+                } else {
+                    (
+                        format!(
+                            "{} {:.0} {}",
+                            toon_shared::lang::pick(toon_shared::lang::squad::DOWN_SHORT),
+                            m.bleed_left,
+                            t("с", "s")
+                        ),
+                        BAD,
+                    )
+                };
+                let tw = ui.width(&label, 12, false);
+                ui.text(&label, x + 184.0 - tw, y + 14.0, 12, col);
             } else if !m.alive {
                 ui.text(t("вибув", "out"), x + 140.0, y + 14.0, 12, MUTED);
             }

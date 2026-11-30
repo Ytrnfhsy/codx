@@ -1,5 +1,6 @@
 //! 2D HUD and in-game menus.
 
+mod allies;
 mod br_inventory;
 mod br_lobby;
 mod br_status;
@@ -197,16 +198,18 @@ impl GameClient {
             let Some(sp) = view.project(t.pos) else {
                 continue;
             };
+            // (allies' names: `draw_allies`; the bomb carrier's mark stays here)
             if t.friendly {
-                let d = t.pos.distance(view.pos);
-                if d < 60.0 {
-                    let label = if t.bomb {
-                        tr!("[Б] {}", "[B] {}", t.name)
-                    } else {
-                        t.name.clone()
-                    };
+                if t.bomb && t.pos.distance(view.pos) < 60.0 {
+                    let label = tr!("[Б]", "[B]");
                     let tw = ui.width(&label, 15, true);
-                    ui.shadowed(&label, sp.x - tw / 2.0, sp.y, 15, self.tcol(self.team));
+                    ui.shadowed(
+                        &label,
+                        sp.x - tw / 2.0,
+                        sp.y - 20.0,
+                        15,
+                        self.tcol(self.team),
+                    );
                 }
             } else if (sp - vec2(cx, cy)).length() < 50.0
                 && self
@@ -226,7 +229,10 @@ impl GameClient {
             self.draw_world_marker(ui, view);
             self.draw_pings(ui, view);
             self.draw_squad_world(ui, view);
+            self.draw_allies(ui, view);
         }
+        // (over a scope's mask too)
+        self.draw_ally_notices(ui);
         drop(markers);
         {
             let _p = prof::scope("  hud: squad, knocked out");

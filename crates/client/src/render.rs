@@ -884,6 +884,8 @@ pub fn render_world(
         None => g.live_actors(),
     };
     let mut muzzles = Vec::with_capacity(actors.len());
+    // allies seen through walls (`Materials::xray`): their shapes in their colour
+    let mut xray = crate::mesh::MeshBuilder::new();
     let clouds: Vec<(Vec3, f32)> = ents
         .iter()
         .filter_map(|e| match e {
@@ -914,6 +916,24 @@ pub fn render_world(
             outline: soldier::outline_at(a.pos.distance(view.pos)),
         };
         let muzzle = soldier::add_soldier(&mut m, &pose);
+        if settings.xray_allies && kc.is_none() {
+            if let Some(c) = g.ally_color(a.id) {
+                let mut shape = ToonMesh::new();
+                soldier::add_soldier(&mut shape, &pose);
+                let rgba = [
+                    (c.r * 255.0) as u8,
+                    (c.g * 255.0) as u8,
+                    (c.b * 255.0) as u8,
+                    140,
+                ];
+                for ch in &mut shape.fill.chunks {
+                    for v in &mut ch.verts {
+                        v.color = rgba;
+                    }
+                    xray.add_indexed(&ch.verts, &ch.idx);
+                }
+            }
+        }
         // knocked down: the shield they hold up in front
         if kc.is_none() && g.remotes.get(&a.id).is_some_and(|r| r.downed) {
             let f = look_dir(a.yaw, 0.0);
@@ -1039,6 +1059,11 @@ pub fn render_world(
                 r.muzzle = mz;
             }
         }
+    }
+    if !xray.is_empty() {
+        gl_use_material(&mats.xray);
+        xray.draw();
+        gl_use_default_material();
     }
     g.frame_mesh = m;
     g.fx_mesh = shadows;

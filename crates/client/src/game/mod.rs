@@ -71,6 +71,23 @@ pub struct Line {
     pub time: f64,
 }
 
+/// What we last knew of a squadmate (`GameClient::ally_watch`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AllyWatch {
+    pub alive: bool,
+    pub downed: bool,
+    pub reviving: bool,
+    pub bleed_most: f32,
+}
+
+/// A notice about a squadmate at the top of the screen.
+#[derive(Clone, Debug)]
+pub struct AllyNotice {
+    pub text: String,
+    pub until: f64,
+    pub color: Color,
+}
+
 /// Something on the ground within reach of the use key.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Pick {
@@ -435,6 +452,11 @@ pub struct GameClient {
     /// A gun or supplies we just asked to take, hidden from the hints at once, and until
     /// when: back if the server says no (or says nothing in time).
     pub taking: Option<(u16, f64)>,
+    /// What we last knew of each squadmate (for the notices: went down, being picked up,
+    /// lost) and the longest bleeding time seen since they went down (for the badge's ring).
+    pub ally_watch: HashMap<u8, AllyWatch>,
+    /// The squad's notices at the top of the screen: text, until when, colour.
+    pub ally_notices: Vec<AllyNotice>,
     /// How long that hold must be (0: a tap swaps, `Settings::instant_swap`).
     pub swap_hold: f32,
     /// What the use key is held on (`interact`: a revive, the bomb), since `HoldStart`.
@@ -763,6 +785,8 @@ impl GameClient {
             pickup_target: None,
             swap_press: None,
             taking: None,
+            ally_watch: HashMap::new(),
+            ally_notices: Vec::new(),
             swap_hold: 0.25,
             holding: None,
             crate_opening: None,
@@ -986,6 +1010,20 @@ impl GameClient {
     /// A team's colour as we see it (see [`Self::seen_team`]).
     pub fn tcol(&self, team: Team) -> Color {
         crate::models::team_color(self.seen_team(team))
+    }
+
+    /// An ally's colour (their own in the battle royale's squad, the team's elsewhere), or
+    /// None for anybody else.
+    pub fn ally_color(&self, id: u8) -> Option<Color> {
+        let r = self.remotes.get(&id)?;
+        if !self.is_friend(r) {
+            return None;
+        }
+        Some(if self.mode.solo() {
+            self.mate_color(id)
+        } else {
+            self.tcol(r.team)
+        })
     }
 
     pub fn is_friend(&self, r: &Remote) -> bool {

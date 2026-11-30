@@ -7,6 +7,7 @@ impl GameClient {
     /// Per-frame update. `input_enabled` is false while menus are open.
     pub fn update(&mut self, dt: f32, settings: &Settings, audio: Option<&Audio>) {
         self.sync_settings(settings);
+        self.watch_allies(audio);
         self.now = crate::clock::now();
         // while a replay plays, the live game is silent
         self.hud_hp = if self.me.hp < self.hud_hp {
@@ -68,6 +69,80 @@ impl GameClient {
         }
         let _p = prof::scope("  update: sound");
         self.update_ambient_sound(audio);
+    }
+
+    /// The squad's notices: a squadmate went down (with a sound of its own), is being
+    /// picked up, is lost; and the longest bleeding time seen, for the badge's ring.
+    fn watch_allies(&mut self, audio: Option<&Audio>) {
+        use toon_shared::lang::{pick, squad};
+        let Some(br) = &self.br else {
+            self.ally_watch.clear();
+            return;
+        };
+        let now = self.now;
+        let me = self.body.pos;
+        let mut notices = Vec::new();
+        let mut sound = false;
+        for m in br.squad.iter().filter(|m| m.id != self.my_id) {
+            let was = self.ally_watch.get(&m.id).copied();
+            let w = self.ally_watch.entry(m.id).or_default();
+            let at = Vec3::from_array(m.pos);
+            if let Some(was) = was {
+                if m.alive && m.downed && !was.downed {
+                    notices.push((
+                        format!(
+                            "{} {} — {:.0} {}",
+                            m.name,
+                            pick(squad::DOWN),
+                            at.distance(me),
+                            toon_shared::lang::t("м", "m")
+                        ),
+                        crate::ui::BAD,
+                    ));
+                    sound = true;
+                } else if m.reviving && !was.reviving {
+                    notices.push((
+                        format!("{}: {}", pick(squad::BEING_REVIVED_NOTICE), m.name),
+                        crate::ui::GOOD,
+                    ));
+                } else if !m.alive && was.alive {
+                    notices.push((
+                        format!("{} {}", m.name, pick(squad::LOST)),
+                        crate::ui::MUTED,
+                    ));
+                }
+            }
+            w.bleed_most = if m.downed {
+                if was.is_some_and(|x| x.downed) {
+                    w.bleed_most.max(m.bleed_left)
+                } else {
+                    m.bleed_left
+                }
+            } else {
+                0.0
+            };
+            w.alive = m.alive;
+            w.downed = m.downed;
+            w.reviving = m.reviving;
+        }
+        self.ally_notices.retain(|n| n.until > now);
+        for (text, color) in notices {
+            self.ally_notices.push(AllyNotice {
+                text,
+                until: now + 4.0,
+                color,
+            });
+        }
+        // (at most three at once, the newest)
+        let n = self.ally_notices.len();
+        if n > 3 {
+            self.ally_notices.drain(..n - 3);
+        }
+        if sound {
+            if let Some(a) = audio {
+                a.play(Sfx::MateDown, 0.7);
+            }
+        }
     }
 
     /// Tells the server what changed in the settings (the character, the language).

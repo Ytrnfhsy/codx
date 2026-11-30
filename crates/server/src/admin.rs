@@ -78,8 +78,8 @@ pub const HELP: &str = "Команди:
   givebomb <id|ім'я> — дати бомбу гравцю (Саботаж)
   give bomb [here|<id|ім'я>] — те саме; here — тому, хто ввів команду в грі
   drop [here|<id|ім'я>]      — скидання припасів приземлиться за 5 м перед гравцем (королівська битва)
-  down <id|ім'я> [here|<id|ім'я>] — збити гравця (бота із загону) і покласти пораненим поруч
-  bring <id|ім'я> [метри]    — поставити гравця за N м (типово 3) перед тим, хто ввів команду
+  down <id|ім'я|mate> [here|<id|ім'я>] — збити гравця (бота із загону; mate — першого напарника) і покласти пораненим поруч
+  bring <id|ім'я|mate> [метри] — поставити гравця (mate — свого напарника) за N м (типово 3) перед тим, хто ввів команду
   bots passive on|off        — боти ходять, але не стріляють і не кидають гранат
   plant here                 — бомбу закладено на найближчій точці (Саботаж)
   tune [movement|weapons|<зброя>]           — показати параметри руху/зброї
@@ -174,12 +174,12 @@ fn testing(g: &mut Game, caller: Option<u8>, line: &str) -> Option<String> {
             let Some(target) = rest.first() else {
                 return Some("Використання: down <id|ім'я> [here|<id|ім'я>]".into());
             };
-            let Some(v) = find_player(g, target) else {
-                return Some(format!("Гравця «{target}» не знайдено"));
-            };
             let near = match who(g, rest.get(1)) {
                 Ok(id) => id,
                 Err(e) => return Some(e),
+            };
+            let Some(v) = mate_or(g, near, target) else {
+                return Some(format!("Гравця «{target}» не знайдено"));
             };
             // (still in the plane: out first)
             for id in [v, near] {
@@ -246,16 +246,17 @@ fn testing(g: &mut Game, caller: Option<u8>, line: &str) -> Option<String> {
         }
         "bring" => {
             let Some(target) = rest.first() else {
-                return Some("Використання: bring <id|ім'я> [метри]".into());
+                return Some("Використання: bring <id|ім'я|mate> [метри]".into());
             };
-            let Some(v) = find_player(g, target) else {
-                return Some(format!("Гравця «{target}» не знайдено"));
-            };
-            let m: f32 = rest.get(1).and_then(|s| s.parse().ok()).unwrap_or(3.0);
             let near = match who(g, None) {
                 Ok(id) => id,
                 Err(e) => return Some(e),
             };
+            let v = mate_or(g, near, target);
+            let Some(v) = v else {
+                return Some(format!("Гравця «{target}» не знайдено"));
+            };
+            let m: f32 = rest.get(1).and_then(|s| s.parse().ok()).unwrap_or(3.0);
             if g.mode == Mode::Br && g.p(v).is_some_and(|p| p.in_plane) {
                 g.br_jump(v);
             }
@@ -317,6 +318,29 @@ fn testing(g: &mut Game, caller: Option<u8>, line: &str) -> Option<String> {
         _ => return None,
     };
     Some(reply)
+}
+
+/// `mate`: the first other player on `near`'s side (their squad, or team); otherwise a
+/// player by id or name.
+fn mate_or(g: &Game, near: u8, who: &str) -> Option<u8> {
+    if !who.eq_ignore_ascii_case("mate") {
+        return find_player(g, who);
+    }
+    let (team, squad) = g
+        .p(near)
+        .map_or((Team::Spectator, 0), |p| (p.team, p.squad));
+    g.players
+        .iter()
+        .flatten()
+        .find(|p| {
+            p.id != near
+                && if g.mode == Mode::Br {
+                    squad != 0 && p.squad == squad
+                } else {
+                    p.team == team
+                }
+        })
+        .map(|p| p.id)
 }
 
 fn find_player(g: &Game, who: &str) -> Option<u8> {
