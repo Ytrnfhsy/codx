@@ -127,8 +127,9 @@ impl GameClient {
                     Some(d) => format!("{d:.0} {}", t("м", "m")),
                     None => format!("--- {}", t("м", "m")),
                 };
-                let (x, y) = (w / 2.0 + h * 0.46 * 0.42, h / 2.0 - 30.0);
-                ui.centered(&label, x, y, 22, TEXT);
+                let s = (h / 720.0).max(0.8);
+                let (x, y) = (w / 2.0 + h * 0.46 * 0.42, h / 2.0 - 30.0 * s);
+                ui.centered(&label, x, y, (22.0 * s).max(18.0) as u16, TEXT);
             }
             // a variable scope says what it is set to, and how to turn it
             if self.scope_turns() {
