@@ -1,6 +1,7 @@
-//! Our side on the screen: allies' names and distances over their heads, a badge with the
-//! time left over a knocked-down squadmate, arrows on the screen's edge for those out of
-//! sight, and notices when a squadmate goes down, is being picked up, or is lost.
+//! Our side on the screen: a marker and the distance over allies in sight (their name too
+//! near the crosshair), a badge with the time left over a knocked-down squadmate, arrows
+//! on the screen's edge for those out of sight, and notices when a squadmate goes down,
+//! is being picked up, or is lost.
 //!
 //! Only our own squad (battle royale) or team: the server sends nothing new about
 //! enemies for any of this. Sizes follow the screen's height, never below a readable
@@ -21,9 +22,9 @@ pub(super) struct Ally {
     pub bleed: Option<(f32, f32)>,
 }
 
-/// Beyond this (m), in a team mode, an ally away from the crosshair is a small mark, not
-/// a name (a team of up to six fills the screen otherwise).
-const NAME_RANGE: f32 = 40.0;
+/// In a team mode the distance over an ally shows only beyond this (m): nearer, the
+/// marker says enough.
+const TEAM_DIST_FROM: f32 = 15.0;
 
 impl GameClient {
     /// Our allies alive: the battle royale's squad (where the squad list says, or nearer
@@ -98,28 +99,8 @@ impl GameClient {
                 Some(p) if a.downed => self.draw_downed_badge(ui, p, a, d, s),
                 Some(p) => {
                     let near_aim = (p - centre).length() < h * 0.12;
-                    if team_mode && d > NAME_RANGE && !near_aim {
-                        // a small diamond in their colour
-                        let k = 5.0 * s;
-                        let pts = [vec2(0.0, -k), vec2(k, 0.0), vec2(0.0, k), vec2(-k, 0.0)];
-                        let o = k + 1.5 * s;
-                        draw_triangle(p + vec2(0.0, -o), p + vec2(o, 0.0), p + vec2(0.0, o), BLACK);
-                        draw_triangle(
-                            p + vec2(0.0, -o),
-                            p + vec2(-o, 0.0),
-                            p + vec2(0.0, o),
-                            BLACK,
-                        );
-                        draw_triangle(p + pts[0], p + pts[1], p + pts[2], a.color);
-                        draw_triangle(p + pts[0], p + pts[3], p + pts[2], a.color);
-                    } else {
-                        let size = (15.0 * s).max(13.0) as u16;
-                        let label = format!("{} · {:.0} {}", a.name, d, t("м", "m"));
-                        let tw = ui.width(&label, size, true);
-                        draw_circle(p.x, p.y + 4.0 * s, 3.5 * s, BLACK);
-                        draw_circle(p.x, p.y + 4.0 * s, 2.5 * s, a.color);
-                        ui.shadowed(&label, p.x - tw / 2.0, p.y - 4.0 * s, size, a.color);
-                    }
+                    let dist = !team_mode || d > TEAM_DIST_FROM;
+                    draw_ally_marker(ui, p, a, d, near_aim, dist, team_mode, s);
                 }
                 None => self.draw_edge_arrow(ui, view, head, a, d, s),
             }
@@ -241,6 +222,52 @@ impl GameClient {
             ui.centered(&n.text, w / 2.0, y, size, n.color);
             y += size as f32 + 20.0 * s;
         }
+    }
+}
+
+/// Over an ally in sight: an arrow pointing down at them in their colour (smaller in a
+/// team mode), the distance under it (when `dist`), their name over it only near the
+/// crosshair. Drawn over everything, so it shows through walls; the text sits above the
+/// head, never on it.
+#[allow(clippy::too_many_arguments)]
+fn draw_ally_marker(
+    ui: &Ui,
+    p: Vec2,
+    a: &Ally,
+    d: f32,
+    near_aim: bool,
+    dist: bool,
+    team_mode: bool,
+    s: f32,
+) {
+    let k = if team_mode {
+        (6.0 * s).max(5.0)
+    } else {
+        (8.5 * s).max(7.0)
+    };
+    let mut y = p.y - 2.0 * s;
+    if dist {
+        let size = (13.0 * s).max(12.0) as u16;
+        let label = format!("{:.0} {}", d, t("м", "m"));
+        let tw = ui.width(&label, size, true);
+        ui.shadowed(&label, p.x - tw / 2.0, y, size, a.color);
+        y -= size as f32 + 2.0 * s;
+    }
+    // the arrow: tip at the bottom, outlined in black
+    let tip = vec2(p.x, y - 1.0 * s);
+    let top = tip.y - k * 1.3;
+    let o = 1.8 * s;
+    draw_triangle(
+        tip + vec2(0.0, o * 1.4),
+        vec2(p.x - k - o * 1.3, top - o),
+        vec2(p.x + k + o * 1.3, top - o),
+        BLACK,
+    );
+    draw_triangle(tip, vec2(p.x - k, top), vec2(p.x + k, top), a.color);
+    if near_aim {
+        let size = (14.0 * s).max(12.0) as u16;
+        let tw = ui.width(&a.name, size, true);
+        ui.shadowed(&a.name, p.x - tw / 2.0, top - 6.0 * s, size, a.color);
     }
 }
 
