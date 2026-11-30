@@ -99,7 +99,10 @@ Modes:
   it, but not where it is closing to, is marked in red on the map and the minimap, with a
   warning and a countdown. 8 s later shells fall on it for 20 s; roofs and walls protect (a
   blast does not reach behind cover). Bots run from it. The damage outside the zone grows with
-  every phase (1 → 15 HP/s). Loot is picked up with the use key (`F`): guns, ammo by calibre
+  every phase (1 → 15 HP/s). Loot is picked up with the use key (`F`; a gun that
+  would replace one in hand by holding `F` a quarter of a second, so you do not swap in passing:
+  "Instant weapon swap" in the settings brings back the one-press swap, the time is `swap_hold` in
+  settings.json): guns, ammo by calibre
   (pistol, SMG, rifle, buckshot, sniper, machine gun; you can carry it without the gun),
   medkits (they stack, `H` to use, 3 s, +60 HP; a shot or a hit interrupts), vests and helmets
   in three levels (they take 30/40/55 % and 30/45/60 % of the damage until worn out) and

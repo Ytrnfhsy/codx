@@ -82,6 +82,20 @@ impl GameClient {
         interact::choose(&who, &list, self.holding, &self.world)
     }
 
+    /// Whether taking `pick` would replace a gun in hand (a gun, and no free hand: the
+    /// battle royale's empty slots, elsewhere a gun with no rounds left) and so wants the
+    /// key held (`swap_hold`; not with `Settings::instant_swap`).
+    pub fn swap_needed(&self, pick: Pick) -> bool {
+        if !matches!(pick, Pick::Weapon(_)) || self.swap_hold <= 0.0 {
+            return false;
+        }
+        let free = match &self.br {
+            Some(b) => b.empty & 0b11 != 0,
+            None => self.weapons.iter().any(|w| w.1 == 0 && w.2 == 0),
+        };
+        !free
+    }
+
     /// Everything around that the use key could work on, and what the hint calls it:
     /// guns we do not carry, supplies, death boxes, cars with a free seat, doors.
     fn usable_things(&self) -> Vec<(Interactable, Pick)> {

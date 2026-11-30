@@ -857,6 +857,23 @@ impl GameClient {
             return;
         };
         let what = pick_label(pick);
+        // a gun that would replace one in hand: hold the key (our own count)
+        if self.swap_needed(pick) {
+            let text = format!(
+                "{} {k} — {} {what}",
+                pick_text(toon_shared::lang::prompt::HOLD),
+                pick_text(toon_shared::lang::prompt::SWAP)
+            );
+            ui.centered(&text, cx, y, 20, TEXT);
+            if let Some((_, t0, false)) = self.swap_press {
+                let k = ((self.now - t0) as f32 / self.swap_hold.max(0.01)).clamp(0.0, 1.0);
+                let bw = 220.0;
+                let bx = cx - bw / 2.0;
+                draw_rectangle(bx, y + 14.0, bw, 8.0, Color::new(0.0, 0.0, 0.0, 0.5));
+                draw_rectangle(bx, y + 14.0, bw * k, 8.0, GOOD);
+            }
+            return;
+        }
         let verb = pick_text(crate::game::kind_of(pick).prompt());
         // doors and boxes need no name, a car's comes after a colon
         let text = match pick {
