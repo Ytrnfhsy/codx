@@ -282,10 +282,7 @@ async fn amain(args: Args) {
                 g.center_msg(
                     format!(
                         "{} «{}» · F10 — {} «{}»",
-                        t(
-                            "Графіку знижено для плавності:",
-                            "Graphics lowered to keep it smooth:"
-                        ),
+                        t("Графіку знижено:", "Graphics lowered:"),
                         to.name(),
                         t("повернути", "back to"),
                         from.name()
@@ -467,7 +464,10 @@ async fn load(args: Args) -> App {
         low_res: None,
         reel_rt: None,
         prev_mouse: Vec2::ZERO,
-        video_check: Default::default(),
+        video_check: video_check::VideoCheck::new(
+            args.autoquality_threshold
+                .unwrap_or(video_check::MIN_1PCT_LOW_FPS),
+        ),
         window: WindowWatch::new(),
         args,
     }

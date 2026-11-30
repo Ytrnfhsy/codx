@@ -27,14 +27,21 @@ const STALL: f32 = 0.25;
 /// How long after a step down the key takes it back (s).
 pub const REVERT_SECS: f64 = 12.0;
 
-#[derive(Default)]
 pub struct VideoCheck {
+    /// The 1% low below which it steps down (`MIN_1PCT_LOW_FPS`, or a test's own).
+    threshold: f32,
     /// Seconds of live play so far in this attempt.
     played: f32,
     /// Frame times measured (s).
     frames: Vec<f32>,
     /// After a step down: the preset before it, and until when the key brings it back.
     revert: Option<(Preset, f64)>,
+}
+
+impl Default for VideoCheck {
+    fn default() -> Self {
+        VideoCheck::new(MIN_1PCT_LOW_FPS)
+    }
 }
 
 /// What a frame of the check came to.
@@ -45,6 +52,16 @@ pub enum Verdict {
 }
 
 impl VideoCheck {
+    /// A check that steps down below `threshold` FPS of 1% low.
+    pub fn new(threshold: f32) -> VideoCheck {
+        VideoCheck {
+            threshold,
+            played: 0.0,
+            frames: Vec::new(),
+            revert: None,
+        }
+    }
+
     /// Once a frame. `dt`: the frame's real time (s); `live`: the player is in live play
     /// (see the module's note); `now`: the clock (s).
     pub fn frame(&mut self, dt: f32, live: bool, now: f64, s: &mut Settings) -> Option<Verdict> {
@@ -77,7 +94,7 @@ impl VideoCheck {
         self.played = 0.0;
         self.frames.clear();
         match lower(current) {
-            Some(next) if low < MIN_1PCT_LOW_FPS => {
+            Some(next) if low < self.threshold => {
                 s.apply_preset(next);
                 s.auto_preset = true;
                 s.save();
@@ -221,6 +238,18 @@ mod tests {
         s.render_scale = 0.7;
         assert!(play(&mut c, &mut s, &mut t, 25.5, 40.0, 60.0, true).is_empty());
         assert!(s.video_checked && (s.render_scale - 0.7).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_test_threshold_steps_down_even_smooth_play() {
+        let (mut s, mut c, mut t) = (fresh(), VideoCheck::new(500.0), 0.0);
+        let v = play(&mut c, &mut s, &mut t, 25.5, 4.0, 5.0, true);
+        assert_eq!(v, vec![Verdict::Lowered(Preset::High, Preset::Medium)]);
+        let v = play(&mut c, &mut s, &mut t, 25.5, 4.0, 5.0, true);
+        assert_eq!(v, vec![Verdict::Lowered(Preset::Medium, Preset::Low)]);
+        // Low is the bottom: done
+        assert!(play(&mut c, &mut s, &mut t, 25.5, 4.0, 5.0, true).is_empty());
+        assert!(s.video_checked && s.preset() == Some(Preset::Low));
     }
 
     #[test]
