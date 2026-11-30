@@ -34,19 +34,23 @@ impl Game {
                 out.push(id);
                 continue;
             }
-            // a squadmate holding the use key right next to them
-            let reviver = self
+            // a squadmate holding the use key on them (`interact`)
+            let mates: Vec<u8> = self
                 .players
                 .iter()
                 .flatten()
-                .find(|o| {
-                    o.squad == squad
-                        && o.alive
-                        && !o.downed
-                        && o.flags & flags::USE != 0
-                        && o.body.pos.distance(pos) < toon_shared::interact::REVIVE_REACH
-                })
-                .map(|o| o.id);
+                .filter(|o| o.squad == squad && o.id != id)
+                .map(|o| o.id)
+                .collect();
+            let reviver = mates.into_iter().find(|&o| {
+                self.holding(
+                    o,
+                    toon_shared::interact::Kind::Revive,
+                    id as u16,
+                    pos,
+                    toon_shared::interact::REVIVE_REACH,
+                )
+            });
             let now = self.time;
             let (bleed, revive_time, revive_hp) = (
                 self.cfg.br.bleed_time.max(1.0),
@@ -70,6 +74,10 @@ impl Game {
                 v.last_damage = now;
                 let name = v.name.clone();
                 if let Some(r) = reviver {
+                    // (done: the key has to come up and go down again for the next)
+                    if let Some(rp) = self.pm(r) {
+                        rp.hold = None;
+                    }
                     self.say(Dest::One(r), || S2C::Center {
                         text: tr!("Піднято: {name}", "Picked up: {name}"),
                         secs: 1.5,

@@ -6,6 +6,15 @@ impl Game {
     // ---------------------------------------------------------------- client messages
 
     pub fn handle(&mut self, id: u8, msg: C2S) {
+        // an attack (a shot, a knife, a throw) lets go of what the use key was held on
+        if matches!(
+            msg,
+            C2S::Fire { .. } | C2S::Melee | C2S::Grenade { .. } | C2S::Throw { .. }
+        ) {
+            if let Some(p) = self.pm(id) {
+                p.hold = None;
+            }
+        }
         match msg {
             C2S::Hello { .. } => {}
             C2S::JoinTeam(choice) => self.on_join_team(id, choice),
@@ -69,7 +78,11 @@ impl Game {
                 smoke,
             ),
             C2S::Melee => self.melee(id),
-            C2S::PickUp(ent) => self.pick_up(id, ent),
+            C2S::Interact {
+                kind,
+                id: thing,
+                action,
+            } => self.interact(id, kind, thing, action),
             C2S::BrJump => self.br_jump(id),
             C2S::UseMedkit => self.br_use_medkit(id),
             C2S::UseBandage => self.br_use(id, toon_shared::inventory::USE_BANDAGE),
@@ -90,9 +103,6 @@ impl Game {
                 let boards = self.br_stats.boards(Some(&key));
                 self.send(id, S2C::Leaderboards(boards));
             }
-            C2S::Door(k) => {
-                self.use_door(id, k, None);
-            }
             C2S::Spectate(cmd) => match cmd {
                 0 => self.br_spectate_step(id, 1),
                 1 => self.br_spectate_step(id, -1),
@@ -107,11 +117,6 @@ impl Game {
                 _ => {}
             },
             C2S::Box(cmd) => match cmd {
-                BoxCmd::Open(b) => {
-                    if let Some(p) = self.pm(id) {
-                        p.open_box = Some(b);
-                    }
-                }
                 BoxCmd::Take(b, k) => self.box_take(id, b, k as usize),
                 BoxCmd::TakeAll(b) => self.box_take_all(id, b),
                 BoxCmd::Close => {
@@ -121,10 +126,6 @@ impl Game {
                 }
             },
             C2S::Car(cmd) => match cmd {
-                CarCmd::Enter(c) => {
-                    self.car_enter(id, c);
-                    self.car_hint(id);
-                }
                 CarCmd::Exit => self.car_exit(id),
                 CarCmd::Drive {
                     throttle,

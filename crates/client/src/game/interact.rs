@@ -26,6 +26,62 @@ impl GameClient {
             .map(|t| (chosen.id, t.1))
     }
 
+    /// What the use key would be held on now: a knocked-down squadmate; the enemy site,
+    /// carrying the bomb; the bomb planted on our site. (`interact::choose` too: in reach,
+    /// not through a wall, the last one kept.)
+    pub(super) fn find_hold(&self) -> Option<Interactable> {
+        let mut list = Vec::new();
+        if let Some(br) = &self.br {
+            for m in &br.squad {
+                if m.id != self.my_id && m.alive && m.downed {
+                    list.push(Interactable {
+                        kind: Kind::Revive,
+                        id: m.id as u16,
+                        pos: Vec3::from_array(m.pos),
+                    });
+                }
+            }
+        }
+        // landed supply crates, shut
+        for e in &self.ents {
+            if let EntSnap::AirDrop {
+                id,
+                pos,
+                landed: true,
+            } = e
+            {
+                list.push(Interactable {
+                    kind: Kind::SupplyDrop,
+                    id: *id,
+                    pos: Vec3::from_array(*pos),
+                });
+            }
+        }
+        if let (Mode::Sab, Some(b)) = (self.mode, &self.bomb) {
+            let me = self.team;
+            if b.carrier == Some(self.my_id) {
+                let site = me.enemy();
+                list.push(Interactable {
+                    kind: Kind::BombSite { defuse: false },
+                    id: site.index() as u16,
+                    pos: self.map.sites[site.index()],
+                });
+            } else if b.planted_at == Some(me) {
+                list.push(Interactable {
+                    kind: Kind::BombSite { defuse: true },
+                    id: me.index() as u16,
+                    pos: Vec3::from_array(b.pos),
+                });
+            }
+        }
+        let who = Reacher {
+            feet: self.body.pos,
+            eye: self.eye(),
+            look: look_dir(self.yaw, self.pitch),
+        };
+        interact::choose(&who, &list, self.holding, &self.world)
+    }
+
     /// Everything around that the use key could work on, and what the hint calls it:
     /// guns we do not carry, supplies, death boxes, cars with a free seat, doors.
     fn usable_things(&self) -> Vec<(Interactable, Pick)> {

@@ -4,7 +4,7 @@ use crate::game::{Dest, Game};
 use toon_shared::consts::*;
 use toon_shared::interact;
 use toon_shared::lang::t;
-use toon_shared::protocol::{flags, S2C};
+use toon_shared::protocol::S2C;
 use toon_shared::tr;
 use toon_shared::weapons::Cause;
 use toon_shared::{Mode, Team};
@@ -88,18 +88,22 @@ impl Game {
         if let Some(site) = self.sab.planted_at {
             // defusing by the site's team
             let pos = self.sab.pos;
-            let defuser = self
+            let team: Vec<u8> = self
                 .players
                 .iter()
                 .flatten()
-                .filter(|p| {
-                    p.alive
-                        && p.team == site
-                        && p.flags & flags::USE != 0
-                        && p.body.pos.distance(pos) < interact::DEFUSE_REACH
-                })
+                .filter(|p| p.team == site)
                 .map(|p| p.id)
-                .next();
+                .collect();
+            let defuser = team.into_iter().find(|&d| {
+                self.holding(
+                    d,
+                    interact::Kind::BombSite { defuse: true },
+                    site.index() as u16,
+                    pos,
+                    interact::DEFUSE_REACH,
+                )
+            });
             match defuser {
                 Some(d) => {
                     let start = match self.sab.defuse {
@@ -114,6 +118,9 @@ impl Game {
                         p.progress = k;
                     }
                     if k >= 1.0 {
+                        if let Some(p) = self.pm(d) {
+                            p.hold = None;
+                        }
                         self.sab.planted_at = None;
                         self.sab.defuse = None;
                         self.sab.carrier = Some(d);
@@ -195,17 +202,18 @@ impl Game {
             }
             Some(c) => {
                 // planting on the enemy site
-                let (team, pos, using, name) = match self.p(c) {
-                    Some(p) => (
-                        p.team,
-                        p.body.pos,
-                        p.flags & flags::USE != 0,
-                        p.name.clone(),
-                    ),
+                let (team, name) = match self.p(c) {
+                    Some(p) => (p.team, p.name.clone()),
                     None => return,
                 };
                 let site = self.map.sites[team.enemy().index()];
-                if using && pos.distance(site) < interact::SITE_REACH {
+                if self.holding(
+                    c,
+                    interact::Kind::BombSite { defuse: false },
+                    team.enemy().index() as u16,
+                    site,
+                    interact::SITE_REACH,
+                ) {
                     let start = match self.sab.plant {
                         Some((who, s)) if who == c => s,
                         _ => {
@@ -218,6 +226,9 @@ impl Game {
                         p.progress = k;
                     }
                     if k >= 1.0 {
+                        if let Some(p) = self.pm(c) {
+                            p.hold = None;
+                        }
                         self.sab.plant = None;
                         self.sab.carrier = None;
                         self.sab.planted_at = Some(team.enemy());

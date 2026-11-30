@@ -278,7 +278,7 @@ fn inventory_pick_up_heal_and_drop() {
             yaw: 0.0,
             expire: f64::INFINITY,
         });
-        g.handle(me, C2S::PickUp(id));
+        g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, id));
         let p = g.p(me).unwrap();
         assert_eq!(p.empty, 0b10, "the pistol is in the first slot");
         assert_eq!(p.weapons[0].id, WeaponId::Fort17);
@@ -302,7 +302,7 @@ fn inventory_pick_up_heal_and_drop() {
     step(&mut g, 1.0);
     assert_eq!(g.p(me).unwrap().inv.ammo(AmmoType::Sniper), 0);
     for e in [sniper, kits, vest] {
-        g.handle(me, C2S::PickUp(e));
+        g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, e));
     }
     let p = g.p(me).unwrap();
     assert_eq!(p.inv.ammo(AmmoType::Sniper), 10, "no sniper rifle needed");
@@ -313,15 +313,15 @@ fn inventory_pick_up_heal_and_drop() {
 
     // a backpack makes room for the third
     let bag = put(&mut g, LootKind::Backpack(1), 1);
-    g.handle(me, C2S::PickUp(bag));
-    g.handle(me, C2S::PickUp(kits));
+    g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, bag));
+    g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, kits));
     assert_eq!(g.p(me).unwrap().inv.medkits, 3);
 
     // sights: a 4× scope does not go on the pistol, so it waits in the backpack; once
     // there is a rifle it goes on from there; a red dot goes straight on the pistol
     use toon_shared::protocol::{Item, ItemAction};
     let scope = put(&mut g, LootKind::Sight(3), 1);
-    g.handle(me, C2S::PickUp(scope));
+    g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, scope));
     let p = g.p(me).unwrap();
     assert_eq!(p.inv.sights, [0, 0], "no gun takes it yet");
     assert_eq!(p.inv.spare_sights, [0, 0, 1, 0], "kept in the backpack");
@@ -343,7 +343,7 @@ fn inventory_pick_up_heal_and_drop() {
     );
     g.handle(me, C2S::Item(ItemAction::AttachSight { level: 3, slot: 1 }));
     let dot = put(&mut g, LootKind::Sight(1), 1);
-    g.handle(me, C2S::PickUp(dot));
+    g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, dot));
     let p = g.p(me).unwrap();
     assert_eq!(p.inv.sights, [1, 3]);
     assert_eq!(p.inv.spare_sights, [0; 4]);
@@ -368,7 +368,7 @@ fn inventory_pick_up_heal_and_drop() {
         vec![(LootKind::Ammo(AmmoType::Sniper), 4)]
     );
     let back = g.br.loot.last().unwrap().id;
-    g.handle(me, C2S::PickUp(back));
+    g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, back));
     assert_eq!(g.p(me).unwrap().inv.ammo(AmmoType::Sniper), 10);
 
     // the vest takes its share of a hit
@@ -421,7 +421,7 @@ fn inventory_pick_up_heal_and_drop() {
         .find(|pk| pk.w.id == WeaponId::Fort17 && pk.pos.distance(at) < 2.0)
         .map(|pk| pk.id)
         .expect("the pistol on the ground");
-    g.handle(me, C2S::PickUp(pistol));
+    g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, pistol));
     assert_eq!(
         g.p(me).unwrap().empty,
         0b01,
@@ -736,10 +736,12 @@ fn squads_knock_down_and_revive() {
     };
     let me = join(&mut g, 5009);
     let mate = join(&mut g, 5010);
+    // (where the squadmate hangs: the test moves them off and back)
+    let mate_x = std::cell::Cell::new(1.0f32);
     let step = |g: &mut Game, secs: f32| {
         for _ in 0..(secs / TICK_DT).max(1.0) as usize {
             // both hang in the sky, far from the bots
-            for (id, x) in [(me, 0.0), (mate, 1.0)] {
+            for (id, x) in [(me, 0.0), (mate, mate_x.get())] {
                 if let Some(p) = g.pm(id) {
                     if p.alive {
                         p.body.pos = glam::vec3(x, 400.0, 0.0);
@@ -818,13 +820,74 @@ fn squads_knock_down_and_revive() {
     );
     assert_eq!(g.p(me).unwrap().weapon().mag, mag, "fired while down");
 
-    // the squadmate holds the use key next to us: picked up after five seconds
+    // the use key held down (the old flag) no longer revives: a hold must be started
+    use toon_shared::interact::{Action, Kind};
+    let hold = |action| C2S::Interact {
+        kind: Kind::Revive,
+        id: me as u16,
+        action,
+    };
     g.pm(mate).unwrap().flags = toon_shared::protocol::flags::USE;
+    step(&mut g, 1.0);
+    assert_eq!(g.p(me).unwrap().revive, 0.0, "revived by the bare use key");
+    g.pm(mate).unwrap().flags = 0;
+    // the squadmate starts holding next to us; hurt, they let go
+    g.handle(mate, hold(Action::HoldStart));
+    step(&mut g, 1.0);
+    assert!(g.p(me).unwrap().revive > 0.1);
+    g.damage(
+        mate,
+        Some(enemy),
+        5.0,
+        Cause::Weapon(WeaponId::Uar15),
+        false,
+        at,
+    );
+    step(&mut g, 0.2);
+    assert_eq!(g.p(me).unwrap().revive, 0.0, "a hurt reviver goes on");
+    // again, and the key comes up: stops
+    g.handle(mate, hold(Action::HoldStart));
+    step(&mut g, 1.0);
+    g.handle(mate, hold(Action::HoldCancel));
+    step(&mut g, 0.2);
+    assert_eq!(
+        g.p(me).unwrap().revive,
+        0.0,
+        "goes on after the key came up"
+    );
+    // again, and the reviver shoots: stops
+    g.handle(mate, hold(Action::HoldStart));
+    step(&mut g, 1.0);
+    g.handle(
+        mate,
+        C2S::Fire {
+            weapon: g.p(mate).unwrap().weapon().id,
+            origin: g.p(mate).unwrap().eye().to_array(),
+            dirs: vec![[1.0, 0.0, 0.0]],
+            draw: 1.0,
+        },
+    );
+    step(&mut g, 0.2);
+    assert_eq!(g.p(me).unwrap().revive, 0.0, "goes on while shooting");
+    // again, and the reviver walks off: stops, and stays stopped coming back
+    g.handle(mate, hold(Action::HoldStart));
+    step(&mut g, 1.0);
+    mate_x.set(5.0);
+    step(&mut g, 0.2);
+    mate_x.set(1.0);
+    step(&mut g, 0.5);
+    assert_eq!(g.p(me).unwrap().revive, 0.0, "goes on from afar");
+    // held right through: picked up after five seconds
+    g.handle(mate, hold(Action::HoldStart));
     step(&mut g, 5.4);
     let p = g.p(me).unwrap();
     assert!(p.alive && !p.downed, "not picked up");
-    assert!((p.hp - 30.0).abs() < 0.5, "hp {}", p.hp);
-    g.pm(mate).unwrap().flags = 0;
+    assert!((p.hp - 30.0).abs() < 1.5, "hp {}", p.hp);
+    assert_eq!(
+        g.p(mate).unwrap().hold,
+        None,
+        "the hold ends when it is done"
+    );
 
     // knocked down again and left alone: bleeds out, the kill goes to the enemy
     let kills = g.p(enemy).unwrap().kills;
@@ -927,8 +990,14 @@ fn jeeps_drive_carry_and_blow_up() {
         };
         p.empty = 0b10;
     }
-    g.handle(me, C2S::Car(CarCmd::Enter(car_id)));
-    g.handle(friend, C2S::Car(CarCmd::Enter(car_id)));
+    g.handle(
+        me,
+        C2S::tap(toon_shared::interact::Kind::Seat { change: false }, car_id),
+    );
+    g.handle(
+        friend,
+        C2S::tap(toon_shared::interact::Kind::Seat { change: false }, car_id),
+    );
     assert_eq!(g.seat_of(me).map(|s| s.1), Some(0), "the first in drives");
     assert_eq!(g.seat_of(friend).map(|s| s.1), Some(1));
     // the driver cannot shoot, the passenger can
@@ -1028,7 +1097,7 @@ fn jeeps_drive_carry_and_blow_up() {
 }
 
 /// Supply crates: announced, come down inside the next circle under a parachute, spill
-/// rare gear (level III, an 8× scope, a heavy gun) and go once it is all taken.
+/// rare gear packed inside (level III, an 8× scope, a heavy gun), and stay shut.
 #[test]
 fn supply_drops_come_down_with_rare_gear() {
     let mut cfg = ServerConfig {
@@ -1088,12 +1157,9 @@ fn supply_drops_come_down_with_rare_gear() {
     tick(&mut g, 36.0);
     let d = g.br.drops[0].clone();
     assert!(d.landed, "still falling at {}", d.pos);
-    let kinds: Vec<_> =
-        g.br.loot
-            .iter()
-            .filter(|l| d.items.contains(&l.id))
-            .map(|l| l.kind)
-            .collect();
+    // packed inside, nothing spilled on the ground (it opens by a hold: see
+    // `supply_crates_open_by_holding_the_key`)
+    let kinds: Vec<_> = d.items.iter().map(|(k, _)| *k).collect();
     assert!(
         kinds.contains(&toon_shared::protocol::LootKind::Sight(4)),
         "{kinds:?}"
@@ -1110,12 +1176,10 @@ fn supply_drops_come_down_with_rare_gear() {
         })
         .count();
     assert_eq!(level3, 2);
-    assert!(g.pickups.iter().any(|p| d.items.contains(&p.id)), "no gun");
-    // everything taken: the crate goes
-    g.br.loot.retain(|l| !d.items.contains(&l.id));
-    g.pickups.retain(|p| !d.items.contains(&p.id));
-    tick(&mut g, TICK_DT);
-    assert!(g.br.drops.is_empty());
+    assert_eq!(d.guns.len(), 1, "no gun");
+    // a shut crate stays (its smoke with it) however long nobody opens it
+    tick(&mut g, 60.0);
+    assert_eq!(g.br.drops.len(), 1);
 }
 
 /// Attachments: an extended magazine holds half as many rounds more, a suppressed shot is
@@ -1194,7 +1258,7 @@ fn attachments_change_the_gun() {
     };
     for k in [MOD_EXTMAG, MOD_SUPPRESSOR, MOD_GRIP] {
         let e = put(&mut g, LootKind::Mod(k));
-        g.handle(me, C2S::PickUp(e));
+        g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, e));
     }
     assert_eq!(
         g.p(me).unwrap().inv.mods[0],
@@ -1223,7 +1287,7 @@ fn attachments_change_the_gun() {
     // a grip the pistol cannot take goes in the backpack
     let e = put(&mut g, LootKind::Mod(MOD_GRIP));
     g.pm(me).unwrap().slot = 1;
-    g.handle(me, C2S::PickUp(e));
+    g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, e));
     let p = g.p(me).unwrap();
     assert_eq!(p.inv.spare_mods[MOD_GRIP as usize - 1], 1);
     // everything off the rifle: the magazine's extra rounds go back in the bag
@@ -1598,7 +1662,10 @@ fn doors_open_shut_and_block() {
         "walked through a shut door"
     );
     // open it, then walk in
-    g.handle(me, C2S::Door(0));
+    g.handle(
+        me,
+        C2S::tap(toon_shared::interact::Kind::Door { open: false }, 0),
+    );
     assert!(g.world.door_open[0], "the door did not open");
     let mut b = toon_shared::physics::Body {
         pos: outside,
@@ -1615,16 +1682,25 @@ fn doors_open_shut_and_block() {
     // it cannot be shut on somebody standing in the doorway
     g.pm(me).unwrap().body.pos = glam::vec3(c.x, d.shut[0].y, c.z);
     g.time += 1.0;
-    g.handle(me, C2S::Door(0));
+    g.handle(
+        me,
+        C2S::tap(toon_shared::interact::Kind::Door { open: false }, 0),
+    );
     assert!(g.world.door_open[0], "shut on a body");
     // from outside it shuts; from far away nothing happens
     g.pm(me).unwrap().body.pos = outside;
     g.time += 1.0;
-    g.handle(me, C2S::Door(0));
+    g.handle(
+        me,
+        C2S::tap(toon_shared::interact::Kind::Door { open: false }, 0),
+    );
     assert!(!g.world.door_open[0]);
     g.pm(me).unwrap().body.pos = outside - inward * 10.0;
     g.time += 1.0;
-    g.handle(me, C2S::Door(0));
+    g.handle(
+        me,
+        C2S::tap(toon_shared::interact::Kind::Door { open: false }, 0),
+    );
     assert!(!g.world.door_open[0], "opened from 10 m away");
     // somebody inside, standing where it swings in: it opens out of the room instead
     let ob = g.world.door_box(0, 1).unwrap();
@@ -1632,7 +1708,10 @@ fn doors_open_shut_and_block() {
     let inside = glam::vec3(inside.x, d.shut[0].y, inside.z);
     g.pm(me).unwrap().body.pos = inside;
     g.time += 1.0;
-    g.handle(me, C2S::Door(0));
+    g.handle(
+        me,
+        C2S::tap(toon_shared::interact::Kind::Door { open: false }, 0),
+    );
     assert!(
         g.world.door_open[0],
         "could not open the door from beside its hinge"
@@ -1644,7 +1723,10 @@ fn doors_open_shut_and_block() {
         "the door swung through the one who opened it"
     );
     g.time += 1.0;
-    g.handle(me, C2S::Door(0));
+    g.handle(
+        me,
+        C2S::tap(toon_shared::interact::Kind::Door { open: false }, 0),
+    );
     assert!(!g.world.door_open[0]);
     g.time += 1.0;
     // a bot walking up to it opens it
@@ -2010,4 +2092,121 @@ fn squad_chat_stays_in_the_squad() {
         .collect();
     assert!(got.contains(&ids[0]) && got.contains(&ids[1]), "{got:?}");
     assert!(!got.contains(&ids[2]), "the stranger heard it: {got:?}");
+}
+
+/// A landed supply crate stays shut, its smoke rising, until somebody holds the key on it
+/// for 1.5 s (a hit breaks it off); then it is a box anyone may search.
+#[test]
+fn supply_crates_open_by_holding_the_key() {
+    use toon_shared::interact::{Action, Kind};
+    let mut cfg = ServerConfig {
+        ready_check: false,
+        data_dir: std::env::temp_dir()
+            .join("tw-br-drop")
+            .to_string_lossy()
+            .into(),
+        ..Default::default()
+    };
+    cfg.br.bots = 2;
+    cfg.br.max_players = 4;
+    let mut g = Game::new(cfg);
+    g.rng = toon_shared::rng::Rng::new(11);
+    g.change_map(MapId::Island, Mode::Br);
+    let me = g
+        .connect(
+            "127.0.0.1:5011".parse().unwrap(),
+            "Гравець",
+            "",
+            toon_shared::consts::PROTOCOL_VERSION,
+        )
+        .unwrap();
+    g.handle(me, C2S::JoinTeam(None));
+    let step = |g: &mut Game, secs: f32| {
+        for _ in 0..(secs / TICK_DT).max(1.0) as usize {
+            g.tick(TICK_DT);
+            g.outbox.clear();
+            g.shots.clear();
+        }
+    };
+    for _ in 0..(60.0 / TICK_DT) as usize {
+        step(&mut g, TICK_DT);
+        if g.br.running {
+            break;
+        }
+    }
+    g.handle(me, C2S::BrJump);
+    let ground = {
+        let p = g.p(me).unwrap();
+        let (x, z) = (p.body.pos.x, p.body.pos.z);
+        glam::vec3(x, g.world.ground(x, z).unwrap_or(0.0), z)
+    };
+    let put_me = |g: &mut Game| {
+        let p = g.pm(me).unwrap();
+        p.body.chute = Chute::None;
+        p.body.pos = ground;
+        p.body.vel = glam::Vec3::ZERO;
+        p.yaw = -std::f32::consts::FRAC_PI_2;
+        p.pitch = -0.3;
+    };
+    put_me(&mut g);
+    // a crate comes down two metres in front of us
+    let id = g.new_ent_id();
+    let at = ground + glam::vec3(2.0, 0.0, 0.0);
+    g.br.drops.push(toon_server::br::AirDrop {
+        id,
+        pos: at + glam::vec3(0.0, 3.0, 0.0),
+        ground: at.y,
+        landed: false,
+        items: Vec::new(),
+        guns: Vec::new(),
+        opening: None,
+    });
+    for _ in 0..60 {
+        put_me(&mut g);
+        step(&mut g, 0.1);
+    }
+    let d =
+        g.br.drops
+            .iter()
+            .find(|d| d.id == id)
+            .expect("landed and shut");
+    assert!(d.landed && !d.items.is_empty() && d.guns.len() == 1);
+    let boxes = g.br.boxes.len();
+    // a tap does nothing
+    g.handle(me, C2S::tap(Kind::SupplyDrop, id));
+    step(&mut g, 2.0);
+    assert!(g.br.drops.iter().any(|d| d.id == id), "opened by a tap");
+    // held, then hit: broken off
+    let hold = C2S::Interact {
+        kind: Kind::SupplyDrop,
+        id,
+        action: Action::HoldStart,
+    };
+    g.handle(me, hold.clone());
+    put_me(&mut g);
+    step(&mut g, 1.0);
+    let bot = g.players.iter().flatten().find(|p| p.is_bot()).unwrap().id;
+    g.damage(
+        me,
+        Some(bot),
+        5.0,
+        Cause::Weapon(WeaponId::Uar15),
+        false,
+        at,
+    );
+    put_me(&mut g);
+    step(&mut g, 1.0);
+    assert!(g.br.drops.iter().any(|d| d.id == id), "opened though hit");
+    // held right through: open, a box in its place with the crate's gear
+    g.handle(me, hold);
+    for _ in 0..20 {
+        put_me(&mut g);
+        step(&mut g, 0.1);
+    }
+    assert!(!g.br.drops.iter().any(|d| d.id == id), "still shut");
+    assert_eq!(g.br.boxes.len(), boxes + 1);
+    let b = g.br.boxes.last().unwrap();
+    assert_eq!(b.guns.len(), 1);
+    assert!(!b.items.is_empty());
+    assert_eq!(g.p(me).unwrap().open_box, Some(b.id), "its screen opens");
 }

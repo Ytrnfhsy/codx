@@ -3,8 +3,8 @@
 use super::*;
 
 impl Game {
-    /// Supply crates: a new one now and then, falling ones come down, landed ones spill
-    /// their gear; a crate emptied of it goes away.
+    /// Supply crates: a new one now and then, falling ones come down, landed ones wait to
+    /// be opened.
     pub(super) fn br_airdrops(&mut self, dt: f32) {
         let time = self.time;
         if time >= self.br.next_drop {
@@ -27,14 +27,66 @@ impl Game {
         for i in landed {
             self.br_fill_drop(i);
         }
-        let loot = &self.br.loot;
-        let pickups = &self.pickups;
-        self.br.drops.retain(|d| {
-            !d.landed
-                || d.items.iter().any(|id| {
-                    loot.iter().any(|l| l.id == *id) || pickups.iter().any(|p| p.id == *id)
-                })
-        });
+        self.br_open_drops();
+    }
+
+    /// Landed crates stay shut (their smoke rising) until someone holds the key on one for
+    /// `SUPPLY_DROP_HOLD` seconds; then it is a box everyone may search.
+    fn br_open_drops(&mut self) {
+        use toon_shared::interact::{Kind, SUPPLY_DROP_HOLD};
+        let time = self.time;
+        let ids: Vec<u8> = self.players.iter().flatten().map(|p| p.id).collect();
+        let mut i = 0;
+        while i < self.br.drops.len() {
+            let d = &self.br.drops[i];
+            if !d.landed {
+                i += 1;
+                continue;
+            }
+            let (drop_id, at) = (d.id, d.pos);
+            // (bots do not open crates yet: they learn to in a later step)
+            let holder = ids
+                .iter()
+                .copied()
+                .find(|&p| self.holding(p, Kind::SupplyDrop, drop_id, at, 0.0));
+            let Some(who) = holder else {
+                self.br.drops[i].opening = None;
+                i += 1;
+                continue;
+            };
+            let start = match self.br.drops[i].opening {
+                Some((w, s)) if w == who => s,
+                _ => {
+                    self.br.drops[i].opening = Some((who, time));
+                    time
+                }
+            };
+            let k = ((time - start) as f32 / SUPPLY_DROP_HOLD).min(1.0);
+            if let Some(p) = self.pm(who) {
+                p.progress = k;
+            }
+            if k < 1.0 {
+                i += 1;
+                continue;
+            }
+            // open: what was inside becomes a box
+            let d = self.br.drops.remove(i);
+            let id = self.new_ent_id();
+            if let Some(p) = self.pm(who) {
+                p.hold = None;
+                p.progress = 0.0;
+                p.open_box = Some(id);
+            }
+            self.br.boxes.push(crate::boxes::DeathBox {
+                id,
+                owner: u8::MAX,
+                name: t("Скидання припасів", "Supply drop").into(),
+                pos: d.pos,
+                items: d.items,
+                guns: d.guns,
+                born: time,
+            });
+        }
     }
 
     /// Where the next crate comes down: dry, walkable ground inside the next circle.
@@ -71,6 +123,8 @@ impl Game {
             ground: at.y,
             landed: false,
             items: Vec::new(),
+            guns: Vec::new(),
+            opening: None,
         });
         self.br.launched += 1;
         self.center_all(
@@ -85,9 +139,8 @@ impl Game {
         );
     }
 
-    /// A crate has landed: the rare gear inside goes round it.
+    /// A crate has landed: the rare gear is packed inside (`br_open_drops` opens it).
     fn br_fill_drop(&mut self, i: usize) {
-        let at = self.br.drops[i].pos;
         let mut items: Vec<(LootKind, u16)> = vec![
             (LootKind::Sight(4), 1),
             (LootKind::Medkit, 3),
@@ -122,41 +175,14 @@ impl Game {
         let gun = guns[self.rng.below(guns.len())];
         let ammo = AmmoType::of(gun);
         items.push((LootKind::Ammo(ammo), ammo.box_size() * 3));
-        let mut ids = Vec::new();
-        let n = items.len() as f32 + 1.0;
-        for (k, (kind, amount)) in items.into_iter().enumerate() {
-            let a = k as f32 / n * std::f32::consts::TAU;
-            let p = at + vec3(a.cos() * 1.8, 0.3, a.sin() * 1.8);
-            let id = self.new_ent_id();
-            let floor = self
-                .world
-                .floor_below(p + vec3(0.0, 1.0, 0.0), 3.0)
-                .unwrap_or(at.y);
-            self.br.loot.push(Loot {
-                id,
-                kind,
-                amount,
-                pos: vec3(p.x, floor, p.z),
-            });
-            ids.push(id);
-        }
-        // the gun on top of the crate
-        let id = self.new_ent_id();
         let mag = self.tuning.weapon(gun).mag;
-        let yaw = self.rng.range(0.0, std::f32::consts::TAU);
-        self.pickups.push(Pickup {
-            id,
-            w: WState {
-                id: gun,
-                mag,
-                reserve: 0,
-            },
-            pos: at + vec3(0.0, 1.45, 0.0),
-            yaw,
-            expire: f64::INFINITY,
-        });
-        ids.push(id);
-        self.br.drops[i].items = ids;
+        let d = &mut self.br.drops[i];
+        d.items = items;
+        d.guns = vec![WState {
+            id: gun,
+            mag,
+            reserve: 0,
+        }];
     }
 
     pub fn br_drop_snaps(&self) -> impl Iterator<Item = EntSnap> + '_ {

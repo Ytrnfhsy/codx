@@ -268,12 +268,12 @@ fn dropped_weapons_can_be_picked_up_and_scavenged() {
 
     // too far away: nothing happens
     let mine = g.p(me).unwrap().weapon().id;
-    g.handle(me, C2S::PickUp(pk.id));
+    g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, pk.id));
     assert_eq!(g.p(me).unwrap().weapon().id, mine);
 
     // next to it: swap, and our old gun is dropped in its place
     g.pm(me).unwrap().body.pos = pk.pos + glam::vec3(0.8, 0.0, 0.0);
-    g.handle(me, C2S::PickUp(pk.id));
+    g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, pk.id));
     assert_eq!(g.p(me).unwrap().weapon().id, WeaponId::Negev);
     assert_eq!(g.snapshot_for(me).me.weapons[0], WeaponId::Negev);
     assert_eq!(g.pickups.len(), 1);
@@ -644,4 +644,67 @@ fn joining_between_matches_plays_the_next_one() {
         g.state,
         g.p(id).map(|p| p.team)
     );
+}
+
+#[test]
+fn the_bomb_is_planted_by_holding_the_key() {
+    use toon_shared::interact::{Action, Kind};
+    let (mut g, me) = setup(MapId::Depot, Mode::Sab);
+    toon_server::admin::exec(&mut g, "bots 0");
+    let other = g
+        .connect(
+            "127.0.0.1:5001".parse().unwrap(),
+            "Другий",
+            "",
+            toon_shared::consts::PROTOCOL_VERSION,
+        )
+        .unwrap();
+    g.handle(other, C2S::JoinTeam(Some(Team::Axis)));
+    g.handle(other, C2S::SetLoadout(DEFAULT_CLASSES[0].1));
+    for _ in 0..600 {
+        run(&mut g, 0.5);
+        if g.state == MatchState::Playing {
+            break;
+        }
+    }
+    assert_eq!(g.state, MatchState::Playing);
+    // we carry the bomb and stand on the enemy's site
+    let site = Team::Axis;
+    let at = g.map.sites[site.index()];
+    let stand = |g: &mut Game| {
+        let p = g.pm(me).unwrap();
+        p.alive = true;
+        p.body.pos = at;
+        p.body.vel = glam::Vec3::ZERO;
+        g.sab.carrier = Some(me);
+        g.sab.owner = Some(Team::Allies);
+    };
+    stand(&mut g);
+    // the bare use key (the old way) plants nothing
+    g.pm(me).unwrap().flags = toon_shared::protocol::flags::USE;
+    for _ in 0..30 {
+        stand(&mut g);
+        run(&mut g, 0.1);
+    }
+    assert_eq!(g.sab.planted_at, None, "planted by the bare use key");
+    g.pm(me).unwrap().flags = 0;
+    // held: planted after the plant time
+    g.handle(
+        me,
+        C2S::Interact {
+            kind: Kind::BombSite { defuse: false },
+            id: site.index() as u16,
+            action: Action::HoldStart,
+        },
+    );
+    let secs = g.cfg.sab.plant_time + 0.5;
+    for _ in 0..(secs / 0.1) as usize {
+        if g.sab.planted_at.is_some() {
+            break;
+        }
+        stand(&mut g);
+        run(&mut g, 0.1);
+    }
+    assert_eq!(g.sab.planted_at, Some(site));
+    assert_eq!(g.p(me).unwrap().hold, None);
 }

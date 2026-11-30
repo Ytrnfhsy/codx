@@ -55,6 +55,7 @@ impl Game {
             p.move_budget = (p.move_budget + speed * dt).min(MOVE_BUDGET_MAX);
             p.chat_budget = (p.chat_budget + dt * CHAT_PER_SEC).min(CHAT_BUDGET_MAX);
             p.item_budget = (p.item_budget + dt * ITEM_PER_SEC).min(ITEM_BUDGET_MAX);
+            p.use_budget = (p.use_budget + dt * USE_PER_SEC).min(USE_BUDGET_MAX);
             if !p.alive {
                 if p.team.is_playing() && p.has_loadout {
                     let wait = if p.is_bot() { 0.0 } else { 3.0 };

@@ -430,6 +430,13 @@ pub struct GameClient {
     /// Dropped weapon we can pick up right now.
     pub pickup_target: Option<(u16, Pick)>,
     next_pickup: f64,
+    /// What the use key is held on (`interact`: a revive, the bomb), since `HoldStart`.
+    pub holding: Option<toon_shared::interact::Target>,
+    /// A supply crate the key was held on, until when: its box screen opens by itself when
+    /// the server opens the crate.
+    pub crate_opening: Option<(u16, f64)>,
+    /// What the use key would be held on now (`find_hold`), for the hints.
+    pub hold_target: Option<toon_shared::interact::Interactable>,
     spawn_time: f64,
 }
 
@@ -748,6 +755,9 @@ impl GameClient {
             shadow: None,
             pickup_target: None,
             next_pickup: 0.0,
+            holding: None,
+            crate_opening: None,
+            hold_target: None,
             spawn_time: -10.0,
         };
         if !w.motd.is_empty() {

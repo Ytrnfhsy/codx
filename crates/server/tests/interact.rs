@@ -88,12 +88,12 @@ fn nothing_is_taken_through_a_wall() {
         pk.pos.distance(g.p(me).unwrap().body.pos) < 2.3,
         "in reach but for the wall"
     );
-    g.handle(me, C2S::PickUp(pk.id));
+    g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, pk.id));
     assert_eq!(g.p(me).unwrap().weapon().id, mine, "taken through the wall");
 
     // on the same side: taken
     stand(&mut g, me, wall.max.x + 0.4, z - 1.0);
-    g.handle(me, C2S::PickUp(pk.id));
+    g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, pk.id));
     assert_eq!(g.p(me).unwrap().weapon().id, WeaponId::Negev);
 }
 
@@ -108,11 +108,11 @@ fn too_far_is_too_far_even_with_the_lag_margin() {
     let mine = g.p(me).unwrap().weapon().id;
     // 2.3 m reach and 0.5 m lag margin: 3.0 m away is out
     stand(&mut g, me, pk.pos.x - 3.0, pk.pos.z);
-    g.handle(me, C2S::PickUp(pk.id));
+    g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, pk.id));
     assert_eq!(g.p(me).unwrap().weapon().id, mine);
     // 2.6 m (out for the client, in for the server's margin): taken
     stand(&mut g, me, pk.pos.x - 2.6, pk.pos.z);
-    g.handle(me, C2S::PickUp(pk.id));
+    g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, pk.id));
     assert_eq!(g.p(me).unwrap().weapon().id, WeaponId::Negev);
 }
 
@@ -141,11 +141,111 @@ fn not_through_a_wall_crouched_or_lying_right_against_it() {
         p.body.pos.x = x;
         p.body.stance = stance;
         assert!(pk.pos.distance(g.p(me).unwrap().body.pos) < 1.0);
-        g.handle(me, C2S::PickUp(pk.id));
+        g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, pk.id));
         assert_eq!(
             g.p(me).unwrap().weapon().id,
             mine,
             "taken through the wall {stance:?} at {x}"
         );
     }
+}
+
+/// The server's answers to `me`'s use key since `outbox` was last cleared.
+fn answers(g: &mut Game, me: u8) -> Vec<Option<toon_shared::interact::Refusal>> {
+    use toon_server::game::Dest;
+    use toon_shared::protocol::S2C;
+    std::mem::take(&mut g.outbox)
+        .into_iter()
+        .filter_map(|(to, msg, _)| match (to, msg) {
+            (Dest::One(x), S2C::InteractResult { refused, .. }) if x == me => Some(refused),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_server_says_why_not() {
+    use toon_shared::interact::{Kind, Refusal};
+    let (mut g, me) = game();
+    let wall = thin_wall(&g);
+    let z = (wall.min.z + wall.max.z) * 0.5;
+    let mut w = g.p(me).unwrap().weapons[0];
+    w.id = WeaponId::Negev;
+    g.drop_weapon(w, glam::vec3(wall.max.x + 0.6, 1.0, z));
+    let pk = *g.pickups.last().unwrap();
+    g.outbox.clear();
+    let tap = |g: &mut Game, kind: Kind, id: u16| {
+        g.pm(me).unwrap().use_budget = 10.0;
+        g.handle(me, C2S::tap(kind, id));
+        answers(g, me)
+    };
+    // through the wall
+    stand(&mut g, me, wall.min.x - 0.7, z);
+    assert_eq!(
+        tap(&mut g, Kind::Weapon, pk.id),
+        vec![Some(Refusal::Blocked)]
+    );
+    // too far
+    stand(&mut g, me, wall.max.x + 4.0, z);
+    assert_eq!(
+        tap(&mut g, Kind::Weapon, pk.id),
+        vec![Some(Refusal::TooFar)]
+    );
+    // nothing of that id
+    assert_eq!(tap(&mut g, Kind::Weapon, 60_000), vec![Some(Refusal::Gone)]);
+    // a held thing tapped
+    assert_eq!(
+        tap(&mut g, Kind::Revive, 1),
+        vec![Some(Refusal::WrongAction)]
+    );
+    // dead
+    g.pm(me).unwrap().alive = false;
+    assert_eq!(
+        tap(&mut g, Kind::Weapon, pk.id),
+        vec![Some(Refusal::NotNow)]
+    );
+    g.pm(me).unwrap().alive = true;
+    // next to it, on its side: done
+    stand(&mut g, me, wall.max.x + 1.2, z);
+    assert_eq!(tap(&mut g, Kind::Weapon, pk.id), vec![None]);
+    assert_eq!(g.p(me).unwrap().weapon().id, WeaponId::Negev);
+}
+
+#[test]
+fn two_reach_for_one_gun_the_first_gets_it() {
+    use toon_shared::interact::{Kind, Refusal};
+    let (mut g, me) = game();
+    let other = g
+        .connect(
+            "127.0.0.1:5001".parse().unwrap(),
+            "Другий",
+            "",
+            toon_shared::consts::PROTOCOL_VERSION,
+        )
+        .unwrap();
+    g.handle(other, C2S::JoinTeam(Some(Team::Axis)));
+    g.handle(other, C2S::SetLoadout(DEFAULT_CLASSES[0].1));
+    g.pm(other).unwrap().alive = true;
+    let wall = thin_wall(&g);
+    let z = (wall.min.z + wall.max.z) * 0.5;
+    let mut w = g.p(me).unwrap().weapons[0];
+    w.id = WeaponId::Negev;
+    g.drop_weapon(w, glam::vec3(wall.max.x + 1.2, 1.0, z));
+    let pk = *g.pickups.last().unwrap();
+    stand(&mut g, me, pk.pos.x - 0.8, z);
+    stand(&mut g, other, pk.pos.x + 0.8, z);
+    g.pm(other).unwrap().yaw = std::f32::consts::FRAC_PI_2;
+    g.outbox.clear();
+    // both in the same tick: the requests are handled in turn
+    g.handle(me, C2S::tap(Kind::Weapon, pk.id));
+    g.handle(other, C2S::tap(Kind::Weapon, pk.id));
+    assert_eq!(answers(&mut g, me), vec![None]);
+    assert_eq!(g.p(me).unwrap().weapon().id, WeaponId::Negev);
+    g.handle(other, C2S::tap(Kind::Weapon, pk.id));
+    let theirs = answers(&mut g, other);
+    assert!(
+        theirs.iter().all(|a| *a == Some(Refusal::Gone)),
+        "{theirs:?}"
+    );
+    assert_ne!(g.p(other).unwrap().weapon().id, WeaponId::Negev);
 }
