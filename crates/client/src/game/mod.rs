@@ -2,6 +2,7 @@
 
 mod input;
 mod interact;
+pub use interact::kind_of;
 mod modes;
 mod net;
 mod ping;
