@@ -42,6 +42,21 @@ impl GameClient {
                 }
             }
         }
+        // landed supply crates, shut
+        for e in &self.ents {
+            if let EntSnap::AirDrop {
+                id,
+                pos,
+                landed: true,
+            } = e
+            {
+                list.push(Interactable {
+                    kind: Kind::SupplyDrop,
+                    id: *id,
+                    pos: Vec3::from_array(*pos),
+                });
+            }
+        }
         if let (Mode::Sab, Some(b)) = (self.mode, &self.bomb) {
             let me = self.team;
             if b.carrier == Some(self.my_id) {

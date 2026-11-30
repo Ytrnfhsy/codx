@@ -47,6 +47,8 @@ pub const BOMB_WALK_OVER: f32 = 1.6;
 pub const DEFUSE_REACH: f32 = 2.2;
 /// A bomb site: the carrier plants within this (not flat).
 pub const SITE_REACH: f32 = 2.6;
+/// A landed supply crate opens after the key is held on it this long (s).
+pub const SUPPLY_DROP_HOLD: f32 = 1.5;
 /// Near the bomb or a site the use key does the bomb's work, not a pickup: the bomb
 /// within this, a site within `SITE_REACH` and this margin (the client's own judgement).
 pub const BOMB_NEAR: f32 = 2.4;
@@ -166,7 +168,10 @@ impl Kind {
 
     /// Held for a while (the server counts the time), not a tap.
     pub fn held(self) -> bool {
-        matches!(self, Kind::Revive | Kind::BombSite { .. })
+        matches!(
+            self,
+            Kind::Revive | Kind::BombSite { .. } | Kind::SupplyDrop
+        )
     }
 
     /// Added to the score in `choose` (lower wins): what lies on the ground comes before a

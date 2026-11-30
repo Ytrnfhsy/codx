@@ -114,7 +114,8 @@ impl Game {
     }
 
     /// Where a held thing is, if player `id` may hold the key on it now: a knocked-down
-    /// squadmate; the site the bomb they carry goes to; the bomb planted on their site.
+    /// squadmate; the site the bomb they carry goes to; the bomb planted on their site; a
+    /// landed supply crate.
     fn held_pos(&self, id: u8, kind: Kind, thing: u16) -> Result<Vec3, Refusal> {
         let me = self.p(id).ok_or(Refusal::NotNow)?;
         match kind {
@@ -148,6 +149,15 @@ impl Game {
                     Ok(self.map.sites[site.index()])
                 }
             }
+            // a landed crate, still shut
+            Kind::SupplyDrop => self
+                .br
+                .drops
+                .iter()
+                .find(|d| d.id == thing)
+                .filter(|d| d.landed)
+                .map(|d| d.pos)
+                .ok_or(Refusal::Gone),
             _ => Err(Refusal::Unavailable),
         }
     }

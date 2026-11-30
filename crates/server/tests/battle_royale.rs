@@ -1097,7 +1097,7 @@ fn jeeps_drive_carry_and_blow_up() {
 }
 
 /// Supply crates: announced, come down inside the next circle under a parachute, spill
-/// rare gear (level III, an 8× scope, a heavy gun) and go once it is all taken.
+/// rare gear packed inside (level III, an 8× scope, a heavy gun), and stay shut.
 #[test]
 fn supply_drops_come_down_with_rare_gear() {
     let mut cfg = ServerConfig {
@@ -1157,12 +1157,9 @@ fn supply_drops_come_down_with_rare_gear() {
     tick(&mut g, 36.0);
     let d = g.br.drops[0].clone();
     assert!(d.landed, "still falling at {}", d.pos);
-    let kinds: Vec<_> =
-        g.br.loot
-            .iter()
-            .filter(|l| d.items.contains(&l.id))
-            .map(|l| l.kind)
-            .collect();
+    // packed inside, nothing spilled on the ground (it opens by a hold: see
+    // `supply_crates_open_by_holding_the_key`)
+    let kinds: Vec<_> = d.items.iter().map(|(k, _)| *k).collect();
     assert!(
         kinds.contains(&toon_shared::protocol::LootKind::Sight(4)),
         "{kinds:?}"
@@ -1179,12 +1176,10 @@ fn supply_drops_come_down_with_rare_gear() {
         })
         .count();
     assert_eq!(level3, 2);
-    assert!(g.pickups.iter().any(|p| d.items.contains(&p.id)), "no gun");
-    // everything taken: the crate goes
-    g.br.loot.retain(|l| !d.items.contains(&l.id));
-    g.pickups.retain(|p| !d.items.contains(&p.id));
-    tick(&mut g, TICK_DT);
-    assert!(g.br.drops.is_empty());
+    assert_eq!(d.guns.len(), 1, "no gun");
+    // a shut crate stays (its smoke with it) however long nobody opens it
+    tick(&mut g, 60.0);
+    assert_eq!(g.br.drops.len(), 1);
 }
 
 /// Attachments: an extended magazine holds half as many rounds more, a suppressed shot is
@@ -2097,4 +2092,121 @@ fn squad_chat_stays_in_the_squad() {
         .collect();
     assert!(got.contains(&ids[0]) && got.contains(&ids[1]), "{got:?}");
     assert!(!got.contains(&ids[2]), "the stranger heard it: {got:?}");
+}
+
+/// A landed supply crate stays shut, its smoke rising, until somebody holds the key on it
+/// for 1.5 s (a hit breaks it off); then it is a box anyone may search.
+#[test]
+fn supply_crates_open_by_holding_the_key() {
+    use toon_shared::interact::{Action, Kind};
+    let mut cfg = ServerConfig {
+        ready_check: false,
+        data_dir: std::env::temp_dir()
+            .join("tw-br-drop")
+            .to_string_lossy()
+            .into(),
+        ..Default::default()
+    };
+    cfg.br.bots = 2;
+    cfg.br.max_players = 4;
+    let mut g = Game::new(cfg);
+    g.rng = toon_shared::rng::Rng::new(11);
+    g.change_map(MapId::Island, Mode::Br);
+    let me = g
+        .connect(
+            "127.0.0.1:5011".parse().unwrap(),
+            "Гравець",
+            "",
+            toon_shared::consts::PROTOCOL_VERSION,
+        )
+        .unwrap();
+    g.handle(me, C2S::JoinTeam(None));
+    let step = |g: &mut Game, secs: f32| {
+        for _ in 0..(secs / TICK_DT).max(1.0) as usize {
+            g.tick(TICK_DT);
+            g.outbox.clear();
+            g.shots.clear();
+        }
+    };
+    for _ in 0..(60.0 / TICK_DT) as usize {
+        step(&mut g, TICK_DT);
+        if g.br.running {
+            break;
+        }
+    }
+    g.handle(me, C2S::BrJump);
+    let ground = {
+        let p = g.p(me).unwrap();
+        let (x, z) = (p.body.pos.x, p.body.pos.z);
+        glam::vec3(x, g.world.ground(x, z).unwrap_or(0.0), z)
+    };
+    let put_me = |g: &mut Game| {
+        let p = g.pm(me).unwrap();
+        p.body.chute = Chute::None;
+        p.body.pos = ground;
+        p.body.vel = glam::Vec3::ZERO;
+        p.yaw = -std::f32::consts::FRAC_PI_2;
+        p.pitch = -0.3;
+    };
+    put_me(&mut g);
+    // a crate comes down two metres in front of us
+    let id = g.new_ent_id();
+    let at = ground + glam::vec3(2.0, 0.0, 0.0);
+    g.br.drops.push(toon_server::br::AirDrop {
+        id,
+        pos: at + glam::vec3(0.0, 3.0, 0.0),
+        ground: at.y,
+        landed: false,
+        items: Vec::new(),
+        guns: Vec::new(),
+        opening: None,
+    });
+    for _ in 0..60 {
+        put_me(&mut g);
+        step(&mut g, 0.1);
+    }
+    let d =
+        g.br.drops
+            .iter()
+            .find(|d| d.id == id)
+            .expect("landed and shut");
+    assert!(d.landed && !d.items.is_empty() && d.guns.len() == 1);
+    let boxes = g.br.boxes.len();
+    // a tap does nothing
+    g.handle(me, C2S::tap(Kind::SupplyDrop, id));
+    step(&mut g, 2.0);
+    assert!(g.br.drops.iter().any(|d| d.id == id), "opened by a tap");
+    // held, then hit: broken off
+    let hold = C2S::Interact {
+        kind: Kind::SupplyDrop,
+        id,
+        action: Action::HoldStart,
+    };
+    g.handle(me, hold.clone());
+    put_me(&mut g);
+    step(&mut g, 1.0);
+    let bot = g.players.iter().flatten().find(|p| p.is_bot()).unwrap().id;
+    g.damage(
+        me,
+        Some(bot),
+        5.0,
+        Cause::Weapon(WeaponId::Uar15),
+        false,
+        at,
+    );
+    put_me(&mut g);
+    step(&mut g, 1.0);
+    assert!(g.br.drops.iter().any(|d| d.id == id), "opened though hit");
+    // held right through: open, a box in its place with the crate's gear
+    g.handle(me, hold);
+    for _ in 0..20 {
+        put_me(&mut g);
+        step(&mut g, 0.1);
+    }
+    assert!(!g.br.drops.iter().any(|d| d.id == id), "still shut");
+    assert_eq!(g.br.boxes.len(), boxes + 1);
+    let b = g.br.boxes.last().unwrap();
+    assert_eq!(b.guns.len(), 1);
+    assert!(!b.items.is_empty());
+    assert_eq!(g.p(me).unwrap().open_box, Some(b.id), "its screen opens");
 }

@@ -383,6 +383,38 @@ impl GameClient {
             ui.text(&hint, x + 12.0, y + 60.0, 13, MUTED);
         }
 
+        // a supply crate to open: hold the key (the bar is the server's count)
+        if self.alive && self.overlay == Overlay::None {
+            if let Some(h) = self
+                .hold_target
+                .filter(|h| h.kind == toon_shared::interact::Kind::SupplyDrop)
+            {
+                let text = format!(
+                    "{} {} — {}",
+                    pick_text(toon_shared::lang::prompt::HOLD),
+                    key(Action::Use),
+                    pick_text(h.kind.prompt())
+                );
+                ui.centered(&text, cx, cy + 90.0, 20, ACCENT);
+                if self.me.progress > 0.0 {
+                    let bw = 220.0;
+                    draw_rectangle(
+                        cx - bw / 2.0,
+                        cy + 104.0,
+                        bw,
+                        8.0,
+                        Color::new(0.0, 0.0, 0.0, 0.5),
+                    );
+                    draw_rectangle(
+                        cx - bw / 2.0,
+                        cy + 104.0,
+                        bw * self.me.progress.clamp(0.0, 1.0),
+                        8.0,
+                        GOOD,
+                    );
+                }
+            }
+        }
         // dropped weapon prompt
         if self.alive && self.overlay == Overlay::None {
             if let Some((_, pick)) = self.pickup_target {

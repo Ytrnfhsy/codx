@@ -158,8 +158,12 @@ pub struct AirDrop {
     pub pos: Vec3,
     pub ground: f32,
     pub landed: bool,
-    /// The loot it left (gone once all of it is taken).
-    pub items: Vec<u16>,
+    /// What is inside, packed when it lands; out of it once it is opened (a box like a
+    /// knocked-out player's, which everyone may search).
+    pub items: Vec<(LootKind, u16)>,
+    pub guns: Vec<WState>,
+    /// Who holds the key on it to open it, and since when.
+    pub opening: Option<(u8, f64)>,
 }
 
 /// Supply crates per round, the first one this long after the plane leaves, then apart.

@@ -77,7 +77,9 @@ Modes:
   they explode with whoever is inside.
   **Supply drops**: three times a round (first ~100 s after take-off, then every 2 minutes) a
   crate comes down on a parachute inside the next circle: everyone is told, it shows on the map
-  and the minimap, and once it lands red smoke rises over it. Inside are rare things: an 8×
+  and the minimap, and once it lands red smoke rises over it until it is opened: **hold the use key
+  for 1.5 s** (a hit on whoever opens it breaks it off), and it becomes a box like a knocked-out
+  player's that anyone may search. Inside are rare things: an 8×
   scope, two of three level III items (vest, helmet, backpack), three medkits and a heavy gun
   (Barrett, Alligator, Negev, RPG-7 or AWM) with ammo. Bots run for it too.
   **Attachments**: a suppressor (a shot is barely heard, bots hear it only close by, and no
