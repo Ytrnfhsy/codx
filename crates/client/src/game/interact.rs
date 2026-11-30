@@ -106,9 +106,14 @@ impl GameClient {
             id,
             pos: Vec3::from_array(*pos),
         };
+        let taking = self
+            .taking
+            .filter(|(_, until)| self.now < *until)
+            .map(|(id, _)| id);
         let mut out: Vec<(Interactable, Pick)> = self
             .ents
             .iter()
+            .filter(|e| Some(e.id()) != taking)
             .filter_map(|e| match e {
                 EntSnap::Weapon {
                     id, weapon, pos, ..

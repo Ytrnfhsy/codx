@@ -47,7 +47,7 @@ impl GameClient {
             }
             let _p = prof::scope("  update: weapons, actions");
             let shielded = self.update_weapons(dt, can_act, &def, audio);
-            self.update_actions(can_act, shielded);
+            self.update_actions(can_act, shielded, audio);
         } else {
             self.update_dead(playing_input);
         }
@@ -838,7 +838,19 @@ impl GameClient {
     }
 
     /// The use key, «Ready», pings, the battle royale's items and the killstreak.
-    fn update_actions(&mut self, can_act: bool, shielded: bool) {
+    /// The use key tapped on `pick`: asked of the server, and shown at once — a click, and
+    /// a gun or supplies gone from the hints until the server answers (`taking`).
+    fn take(&mut self, ent: u16, pick: Pick, audio: Option<&Audio>) {
+        self.net.send(C2S::tap(kind_of(pick), ent));
+        if let Some(a) = audio {
+            a.play(Sfx::Click, 0.35);
+        }
+        if matches!(pick, Pick::Weapon(_) | Pick::Loot(..)) {
+            self.taking = Some((ent, self.now + 1.0));
+        }
+    }
+
+    fn update_actions(&mut self, can_act: bool, shielded: bool, audio: Option<&Audio>) {
         let now = self.now;
         let key = |a: Action| can_act && binds::down(a);
         let pressed = |a: Action| can_act && binds::pressed(a);
@@ -906,7 +918,7 @@ impl GameClient {
                 match self.swap_press {
                     Some((e, t0, false)) if e == ent && use_down => {
                         if now - t0 >= self.swap_hold as f64 {
-                            self.net.send(C2S::tap(kind_of(pick), ent));
+                            self.take(ent, pick, audio);
                             self.swap_press = Some((e, t0, true));
                         }
                     }
@@ -917,7 +929,7 @@ impl GameClient {
             Some((ent, pick)) => {
                 self.swap_press = None;
                 if pressed(Action::Use) {
-                    self.net.send(C2S::tap(kind_of(pick), ent));
+                    self.take(ent, pick, audio);
                     // (the box's screen opens at once; the server's refusal closes it)
                     if pick == Pick::DeathBox {
                         self.overlay = Overlay::DeathBox;

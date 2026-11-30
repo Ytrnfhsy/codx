@@ -432,6 +432,9 @@ pub struct GameClient {
     /// The use key held on a gun that would replace one in hand: which, since when, and
     /// whether the swap went out already (`swap_hold`).
     pub swap_press: Option<(u16, f64, bool)>,
+    /// A gun or supplies we just asked to take, hidden from the hints at once, and until
+    /// when: back if the server says no (or says nothing in time).
+    pub taking: Option<(u16, f64)>,
     /// How long that hold must be (0: a tap swaps, `Settings::instant_swap`).
     pub swap_hold: f32,
     /// What the use key is held on (`interact`: a revive, the bomb), since `HoldStart`.
@@ -759,6 +762,7 @@ impl GameClient {
             shadow: None,
             pickup_target: None,
             swap_press: None,
+            taking: None,
             swap_hold: 0.25,
             holding: None,
             crate_opening: None,

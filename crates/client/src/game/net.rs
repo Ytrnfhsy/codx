@@ -372,6 +372,10 @@ impl GameClient {
                 if self.holding == Some(toon_shared::interact::Target { kind, id }) {
                     self.holding = None;
                 }
+                // a thing we hid at once: back
+                if self.taking.is_some_and(|(t, _)| t == id) {
+                    self.taking = None;
+                }
                 if kind == toon_shared::interact::Kind::DeathBox
                     && self.overlay == Overlay::DeathBox
                 {
