@@ -199,18 +199,23 @@ impl GameClient {
             let Some(sp) = view.project(t.pos) else {
                 continue;
             };
-            // (allies' names: `draw_allies`; the bomb carrier's mark stays here)
+            // allies' names in team modes: in plain sight (not through walls) and within
+            // 60 m, as big as the screen is tall (the battle royale's squad: `draw_allies`)
             if t.friendly {
-                if t.bomb && t.pos.distance(view.pos) < 60.0 {
-                    let label = tr!("[Б]", "[B]");
-                    let tw = ui.width(&label, 15, true);
-                    ui.shadowed(
-                        &label,
-                        sp.x - tw / 2.0,
-                        sp.y - 20.0,
-                        15,
-                        self.tcol(self.team),
-                    );
+                if !self.mode.solo()
+                    && t.pos.distance(view.pos) < 60.0
+                    && self
+                        .world
+                        .line_of_sight(view.pos, t.pos - vec3(0.0, 0.4, 0.0))
+                {
+                    let label = if t.bomb {
+                        tr!("[Б] {}", "[B] {}", t.name)
+                    } else {
+                        t.name.clone()
+                    };
+                    let size = (15.0 * (h / 720.0)).max(14.0) as u16;
+                    let tw = ui.width(&label, size, true);
+                    ui.shadowed(&label, sp.x - tw / 2.0, sp.y, size, self.tcol(self.team));
                 }
             } else if (sp - vec2(cx, cy)).length() < 50.0
                 && self

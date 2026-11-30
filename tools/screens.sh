@@ -39,7 +39,7 @@ shot esc_menu 8 --host --map depot --mode tdm --bots 0 --seed 7 --auto --open-me
 shot br_inventory 8 --host --map island --mode br --bots 0 --seed 7 --auto --open-inventory
 # allies and scopes (players move in real time: look at these, screens-diff skips look_*)
 R="--rcon t"
-shot look_team_view 8 --host --map depot --mode tdm --bots 5 --seed 7 --auto $R --exec "bots passive on; bring mate 30"
+shot look_team_view 5 --host --map market --mode sab --bots 5 --seed 7 --auto
 shot look_team_wall 8 --host --map depot --mode tdm --bots 5 --seed 7 --auto $R --exec "bots passive on; bring mate 12"
 shot look_mate_view 9 --host --map island --mode br --bots 3 --squad 2 --seed 7 --auto --br-jump $R --exec "bots passive on; land; bring mate 25"
 shot look_mate_wall 9 --host --map island --mode br --bots 3 --squad 2 --seed 7 --auto --br-jump --set xray_squad=true $R --exec "bots passive on; land; bring mate 25"
