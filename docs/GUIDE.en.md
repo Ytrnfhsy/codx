@@ -59,7 +59,7 @@ Modes:
   In the middle of a match the `Esc` menu has "Back to the lobby": you are out of the round (your
   things stay in a box) and wait in the lobby for the next match. Players who picked no squad fill the incomplete ones in
   the order they joined, then bots. Squadmates do not hurt each other, see each other's
-  names and marks, their markers on the map, the squad panel on the left with their health and
+  markers, their marks on the map, the squad panel on the left with their health and
   each other on the minimap, and team chat (`Y`) reaches the squad only. A deadly hit while
   somebody in the squad is still on their feet only **knocks the player down**: they crawl,
   cannot shoot and bleed out (~40 s), but hold a **shield** up in front (it lets through only
@@ -68,6 +68,18 @@ Modes:
   `br.revive_hp`). Finishing off a downed player is a kill for whoever knocked them down. When
   nobody is left on their feet the squad is out; the last squad wins. Bots in squads land
   together, keep close to the leader (a real player) and pick up the downed.
+  **Seeing your own.** Every squadmate has their own colour, the same everywhere: you are
+  yellow, then blue, green, orange (in team modes, the team's colour). Over a squadmate in sight
+  there is a marker, an arrow in their colour, with the distance under it; the name shows only
+  when they are near the crosshair. The marker is HUD, so it shows through walls too. In team
+  deathmatch and Sabotage the arrow is smaller and the distance shows only beyond 15 m. Anyone
+  off the screen gets an arrow on its edge with the distance. A knocked-down squadmate: a notice
+  at the top, "<name> is down — 45 m", with its own sound (seen through a scope too), a red badge
+  over them ringed in their colour with the time left before they bleed out going round it
+  (green while being picked up), a red pulsing arrow on the screen's edge, their state and
+  seconds on the minimap and the squad panel; then "Being picked up: <name>" or "<name> is
+  lost". The settings have "Squadmates through walls (battle royale)": a squadmate's shape in
+  their colour behind walls (off by default; team modes have no silhouettes).
   Everybody lands with only a **knife** (left mouse button or `V`) and finds everything else.
   **Vehicles**: jeeps stand by every town and village and at the bases, boats on the lake and
   the river (`F`: get in / out). The first one in drives (`W`/`S`: throttle and brake,
