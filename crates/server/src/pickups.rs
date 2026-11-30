@@ -3,6 +3,7 @@
 
 use crate::game::{Dest, Game, WState};
 use glam::{vec3, Vec3};
+use toon_shared::interact::{server_slack, AMMO_WALK_OVER, PICKUP_HEIGHT, PICKUP_REACH};
 use toon_shared::protocol::{EntSnap, S2C};
 use toon_shared::tr;
 
@@ -10,10 +11,6 @@ use toon_shared::tr;
 pub const PICKUP_LIFETIME: f64 = 40.0;
 /// Most dropped weapons on the map at once (oldest disappear first).
 pub const MAX_PICKUPS: usize = 32;
-/// How close you must be to pick one up.
-pub const PICKUP_RADIUS: f32 = 2.3;
-/// Walking this close to a gun of the same type takes its ammo.
-const AMMO_RADIUS: f32 = 1.1;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Pickup {
@@ -37,7 +34,7 @@ impl Pickup {
 
 fn near(a: Vec3, b: Vec3, r: f32) -> bool {
     let d = a - b;
-    vec3(d.x, 0.0, d.z).length() < r && d.y.abs() < 2.0
+    vec3(d.x, 0.0, d.z).length() < r && d.y.abs() < PICKUP_HEIGHT + server_slack::PICKUP_HEIGHT
 }
 
 impl Game {
@@ -81,7 +78,7 @@ impl Game {
         let pk = self.pickups[i];
         let swap = self.tuning.weapon(pk.w.id).swap_time;
         let Some(p) = self.pm(id) else { return };
-        if !p.alive || p.downed || !near(p.body.pos, pk.pos, PICKUP_RADIUS + 0.3) {
+        if !p.alive || p.downed || !near(p.body.pos, pk.pos, PICKUP_REACH + server_slack::PICKUP) {
             return;
         }
         if p.weapons
@@ -187,7 +184,7 @@ impl Game {
                 if pk.w.mag == 0 && pk.w.reserve == 0 {
                     continue;
                 }
-                if !near(pl.body.pos, pk.pos, AMMO_RADIUS) {
+                if !near(pl.body.pos, pk.pos, AMMO_WALK_OVER) {
                     continue;
                 }
                 let Some(w) = pl.weapons.iter_mut().find(|w| w.id == pk.w.id) else {

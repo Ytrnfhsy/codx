@@ -4,13 +4,12 @@
 use crate::game::{Dest, Game};
 use glam::{vec3, Vec3};
 use toon_shared::cars::{car_step, CarInput, CarKind, CarState, SEATS};
+use toon_shared::interact::{server_slack, CAR_REACH};
 use toon_shared::lang::t;
 use toon_shared::protocol::{EntSnap, S2C};
 use toon_shared::weapons::Cause;
 use toon_shared::Mode;
 
-/// How close you must be to get in.
-pub const ENTER_RADIUS: f32 = 3.6;
 /// Without input from its driver for this long, a car rolls to a stop.
 const INPUT_TIMEOUT: f64 = 0.5;
 
@@ -83,7 +82,7 @@ impl Game {
         let Some(c) = self.cars.iter_mut().find(|c| c.id == car) else {
             return;
         };
-        if c.state.pos.distance(pos) > ENTER_RADIUS + 1.0 {
+        if c.state.pos.distance(pos) > CAR_REACH + server_slack::CAR {
             return;
         }
         let Some(k) = c.seats.iter().position(|s| s.is_none()) else {

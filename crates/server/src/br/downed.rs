@@ -44,7 +44,7 @@ impl Game {
                         && o.alive
                         && !o.downed
                         && o.flags & flags::USE != 0
-                        && o.body.pos.distance(pos) < 2.0
+                        && o.body.pos.distance(pos) < toon_shared::interact::REVIVE_REACH
                 })
                 .map(|o| o.id);
             let now = self.time;

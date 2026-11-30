@@ -2,11 +2,10 @@
 //! the ones in their way, and every client is told which stand open.
 
 use crate::game::Game;
+use toon_shared::interact;
 use toon_shared::physics::body_box;
 use toon_shared::protocol::S2C;
 
-/// How close (from the eyes to the middle of the doorway) you must be to work a door.
-pub const DOOR_REACH: f32 = 2.8;
 /// A door cannot be worked again sooner than this.
 const DOOR_COOLDOWN: f64 = 0.4;
 
@@ -44,7 +43,7 @@ impl Game {
         if !p.alive || p.downed || p.in_plane || self.seat_of(id).is_some() {
             return false;
         }
-        if p.eye().distance(d.centre()) > DOOR_REACH {
+        if p.eye().distance(d.centre()) > interact::DOOR_REACH + interact::server_slack::DOOR {
             return false;
         }
         let now = self.world.door_open[k];
@@ -101,7 +100,7 @@ impl Game {
                 }
                 let c = d.centre();
                 let flat = glam::vec2(c.x - at.x, c.z - at.z).length();
-                if flat < 1.6 && (c.y - at.y).abs() < 2.0 {
+                if flat < interact::BOT_DOOR_REACH && (c.y - at.y).abs() < 2.0 {
                     want.push((p.id, k as u16));
                 }
             }

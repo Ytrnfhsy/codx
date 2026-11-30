@@ -1,6 +1,7 @@
 //! Picking things up and using the inventory: medkits, bandages, sights, attachments.
 
 use super::*;
+use toon_shared::interact::{server_slack, PICKUP_HEIGHT, PICKUP_REACH};
 
 impl Game {
     /// Picks up battle royale supplies with the use key (returns false if `ent` is not
@@ -17,8 +18,8 @@ impl Game {
         let d = l.pos - p.body.pos;
         if !p.alive
             || p.downed
-            || vec3(d.x, 0.0, d.z).length() > crate::pickups::PICKUP_RADIUS + 0.3
-            || d.y.abs() > 2.0
+            || vec3(d.x, 0.0, d.z).length() > PICKUP_REACH + server_slack::PICKUP
+            || d.y.abs() > PICKUP_HEIGHT + server_slack::PICKUP_HEIGHT
         {
             return true;
         }

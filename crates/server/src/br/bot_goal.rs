@@ -145,7 +145,7 @@ impl Game {
                 .find(|(_, at)| self.reachable(*at));
             if let Some((ent, at)) = best {
                 if !skydiving
-                    && near(at) < crate::pickups::PICKUP_RADIUS
+                    && near(at) < toon_shared::interact::PICKUP_REACH
                     && (at.y - pos.y).abs() < 1.8
                 {
                     self.pick_up(id, ent);
@@ -168,7 +168,7 @@ impl Game {
                     ))
                 });
                 if let Some((bid, at, k)) = found {
-                    if near(at) < crate::boxes::BOX_RADIUS {
+                    if near(at) < toon_shared::interact::BOX_REACH {
                         self.box_take(id, bid, k);
                     }
                     if !Self::br_bot_gave_up(bot, bid, at, pos, time) {
@@ -234,7 +234,9 @@ impl Game {
             cands.sort_by(|a, b| near(a.1).total_cmp(&near(b.1)));
             let best = cands.into_iter().take(4).find(|c| self.reachable(c.1));
             if let Some((ent, at)) = best {
-                if near(at) < LOOT_RADIUS && (at.y - pos.y).abs() < 1.8 {
+                if near(at) < toon_shared::interact::SUPPLIES_WALK_OVER
+                    && (at.y - pos.y).abs() < toon_shared::interact::PICKUP_HEIGHT
+                {
                     self.br_pick(id, ent);
                 }
                 if !Self::br_bot_gave_up(bot, ent, at, pos, time) {
@@ -254,7 +256,7 @@ impl Game {
                     .then_some((b.id, b.pos, wanted))
             });
             if let Some((bid, at, wanted)) = found {
-                if near(at) < crate::boxes::BOX_RADIUS {
+                if near(at) < toon_shared::interact::BOX_REACH {
                     for k in wanted.into_iter().rev() {
                         self.box_take(id, bid, k);
                     }
