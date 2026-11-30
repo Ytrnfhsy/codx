@@ -741,8 +741,8 @@ fn testing_commands_plant_bring_and_passive_bots() {
     // passive bots: a minute of a match and not one shot
     assert!(exec_as(&mut g, None, "bots passive on").contains("не стріляють"));
     let mut shots = 0;
-    for _ in 0..(60.0 / toon_shared::consts::TICK_DT) as usize {
-        g.tick(toon_shared::consts::TICK_DT);
+    for _ in 0..(60.0 / TICK_DT) as usize {
+        g.tick(TICK_DT);
         shots += g.shots.len();
         g.shots.clear();
         g.outbox.clear();
