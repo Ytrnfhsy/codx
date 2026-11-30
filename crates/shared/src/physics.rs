@@ -424,6 +424,37 @@ impl World {
             .is_none_or(|t| t.raycast(a, d, len).is_none())
     }
 
+    /// True if a hand reaches from `a` to `b`: nothing solid between them but cloth (an
+    /// awning, a net: the hand goes through), and the last `end` metres free (the thing
+    /// reached may be a box of the world itself, a door panel).
+    pub fn reach_clear(&self, a: Vec3, b: Vec3, end: f32) -> bool {
+        let d = b - a;
+        let len = d.length();
+        if len <= end || len < 1e-4 {
+            return true;
+        }
+        let d = d / len;
+        let max = len - end;
+        let inv = vec3(1.0 / d.x, 1.0 / d.y, 1.0 / d.z);
+        let mut blocked = false;
+        self.walk_ray(a, d, max, |cell, _| {
+            for &i in cell {
+                let b = &self.boxes[i as usize];
+                if self.mats[i as usize].blocks_movement()
+                    && crate::ray::ray_aabb(a, inv, b.min, b.max).is_some_and(|(t, _)| t <= max)
+                {
+                    blocked = true;
+                }
+            }
+            blocked
+        });
+        !blocked
+            && self
+                .terrain
+                .as_ref()
+                .is_none_or(|t| t.raycast(a, d, max).is_none())
+    }
+
     /// Pushes a sphere out of every box it overlaps (smallest-penetration axis).
     /// Returns the corrected centre and the summed push normal, if anything was hit.
     pub fn push_out_sphere(&self, p: Vec3, r: f32) -> Option<(Vec3, Vec3)> {
