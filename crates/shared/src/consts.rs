@@ -72,9 +72,6 @@ pub const HELI_HEIGHT: f32 = 22.0;
 /// Firing an unsuppressed weapon shows you on enemy radar this long.
 pub const RADAR_PING_TIME: f32 = 1.2;
 
-pub const SAB_PICKUP_RADIUS: f32 = 1.6;
-pub const SAB_SITE_RADIUS: f32 = 2.6;
-pub const SAB_DEFUSE_RADIUS: f32 = 2.2;
 pub const SAB_EXPLOSION_RADIUS: f32 = 12.0;
 
 /// What a client may do over time, each a budget that refills (the server's checks on

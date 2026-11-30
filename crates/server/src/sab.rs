@@ -2,6 +2,7 @@
 
 use crate::game::{Dest, Game};
 use toon_shared::consts::*;
+use toon_shared::interact;
 use toon_shared::lang::t;
 use toon_shared::protocol::{flags, S2C};
 use toon_shared::tr;
@@ -95,7 +96,7 @@ impl Game {
                     p.alive
                         && p.team == site
                         && p.flags & flags::USE != 0
-                        && p.body.pos.distance(pos) < SAB_DEFUSE_RADIUS
+                        && p.body.pos.distance(pos) < interact::DEFUSE_REACH
                 })
                 .map(|p| p.id)
                 .next();
@@ -168,7 +169,7 @@ impl Game {
                     .iter()
                     .flatten()
                     .filter(|p| p.alive && p.team.is_playing())
-                    .filter(|p| p.body.pos.distance(pos) < SAB_PICKUP_RADIUS)
+                    .filter(|p| p.body.pos.distance(pos) < interact::BOMB_WALK_OVER)
                     .map(|p| (p.id, p.team, p.name.clone()))
                     .next();
                 if let Some((id, team, name)) = picker {
@@ -204,7 +205,7 @@ impl Game {
                     None => return,
                 };
                 let site = self.map.sites[team.enemy().index()];
-                if using && pos.distance(site) < SAB_SITE_RADIUS {
+                if using && pos.distance(site) < interact::SITE_REACH {
                     let start = match self.sab.plant {
                         Some((who, s)) if who == c => s,
                         _ => {

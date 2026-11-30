@@ -346,7 +346,7 @@ impl GameClient {
         } else if self.alive {
             let carrying = b.carrier == Some(self.my_id);
             let enemy_site = self.map.sites[me.enemy().index()];
-            if carrying && self.body.pos.distance(enemy_site) < SAB_SITE_RADIUS {
+            if carrying && self.body.pos.distance(enemy_site) < toon_shared::interact::SITE_REACH {
                 ui.centered(
                     &tr!(
                         "Тримай {}, щоб закласти бомбу",
@@ -359,7 +359,8 @@ impl GameClient {
                     ACCENT,
                 );
             } else if b.planted_at == Some(me)
-                && self.body.pos.distance(Vec3::from_array(b.pos)) < SAB_DEFUSE_RADIUS
+                && self.body.pos.distance(Vec3::from_array(b.pos))
+                    < toon_shared::interact::DEFUSE_REACH
             {
                 ui.centered(
                     &tr!(

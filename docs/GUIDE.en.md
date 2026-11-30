@@ -915,9 +915,11 @@ and **bloom** (the sun, fire, flashes).
 * **Settings → Video** (in the main menu and in the pause menu) has everything that affects speed:
   * **quality presets** "Low / Medium / High / Max" in one click (the options below can then be
     tweaked, and the quality becomes "custom"). The first launch starts on High, and in the first
-    match the game watches how smooth it is: if the slowest 1% of frames fall under 45 FPS, it
-    steps the preset down (saying so in the middle of the screen) and watches again. Options you
-    changed yourself are left alone; the check happens once;
+    match the game watches how smooth live play is (not the plane before the jump, a menu, a
+    killcam or a minimised window; the first 10 s do not count): if the slowest 1% of frames fall
+    under 45 FPS, it steps the preset down and watches again. A message says so in the middle of
+    the screen; **F10** within 12 s brings the preset back. The video page then shows "(picked
+    automatically)". Options you changed yourself are left alone; the check happens once;
   * **render scale**: 3D is drawn at a lower resolution and scaled up (the HUD stays sharp).
     50–70% helps old integrated graphics a lot;
   * **view distance** (50–100%): on big maps nearer fog, less ground and fewer houses in view;

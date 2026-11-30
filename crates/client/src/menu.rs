@@ -172,9 +172,15 @@ pub fn video_page(ui: &mut Ui, s: &mut Settings, x: f32, y: f32, pw: f32) -> boo
     let current = s.preset();
     ui.text(
         &format!(
-            "{}: {}",
+            "{}: {}{}",
             t("Якість", "Quality"),
-            current.map_or(t("своя", "custom"), |p| p.name())
+            current.map_or(t("своя", "custom"), |p| p.name()),
+            // (the first match lowered it: say so while it is still that preset)
+            if s.auto_preset && current.is_some() {
+                t(" (вибрано автоматично)", " (picked automatically)")
+            } else {
+                ""
+            }
         ),
         x0,
         y + 76.0,
@@ -191,6 +197,7 @@ pub fn video_page(ui: &mut Ui, s: &mut Settings, x: f32, y: f32, pw: f32) -> boo
         };
         if hit {
             s.apply_preset(p);
+            s.auto_preset = false;
         }
     }
 

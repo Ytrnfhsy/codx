@@ -117,9 +117,6 @@ fn step_sfx(world: &World, pos: Vec3) -> Sfx {
     }
 }
 
-/// How far (along the ground) guns and supplies can be picked up from.
-pub const PICK_REACH: f32 = 2.3;
-
 pub struct KillLine {
     pub killer: String,
     pub victim: String,

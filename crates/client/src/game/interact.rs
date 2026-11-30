@@ -1,6 +1,7 @@
 //! What the use key works on: things on the ground, cars, doors, the bomb.
 
 use super::*;
+use toon_shared::interact as reach;
 
 impl GameClient {
     /// The closest dropped weapon in reach that we don't already carry.
@@ -10,10 +11,10 @@ impl GameClient {
         let me = self.body.pos;
         let eye = self.eye();
         let look = look_dir(self.yaw, self.pitch);
-        let score = |pos: &[f32; 3], reach: f32, lift: f32| {
+        let score = |pos: &[f32; 3], max: f32, lift: f32| {
             let p = Vec3::from_array(*pos);
             let flat = vec2(p.x - me.x, p.z - me.z).length();
-            if flat > reach || (p.y - me.y).abs() > 1.8 {
+            if flat > max || (p.y - me.y).abs() > reach::PICKUP_HEIGHT {
                 return None;
             }
             let to = p + vec3(0.0, lift, 0.0) - eye;
@@ -34,7 +35,7 @@ impl GameClient {
                         .iter()
                         .enumerate()
                         .any(|(k, w)| w.0 == *weapon && empty & (1 << k) == 0);
-                    score(pos, PICK_REACH, 0.1)
+                    score(pos, reach::PICKUP_REACH, 0.1)
                         .filter(|_| !have)
                         .map(|d| (d, *id, Pick::Weapon(*weapon)))
                 }
@@ -43,9 +44,10 @@ impl GameClient {
                     kind,
                     amount,
                     pos,
-                } => score(pos, PICK_REACH, 0.2).map(|d| (d, *id, Pick::Loot(*kind, *amount))),
+                } => score(pos, reach::PICKUP_REACH, 0.2)
+                    .map(|d| (d, *id, Pick::Loot(*kind, *amount))),
                 EntSnap::DeathBox { id, pos } => {
-                    score(pos, 2.6, 0.3).map(|d| (d, *id, Pick::DeathBox))
+                    score(pos, reach::BOX_REACH, 0.3).map(|d| (d, *id, Pick::DeathBox))
                 }
                 // a car with a free seat (a little further: it is big)
                 EntSnap::Car {
@@ -57,7 +59,7 @@ impl GameClient {
                 } if seats.contains(&255) => {
                     let p = Vec3::from_array(*pos);
                     let d = vec2(p.x - me.x, p.z - me.z).length();
-                    (d < 3.6 && (p.y - me.y).abs() < 2.5).then_some((
+                    (d < reach::CAR_REACH && (p.y - me.y).abs() < reach::CAR_HEIGHT).then_some((
                         d + 1.5,
                         *id,
                         Pick::Car(*kind),
@@ -86,7 +88,7 @@ impl GameClient {
                 let to = d.centre() - eye;
                 let dist = to.length();
                 let angle = to.normalize_or_zero().dot(look).clamp(-1.0, 1.0).acos();
-                (dist < 2.6 && angle < 0.9).then(|| {
+                (dist < reach::DOOR_REACH && angle < 0.9).then(|| {
                     (
                         angle * 4.0 + dist * 0.25 + 0.8,
                         k as u16,
@@ -107,12 +109,12 @@ impl GameClient {
         let bomb = self
             .bomb
             .as_ref()
-            .map(|b| flat(Vec3::from_array(b.pos)) < 2.4);
+            .map(|b| flat(Vec3::from_array(b.pos)) < reach::BOMB_NEAR);
         bomb.unwrap_or(false)
             || self
                 .map
                 .sites
                 .iter()
-                .any(|s| flat(*s) < SAB_SITE_RADIUS + 0.4)
+                .any(|s| flat(*s) < reach::SITE_REACH + reach::SITE_NEAR_MARGIN)
     }
 }

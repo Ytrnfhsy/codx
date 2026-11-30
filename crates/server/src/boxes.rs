@@ -5,10 +5,8 @@ use crate::br::Loot;
 use crate::game::{Game, WState};
 use crate::pickups::Pickup;
 use glam::{vec3, Vec3};
+use toon_shared::interact::{server_within, BOX_REACH, PICKUP_HEIGHT};
 use toon_shared::protocol::{BoxView, EntSnap, LootKind};
-
-/// How close you must be to look inside.
-pub const BOX_RADIUS: f32 = 2.6;
 
 #[derive(Clone, Debug)]
 pub struct DeathBox {
@@ -62,7 +60,7 @@ impl Game {
             return None;
         }
         let i = self.br.boxes.iter().position(|b| b.id == box_id)?;
-        (self.br.boxes[i].pos.distance(p.body.pos) < BOX_RADIUS + 0.5).then_some(i)
+        server_within(p.body.pos, self.br.boxes[i].pos, BOX_REACH, PICKUP_HEIGHT).then_some(i)
     }
 
     /// Takes thing `idx` out of a box (supplies first, then guns). Supplies follow the
@@ -176,7 +174,7 @@ impl Game {
         let p = self.p(id)?;
         let box_id = p.open_box?;
         let b = self.br.boxes.iter().find(|b| b.id == box_id)?;
-        (b.pos.distance(p.body.pos) < BOX_RADIUS + 0.5).then(|| BoxView {
+        server_within(p.body.pos, b.pos, BOX_REACH, PICKUP_HEIGHT).then(|| BoxView {
             id: b.id,
             name: b.name.clone(),
             items: b.items.clone(),

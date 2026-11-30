@@ -33,8 +33,6 @@ use toon_shared::{look_dir, yaw_of, Mode};
 pub const PLANE_HEIGHT: f32 = 230.0;
 /// …this fast (m/s).
 pub const PLANE_SPEED: f32 = 75.0;
-/// Walking this close to supplies picks them up.
-const LOOT_RADIUS: f32 = 1.3;
 /// A knocked-down player's pool of health: it bleeds out over the server's `br.bleed_time`
 /// seconds and takes hits like normal health (no vest or helmet). Picking them up takes
 /// `br.revive_time` seconds of a squadmate holding the use key; they get up with
