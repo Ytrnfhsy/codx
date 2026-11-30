@@ -209,7 +209,6 @@ impl GameClient {
                     GOOD,
                 );
             }
-            return;
         }
     }
 
