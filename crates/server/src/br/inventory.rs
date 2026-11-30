@@ -1,7 +1,7 @@
 //! Picking things up and using the inventory: medkits, bandages, sights, attachments.
 
 use super::*;
-use toon_shared::interact::{server_slack, PICKUP_HEIGHT, PICKUP_REACH};
+use toon_shared::interact::{server_within, PICKUP_HEIGHT, PICKUP_REACH};
 
 impl Game {
     /// Picks up battle royale supplies with the use key (returns false if `ent` is not
@@ -15,12 +15,7 @@ impl Game {
         let Some(p) = self.players[id as usize].as_mut() else {
             return true;
         };
-        let d = l.pos - p.body.pos;
-        if !p.alive
-            || p.downed
-            || vec3(d.x, 0.0, d.z).length() > PICKUP_REACH + server_slack::PICKUP
-            || d.y.abs() > PICKUP_HEIGHT + server_slack::PICKUP_HEIGHT
-        {
+        if !p.alive || p.downed || !server_within(p.body.pos, l.pos, PICKUP_REACH, PICKUP_HEIGHT) {
             return true;
         }
         let mut left = l.amount;

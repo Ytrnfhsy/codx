@@ -3,7 +3,7 @@
 
 use crate::game::{Dest, Game, WState};
 use glam::{vec3, Vec3};
-use toon_shared::interact::{server_slack, AMMO_WALK_OVER, PICKUP_HEIGHT, PICKUP_REACH};
+use toon_shared::interact::{server_within, AMMO_WALK_OVER, PICKUP_HEIGHT, PICKUP_REACH};
 use toon_shared::protocol::{EntSnap, S2C};
 use toon_shared::tr;
 
@@ -34,7 +34,7 @@ impl Pickup {
 
 fn near(a: Vec3, b: Vec3, r: f32) -> bool {
     let d = a - b;
-    vec3(d.x, 0.0, d.z).length() < r && d.y.abs() < PICKUP_HEIGHT + server_slack::PICKUP_HEIGHT
+    vec3(d.x, 0.0, d.z).length() < r && d.y.abs() < PICKUP_HEIGHT + toon_shared::interact::LAG_SLACK
 }
 
 impl Game {
@@ -78,7 +78,7 @@ impl Game {
         let pk = self.pickups[i];
         let swap = self.tuning.weapon(pk.w.id).swap_time;
         let Some(p) = self.pm(id) else { return };
-        if !p.alive || p.downed || !near(p.body.pos, pk.pos, PICKUP_REACH + server_slack::PICKUP) {
+        if !p.alive || p.downed || !server_within(p.body.pos, pk.pos, PICKUP_REACH, PICKUP_HEIGHT) {
             return;
         }
         if p.weapons

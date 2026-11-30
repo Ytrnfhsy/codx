@@ -39,14 +39,16 @@ pub const SITE_REACH: f32 = 2.6;
 pub const BOMB_NEAR: f32 = 2.4;
 pub const SITE_NEAR_MARGIN: f32 = 0.4;
 
-/// What the server allows on top of a reach the client offers, by kind (the player moved
-/// on during the round trip, and a car moves under the hand).
-pub mod server_slack {
-    pub const PICKUP: f32 = 0.3;
-    pub const BOX: f32 = 0.5;
-    /// From `DOOR_REACH` (2.6) to the 2.8 the server allows.
-    pub const DOOR: f32 = 0.2;
-    pub const CAR: f32 = 1.0;
-    /// The height between the feet and a pickup: 1.8 for the client, 2.0 on the server.
-    pub const PICKUP_HEIGHT: f32 = 0.2;
+/// What the server allows on top of every reach the client offers (distances and
+/// heights alike). The server checks where the player is on its side, which is where the
+/// client was about a round trip and a tick ago: at a sprint (~5 m/s) and ~100 ms that is
+/// half a metre. Too small, and a player who walked past while pressing the key is turned
+/// down; too big, and a cheating client reaches through more than it should.
+pub const LAG_SLACK: f32 = 0.5;
+
+/// The server's check for a reach the client offers: `thing` within `reach` of the
+/// player's feet over the ground and `height` above or below them, each with `LAG_SLACK`.
+pub fn server_within(feet: glam::Vec3, thing: glam::Vec3, reach: f32, height: f32) -> bool {
+    let d = thing - feet;
+    glam::vec2(d.x, d.z).length() < reach + LAG_SLACK && d.y.abs() < height + LAG_SLACK
 }

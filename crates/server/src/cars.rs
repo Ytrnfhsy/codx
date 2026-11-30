@@ -4,7 +4,7 @@
 use crate::game::{Dest, Game};
 use glam::{vec3, Vec3};
 use toon_shared::cars::{car_step, CarInput, CarKind, CarState, SEATS};
-use toon_shared::interact::{server_slack, CAR_REACH};
+use toon_shared::interact::{server_within, CAR_HEIGHT, CAR_REACH};
 use toon_shared::lang::t;
 use toon_shared::protocol::{EntSnap, S2C};
 use toon_shared::weapons::Cause;
@@ -82,7 +82,7 @@ impl Game {
         let Some(c) = self.cars.iter_mut().find(|c| c.id == car) else {
             return;
         };
-        if c.state.pos.distance(pos) > CAR_REACH + server_slack::CAR {
+        if !server_within(pos, c.state.pos, CAR_REACH, CAR_HEIGHT) {
             return;
         }
         let Some(k) = c.seats.iter().position(|s| s.is_none()) else {

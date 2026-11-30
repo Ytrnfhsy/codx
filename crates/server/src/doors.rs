@@ -43,7 +43,7 @@ impl Game {
         if !p.alive || p.downed || p.in_plane || self.seat_of(id).is_some() {
             return false;
         }
-        if p.eye().distance(d.centre()) > interact::DOOR_REACH + interact::server_slack::DOOR {
+        if p.eye().distance(d.centre()) > interact::DOOR_REACH + interact::LAG_SLACK {
             return false;
         }
         let now = self.world.door_open[k];
