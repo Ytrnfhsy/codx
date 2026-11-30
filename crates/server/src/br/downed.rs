@@ -42,15 +42,9 @@ impl Game {
                 .filter(|o| o.squad == squad && o.id != id)
                 .map(|o| o.id)
                 .collect();
-            let reviver = mates.into_iter().find(|&o| {
-                self.holding(
-                    o,
-                    toon_shared::interact::Kind::Revive,
-                    id as u16,
-                    pos,
-                    toon_shared::interact::REVIVE_REACH,
-                )
-            });
+            let reviver = mates
+                .into_iter()
+                .find(|&o| self.holding(o, toon_shared::interact::Kind::Revive, id as u16, pos));
             let now = self.time;
             let (bleed, revive_time, revive_hp) = (
                 self.cfg.br.bleed_time.max(1.0),
