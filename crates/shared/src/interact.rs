@@ -413,15 +413,22 @@ mod tests {
     }
 
     #[test]
-    fn a_box_holding_either_end_does_not_block() {
+    fn a_thing_inside_a_box_is_reached_but_not_from_inside_one() {
         let w = world();
-        // eyes inside the brick wall (pressed into it), a gun lying inside it: reachable
+        // a gun sunk into the wall's top, reached from in front of it: yes
         let me = Reacher {
+            feet: vec3(1.2, 0.0, 0.0),
+            eye: vec3(1.2, 1.6, 0.0),
+            look: vec3(1.0, -0.6, 0.0).normalize(),
+        };
+        assert!(me.sees(&w, &gun(1, 2.15, 0.0)));
+        // eyes inside the wall (pressed into it), the gun beyond it: no
+        let pressed = Reacher {
             feet: vec3(2.1, 0.0, 0.0),
             eye: vec3(2.1, 1.6, 0.0),
             look: vec3(1.0, -0.6, 0.0).normalize(),
         };
-        assert!(me.sees(&w, &gun(1, 2.2, 0.5)));
+        assert!(!pressed.sees(&w, &gun(1, 3.0, 0.0)));
     }
 
     #[test]

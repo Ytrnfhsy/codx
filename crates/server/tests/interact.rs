@@ -45,10 +45,8 @@ fn stand(g: &mut Game, me: u8, x: f32, z: f32) {
     p.pitch = -0.5;
 }
 
-#[test]
-fn nothing_is_taken_through_a_wall() {
-    let (mut g, me) = game();
-    // a thin solid wall standing on the floor, with open floor on both sides
+/// A thin solid wall standing on the floor of the Depot, with open floor on both sides.
+fn thin_wall(g: &Game) -> toon_shared::physics::Aabb {
     let free = |g: &Game, x: f32, z: f32| {
         let p = glam::vec3(x, 1.0, z);
         !g.world
@@ -56,7 +54,7 @@ fn nothing_is_taken_through_a_wall() {
             .iter()
             .any(|b| p.cmpge(b.min - 0.3).all() && p.cmple(b.max + 0.3).all())
     };
-    let wall = (0..g.world.boxes.len())
+    (0..g.world.boxes.len())
         .find(|&i| {
             let b = g.world.boxes[i];
             let s = b.max - b.min;
@@ -66,11 +64,17 @@ fn nothing_is_taken_through_a_wall() {
                 && s.z > 3.0
                 && b.min.y < 0.3
                 && b.max.y > 2.6
-                && free(&g, b.min.x - 0.7, z)
-                && free(&g, b.max.x + 0.7, z)
+                && free(g, b.min.x - 0.7, z)
+                && free(g, b.max.x + 0.7, z)
         })
         .map(|i| g.world.boxes[i])
-        .expect("the Depot has a thin wall");
+        .expect("the Depot has a thin wall")
+}
+
+#[test]
+fn nothing_is_taken_through_a_wall() {
+    let (mut g, me) = game();
+    let wall = thin_wall(&g);
     let z = (wall.min.z + wall.max.z) * 0.5;
     // a gun on the far side, within reach of the near side
     let mut w = g.p(me).unwrap().weapons[0];
@@ -110,4 +114,38 @@ fn too_far_is_too_far_even_with_the_lag_margin() {
     stand(&mut g, me, pk.pos.x - 2.6, pk.pos.z);
     g.handle(me, C2S::PickUp(pk.id));
     assert_eq!(g.p(me).unwrap().weapon().id, WeaponId::Negev);
+}
+
+#[test]
+fn not_through_a_wall_crouched_or_lying_right_against_it() {
+    use toon_shared::physics::Stance;
+    let (mut g, me) = game();
+    let wall = thin_wall(&g);
+    let z = (wall.min.z + wall.max.z) * 0.5;
+    let mut w = g.p(me).unwrap().weapons[0];
+    w.id = WeaponId::Negev;
+    g.drop_weapon(w, glam::vec3(wall.max.x + 0.3, 1.0, z));
+    let pk = *g.pickups.last().unwrap();
+    let mine = g.p(me).unwrap().weapon().id;
+    // the body's edge on the wall, and pushed a little into it (eyes inside the wall)
+    let edge = wall.min.x - toon_shared::consts::PLAYER_RADIUS;
+    for (stance, x) in [
+        (Stance::Crouch, edge),
+        (Stance::Prone, edge),
+        (Stance::Crouch, wall.min.x + 0.05),
+        (Stance::Prone, wall.min.x + 0.05),
+    ] {
+        // (the floor by the wall: inside it the wall's top would count as floor)
+        stand(&mut g, me, edge, z);
+        let p = g.pm(me).unwrap();
+        p.body.pos.x = x;
+        p.body.stance = stance;
+        assert!(pk.pos.distance(g.p(me).unwrap().body.pos) < 1.0);
+        g.handle(me, C2S::PickUp(pk.id));
+        assert_eq!(
+            g.p(me).unwrap().weapon().id,
+            mine,
+            "taken through the wall {stance:?} at {x}"
+        );
+    }
 }
