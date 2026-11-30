@@ -188,6 +188,39 @@ struct App {
     reel_rt: Option<RenderTarget>,
     prev_mouse: Vec2,
     video_check: video_check::VideoCheck,
+    window: WindowWatch,
+}
+
+/// Whether the window is minimised (macroquad tells it only as an event).
+struct WindowWatch {
+    events: usize,
+    minimized: bool,
+}
+
+impl WindowWatch {
+    fn new() -> WindowWatch {
+        WindowWatch {
+            events: utils::register_input_subscriber(),
+            minimized: false,
+        }
+    }
+
+    /// Once a frame: takes in what happened to the window since.
+    fn update(&mut self) {
+        let id = self.events;
+        utils::repeat_all_miniquad_input(self, id);
+    }
+}
+
+impl miniquad::EventHandler for WindowWatch {
+    fn update(&mut self) {}
+    fn draw(&mut self) {}
+    fn window_minimized_event(&mut self) {
+        self.minimized = true;
+    }
+    fn window_restored_event(&mut self) {
+        self.minimized = false;
+    }
 }
 
 /// The game's main loop: one frame of the current screen, then the frame is shown.
@@ -228,22 +261,51 @@ async fn amain(args: Args) {
                 matches!(screen, Screen::Game(_)),
             );
         }
+        app.window.update();
         if let Screen::Game(g) = &mut screen {
-            // (only real play counts: not the lobby, a killcam or the results)
-            let playing = g.alive && !g.in_br_lobby() && g.killcam.is_none() && !g.summary_active();
-            if let Some(p) = app.video_check.frame(input.dt, playing, &mut app.settings) {
+            // live play only (`video_check`): in the match on foot or in a vehicle, not the
+            // plane, the lobby, a killcam, the results, a menu or the chat (the cursor is the
+            // game's then), the window not minimised
+            let live = g.alive
+                && !g.in_br_lobby()
+                && !g.br.as_ref().is_some_and(|b| b.in_plane)
+                && g.killcam.is_none()
+                && !g.summary_active()
+                && app.grabbed
+                && !app.window.minimized;
+            let now = clock::now();
+            let gold = Color::new(1.0, 0.85, 0.4, 1.0);
+            if let Some(video_check::Verdict::Lowered(from, to)) =
+                app.video_check
+                    .frame(clock::frame_time(), live, now, &mut app.settings)
+            {
                 g.center_msg(
                     format!(
-                        "{} «{}»",
+                        "{} «{}» · F10 — {} «{}»",
                         t(
                             "Графіку знижено для плавності:",
                             "Graphics lowered to keep it smooth:"
                         ),
-                        p.name()
+                        to.name(),
+                        t("повернути", "back to"),
+                        from.name()
                     ),
-                    5.0,
-                    Color::new(1.0, 0.85, 0.4, 1.0),
+                    video_check::REVERT_SECS,
+                    gold,
                 );
+            }
+            if is_key_pressed(KeyCode::F10) {
+                if let Some(p) = app.video_check.revert(now, &mut app.settings) {
+                    g.center_msg(
+                        format!(
+                            "{} «{}»",
+                            t("Графіку повернено:", "Graphics back to:"),
+                            p.name()
+                        ),
+                        3.0,
+                        gold,
+                    );
+                }
             }
         }
         let flow = match &mut screen {
@@ -406,6 +468,7 @@ async fn load(args: Args) -> App {
         reel_rt: None,
         prev_mouse: Vec2::ZERO,
         video_check: Default::default(),
+        window: WindowWatch::new(),
         args,
     }
 }

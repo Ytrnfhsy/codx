@@ -78,6 +78,9 @@ pub struct Settings {
     /// Settings files from before it count as checked: their owners chose already.
     #[serde(default = "yes")]
     pub video_checked: bool,
+    /// That check lowered the preset (the video page says so).
+    #[serde(default)]
+    pub auto_preset: bool,
     /// A number this installation made up once: servers keep our records under it.
     #[serde(default)]
     pub player_key: u64,
@@ -166,6 +169,7 @@ impl Settings {
             read_only: false,
             fresh: false,
             video_checked: false,
+            auto_preset: false,
             player_key: 0,
             party_token: String::new(),
             play_mode: "br".into(),
