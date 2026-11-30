@@ -446,6 +446,8 @@ impl Game {
             &mut pitch,
         );
         self.bot_apply(id, bot, &v, &inp, (yaw, pitch), use_key, fire_dirs, dt);
+        // the use key held: on what the shared choice picks (`interact`)
+        self.bot_use(id, use_key);
         self.bot_pick_gun(id, &v, target, dist_to_target);
         let BotView {
             mag,

@@ -44,11 +44,10 @@ impl Game {
                 continue;
             }
             let (drop_id, at) = (d.id, d.pos);
-            // (bots do not open crates yet: they learn to in a later step)
             let holder = ids
                 .iter()
                 .copied()
-                .find(|&p| self.holding(p, Kind::SupplyDrop, drop_id, at, 0.0));
+                .find(|&p| self.holding(p, Kind::SupplyDrop, drop_id, at));
             let Some(who) = holder else {
                 self.br.drops[i].opening = None;
                 i += 1;

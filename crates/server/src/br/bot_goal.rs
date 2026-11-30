@@ -148,7 +148,7 @@ impl Game {
                     && near(at) < toon_shared::interact::PICKUP_REACH
                     && (at.y - pos.y).abs() < 1.8
                 {
-                    self.pick_up(id, ent);
+                    self.bot_tap(id, toon_shared::interact::Kind::Weapon, ent);
                 }
                 if skydiving || !Self::br_bot_gave_up(bot, ent, at, pos, time) {
                     return (Some(at), false, false);
@@ -177,13 +177,18 @@ impl Game {
                 }
             }
         }
-        // a landed supply crate not too far away (inside the zone): the best gear there is
+        // a landed supply crate not too far away (inside the zone): the best gear there is;
+        // next to it, the key held on it until it opens (then its box is searched like any)
         if !skydiving && armed {
-            if let Some(d) = self.br.drops.iter().find(|d| {
-                d.landed && zone.contains(time, d.pos) && (25.0..220.0).contains(&near(d.pos))
-            }) {
+            if let Some(d) = self
+                .br
+                .drops
+                .iter()
+                .find(|d| d.landed && zone.contains(time, d.pos) && near(d.pos) < 220.0)
+            {
                 let g = self.nav.snap(d.pos).unwrap_or(d.pos);
-                return (Some(g), false, false);
+                let by = near(d.pos) < toon_shared::interact::BOX_REACH * 0.8;
+                return (Some(g), by, false);
             }
         }
         if !skydiving {
@@ -237,7 +242,7 @@ impl Game {
                 if near(at) < toon_shared::interact::SUPPLIES_WALK_OVER
                     && (at.y - pos.y).abs() < toon_shared::interact::PICKUP_HEIGHT
                 {
-                    self.br_pick(id, ent);
+                    self.bot_tap(id, toon_shared::interact::Kind::Loot, ent);
                 }
                 if !Self::br_bot_gave_up(bot, ent, at, pos, time) {
                     return (Some(at), false, false);

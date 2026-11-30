@@ -2287,3 +2287,105 @@ fn testing_commands_drop_a_crate_and_knock_a_squadmate_down() {
         .unwrap();
     assert!(exec_as(&mut g, Some(me), &format!("down {enemy}")).contains("загону"));
 }
+
+/// Bots use the shared system too: a bot facing a shut door in reach opens it, one by a
+/// landed crate holds the key on it until it opens.
+#[test]
+fn bots_open_doors_and_crates_through_the_shared_choice() {
+    use toon_shared::interact::SUPPLY_DROP_HOLD;
+    let mut cfg = ServerConfig {
+        ready_check: false,
+        data_dir: std::env::temp_dir()
+            .join("tw-br-bots-use")
+            .to_string_lossy()
+            .into(),
+        ..Default::default()
+    };
+    cfg.br.bots = 4;
+    cfg.br.max_players = 4;
+    let mut g = Game::new(cfg);
+    g.rng = toon_shared::rng::Rng::new(8);
+    g.change_map(MapId::Island, Mode::Br);
+    let me = g
+        .connect(
+            "127.0.0.1:5030".parse().unwrap(),
+            "Гравець",
+            "",
+            toon_shared::consts::PROTOCOL_VERSION,
+        )
+        .unwrap();
+    g.handle(me, C2S::JoinTeam(None));
+    for _ in 0..(60.0 / TICK_DT) as usize {
+        g.tick(TICK_DT);
+        g.outbox.clear();
+        if g.br.running {
+            break;
+        }
+    }
+    let bot = g.players.iter().flatten().find(|p| p.is_bot()).unwrap().id;
+    g.br_jump(bot);
+    // a shut door, the bot 1.5 m in front of it looking at it
+    let k = 0usize;
+    g.world.set_door(k, false);
+    let c = g.world.doors[k].centre();
+    let (lo, hi) = (g.world.doors[k].shut[0], g.world.doors[k].shut[1]);
+    // (across the panel's thin side)
+    let across = if (hi.x - lo.x) < (hi.z - lo.z) {
+        glam::vec3(1.0, 0.0, 0.0)
+    } else {
+        glam::vec3(0.0, 0.0, 1.0)
+    };
+    let floor = lo.y;
+    let at = glam::vec3(c.x, floor, c.z) + across * 1.5;
+    let face = |g: &mut Game, from: glam::Vec3, to: glam::Vec3| {
+        let p = g.pm(bot).unwrap();
+        p.body.pos = from;
+        p.body.vel = glam::Vec3::ZERO;
+        p.body.chute = Chute::None;
+        let d = to - (from + glam::vec3(0.0, 1.6, 0.0));
+        p.yaw = toon_shared::yaw_of(d);
+        p.pitch = (d.y / glam::vec2(d.x, d.z).length()).atan();
+    };
+    face(&mut g, at, c);
+    g.tick = 0;
+    g.bots_open_doors();
+    assert!(
+        g.world.door_open[k],
+        "the bot did not open the door in front of it"
+    );
+    // looking away, it leaves a shut door alone
+    g.world.set_door(k, false);
+    face(&mut g, at, at + across * 5.0 + glam::vec3(0.0, 1.6, 0.0));
+    g.tick = 0;
+    g.bots_open_doors();
+    assert!(!g.world.door_open[k], "opened a door behind its back");
+
+    // a landed crate next to the bot: its use key held, the crate opens into a box
+    let ground = {
+        let p = g.p(bot).unwrap().body.pos;
+        glam::vec3(p.x + 40.0, 0.0, p.z)
+    };
+    let id = g.br_drop_at(ground);
+    for _ in 0..(3.0 / TICK_DT) as usize {
+        g.tick(TICK_DT);
+        g.outbox.clear();
+    }
+    let d = g.br.drops.iter().find(|d| d.id == id).unwrap().clone();
+    assert!(d.landed);
+    let by = d.pos + glam::vec3(1.2, 0.0, 0.0);
+    let boxes = g.br.boxes.len();
+    for _ in 0..((SUPPLY_DROP_HOLD + 0.5) / TICK_DT) as usize {
+        face(&mut g, by, d.pos);
+        g.bot_use(bot, true);
+        g.tick(TICK_DT);
+        g.outbox.clear();
+        if !g.br.drops.iter().any(|x| x.id == id) {
+            break;
+        }
+    }
+    assert!(
+        !g.br.drops.iter().any(|x| x.id == id),
+        "the bot did not open the crate"
+    );
+    assert_eq!(g.br.boxes.len(), boxes + 1);
+}

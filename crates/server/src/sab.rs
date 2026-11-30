@@ -101,7 +101,6 @@ impl Game {
                     interact::Kind::BombSite { defuse: true },
                     site.index() as u16,
                     pos,
-                    interact::DEFUSE_REACH,
                 )
             });
             match defuser {
@@ -212,7 +211,6 @@ impl Game {
                     interact::Kind::BombSite { defuse: false },
                     team.enemy().index() as u16,
                     site,
-                    interact::SITE_REACH,
                 ) {
                     let start = match self.sab.plant {
                         Some((who, s)) if who == c => s,

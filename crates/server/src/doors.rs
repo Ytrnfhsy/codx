@@ -83,9 +83,22 @@ impl Game {
         true
     }
 
-    /// Bots open the shut doors they walk up to.
+    /// Bots open the shut doors they come up to: a shut door the shared choice picks for
+    /// them (`interact::choose`: in reach, looked at — bots look where they go — and not
+    /// through a wall), worked through the same check as a person's tap.
     pub fn bots_open_doors(&mut self) {
         if self.world.doors.is_empty() || !self.tick.is_multiple_of(5) {
+            return;
+        }
+        let shut: Vec<interact::Interactable> = (0..self.world.doors.len())
+            .filter(|&k| !self.world.door_open[k])
+            .map(|k| interact::Interactable {
+                kind: interact::Kind::Door { open: false },
+                id: k as u16,
+                pos: self.world.doors[k].centre(),
+            })
+            .collect();
+        if shut.is_empty() {
             return;
         }
         let mut want: Vec<(u8, u16)> = Vec::new();
@@ -93,20 +106,15 @@ impl Game {
             if !p.is_bot() || !p.alive || p.in_plane || p.downed {
                 continue;
             }
-            let at = p.body.pos;
-            for (k, d) in self.world.doors.iter().enumerate() {
-                if self.world.door_open[k] {
-                    continue;
-                }
-                let c = d.centre();
-                let flat = glam::vec2(c.x - at.x, c.z - at.z).length();
-                if flat < interact::BOT_DOOR_REACH && (c.y - at.y).abs() < 2.0 {
-                    want.push((p.id, k as u16));
-                }
+            if let Some(d) = interact::choose(&p.reacher(), &shut, None, &self.world) {
+                want.push((p.id, d.id));
             }
         }
         for (id, k) in want {
-            self.use_door(id, k, Some(true));
+            // (two bots at one door: the second finds it open and leaves it so)
+            if !self.world.door_open[k as usize] {
+                self.bot_tap(id, interact::Kind::Door { open: false }, k);
+            }
         }
     }
 }

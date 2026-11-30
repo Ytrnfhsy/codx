@@ -9,7 +9,6 @@
 use crate::game::Game;
 use glam::Vec3;
 use toon_shared::interact::{Action, Interactable, Kind, Refusal, Target};
-use toon_shared::protocol::flags;
 use toon_shared::protocol::S2C;
 use toon_shared::Mode;
 
@@ -162,17 +161,13 @@ impl Game {
         }
     }
 
-    /// Whether player `who` holds the use key on a held thing this tick: a person by a
-    /// hold they started on it that still reaches it (one that no longer reaches is let
-    /// go: they have to press again), a bot by its use key within `bot_reach` (bots move
-    /// onto holds in a later step).
-    pub fn holding(&mut self, who: u8, kind: Kind, thing: u16, pos: Vec3, bot_reach: f32) -> bool {
+    /// Whether player `who` holds the use key on a held thing this tick: a hold they
+    /// started on it (`HoldStart`, a bot's `bot_use`) that still reaches it; one that no
+    /// longer reaches is let go, and has to be started again.
+    pub fn holding(&mut self, who: u8, kind: Kind, thing: u16, pos: Vec3) -> bool {
         let Some(p) = self.p(who) else { return false };
         if !p.alive || p.downed {
             return false;
-        }
-        if p.is_bot() {
-            return p.flags & flags::USE != 0 && p.body.pos.distance(pos) < bot_reach;
         }
         let target = Target { kind, id: thing };
         if p.hold != Some(target) {
@@ -190,6 +185,66 @@ impl Game {
             }
         }
         ok
+    }
+
+    /// A bot's use key: held (`down`) on the held thing `interact::choose` picks for it —
+    /// a squadmate down, a bomb site, the planted bomb, a landed crate — through the same
+    /// checks as a person's `HoldStart`; let go when the key is up.
+    pub fn bot_use(&mut self, id: u8, down: bool) {
+        if !down {
+            if let Some(p) = self.pm(id) {
+                p.hold = None;
+            }
+            return;
+        }
+        let Some(p) = self.p(id) else { return };
+        let (who, last) = (p.reacher(), p.hold);
+        let mut list = Vec::new();
+        let (squad, team) = (p.squad, p.team);
+        for o in self.players.iter().flatten() {
+            if squad != 0 && o.squad == squad && o.id != id && o.alive && o.downed {
+                list.push(Interactable {
+                    kind: Kind::Revive,
+                    id: o.id as u16,
+                    pos: o.body.pos,
+                });
+            }
+        }
+        if self.mode == Mode::Sab {
+            if self.sab.carrier == Some(id) {
+                let site = team.enemy();
+                list.push(Interactable {
+                    kind: Kind::BombSite { defuse: false },
+                    id: site.index() as u16,
+                    pos: self.map.sites[site.index()],
+                });
+            } else if self.sab.planted_at == Some(team) {
+                list.push(Interactable {
+                    kind: Kind::BombSite { defuse: true },
+                    id: team.index() as u16,
+                    pos: self.sab.pos,
+                });
+            }
+        }
+        for d in self.br.drops.iter().filter(|d| d.landed) {
+            list.push(Interactable {
+                kind: Kind::SupplyDrop,
+                id: d.id,
+                pos: d.pos,
+            });
+        }
+        let Some(it) = toon_shared::interact::choose(&who, &list, last, &self.world) else {
+            return;
+        };
+        if last != Some(it.target()) {
+            let _ = self.try_interact(id, it.kind, it.id, Action::HoldStart);
+        }
+    }
+
+    /// A bot taps the use key on a thing (a gun, supplies, a door): the same checks as a
+    /// person's, without the answer. Whether it was done.
+    pub fn bot_tap(&mut self, id: u8, kind: Kind, thing: u16) -> bool {
+        self.try_interact(id, kind, thing, Action::Tap).is_ok()
     }
 
     /// Where a thing is, if it is there.
