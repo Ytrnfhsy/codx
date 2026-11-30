@@ -3,9 +3,7 @@
 
 use crate::game::{Dest, Game, WState};
 use glam::{vec3, Vec3};
-use toon_shared::interact::{
-    server_within, AMMO_WALK_OVER, AMMO_WALK_OVER_HEIGHT, PICKUP_HEIGHT, PICKUP_REACH,
-};
+use toon_shared::interact::{Kind, AMMO_WALK_OVER, AMMO_WALK_OVER_HEIGHT};
 use toon_shared::protocol::{EntSnap, S2C};
 use toon_shared::tr;
 
@@ -81,10 +79,10 @@ impl Game {
         };
         let pk = self.pickups[i];
         let swap = self.tuning.weapon(pk.w.id).swap_time;
-        let Some(p) = self.pm(id) else { return };
-        if !p.alive || p.downed || !server_within(p.body.pos, pk.pos, PICKUP_REACH, PICKUP_HEIGHT) {
+        if !self.reaches(id, Kind::Weapon, ent, pk.pos) {
             return;
         }
+        let Some(p) = self.pm(id) else { return };
         if p.weapons
             .iter()
             .any(|w| w.id == pk.w.id && (w.mag > 0 || w.reserve > 0))

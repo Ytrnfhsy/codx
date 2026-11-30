@@ -4,7 +4,7 @@
 use crate::game::{Dest, Game};
 use glam::{vec3, Vec3};
 use toon_shared::cars::{car_step, CarInput, CarKind, CarState, SEATS};
-use toon_shared::interact::{server_within, CAR_HEIGHT, CAR_REACH};
+use toon_shared::interact::Kind;
 use toon_shared::lang::t;
 use toon_shared::protocol::{EntSnap, S2C};
 use toon_shared::weapons::Cause;
@@ -78,13 +78,15 @@ impl Game {
         if !p.alive || p.downed || p.in_plane || p.body.chute != toon_shared::physics::Chute::None {
             return;
         }
-        let pos = p.body.pos;
+        let Some(at) = self.cars.iter().find(|c| c.id == car).map(|c| c.state.pos) else {
+            return;
+        };
+        if !self.reaches(id, Kind::Seat { change: false }, car, at) {
+            return;
+        }
         let Some(c) = self.cars.iter_mut().find(|c| c.id == car) else {
             return;
         };
-        if !server_within(pos, c.state.pos, CAR_REACH, CAR_HEIGHT) {
-            return;
-        }
         let Some(k) = c.seats.iter().position(|s| s.is_none()) else {
             return;
         };

@@ -2,29 +2,42 @@
 
 use super::*;
 use toon_shared::interact as reach;
+use toon_shared::interact::{self, Interactable, Kind, Reacher, Target};
 
 impl GameClient {
-    /// The closest dropped weapon in reach that we don't already carry.
+    /// What the use key works on now (`interact::choose`: in reach, looked at, not
+    /// through a wall; the last choice kept unless another is clearly better).
     pub(super) fn find_pickup(&self) -> Option<(u16, Pick)> {
-        // what we look at, within reach: the one nearest the crosshair wins (a little
-        // nearer is a little better); right at our feet anything goes
-        let me = self.body.pos;
-        let eye = self.eye();
-        let look = look_dir(self.yaw, self.pitch);
-        let score = |pos: &[f32; 3], max: f32, lift: f32| {
-            let p = Vec3::from_array(*pos);
-            let flat = vec2(p.x - me.x, p.z - me.z).length();
-            if flat > max || (p.y - me.y).abs() > reach::PICKUP_HEIGHT {
-                return None;
-            }
-            let to = p + vec3(0.0, lift, 0.0) - eye;
-            let angle = to.normalize_or_zero().dot(look).clamp(-1.0, 1.0).acos();
-            let cone = if flat < 0.9 { 1.4 } else { 0.55 };
-            (angle < cone).then_some(angle * 4.0 + flat * 0.25)
+        let things = self.usable_things();
+        let list: Vec<Interactable> = things.iter().map(|t| t.0).collect();
+        let who = Reacher {
+            feet: self.body.pos,
+            eye: self.eye(),
+            look: look_dir(self.yaw, self.pitch),
         };
+        let last = self.pickup_target.map(|(id, p)| Target {
+            kind: kind_of(p),
+            id,
+        });
+        let chosen = interact::choose(&who, &list, last, &self.world)?;
+        things
+            .iter()
+            .find(|t| t.0.target() == chosen.target())
+            .map(|t| (chosen.id, t.1))
+    }
+
+    /// Everything around that the use key could work on, and what the hint calls it:
+    /// guns we do not carry, supplies, death boxes, cars with a free seat, doors.
+    fn usable_things(&self) -> Vec<(Interactable, Pick)> {
         // (the battle royale's empty slots hold a placeholder pistol)
         let empty = self.br.as_ref().map_or(0, |b| b.empty);
-        self.ents
+        let at = |kind: Kind, id: u16, pos: &[f32; 3]| Interactable {
+            kind,
+            id,
+            pos: Vec3::from_array(*pos),
+        };
+        let mut out: Vec<(Interactable, Pick)> = self
+            .ents
             .iter()
             .filter_map(|e| match e {
                 EntSnap::Weapon {
@@ -35,21 +48,17 @@ impl GameClient {
                         .iter()
                         .enumerate()
                         .any(|(k, w)| w.0 == *weapon && empty & (1 << k) == 0);
-                    score(pos, reach::PICKUP_REACH, 0.1)
-                        .filter(|_| !have)
-                        .map(|d| (d, *id, Pick::Weapon(*weapon)))
+                    (!have).then(|| (at(Kind::Weapon, *id, pos), Pick::Weapon(*weapon)))
                 }
                 EntSnap::Loot {
                     id,
                     kind,
                     amount,
                     pos,
-                } => score(pos, reach::PICKUP_REACH, 0.2)
-                    .map(|d| (d, *id, Pick::Loot(*kind, *amount))),
+                } => Some((at(Kind::Loot, *id, pos), Pick::Loot(*kind, *amount))),
                 EntSnap::DeathBox { id, pos } => {
-                    score(pos, reach::BOX_REACH, 0.3).map(|d| (d, *id, Pick::DeathBox))
+                    Some((at(Kind::DeathBox, *id, pos), Pick::DeathBox))
                 }
-                // a car with a free seat (a little further: it is big)
                 EntSnap::Car {
                     id,
                     kind,
@@ -57,46 +66,23 @@ impl GameClient {
                     seats,
                     ..
                 } if seats.contains(&255) => {
-                    let p = Vec3::from_array(*pos);
-                    let d = vec2(p.x - me.x, p.z - me.z).length();
-                    (d < reach::CAR_REACH && (p.y - me.y).abs() < reach::CAR_HEIGHT).then_some((
-                        d + 1.5,
-                        *id,
-                        Pick::Car(*kind),
-                    ))
+                    Some((at(Kind::Seat { change: false }, *id, pos), Pick::Car(*kind)))
                 }
                 _ => None,
             })
-            .chain(self.door_in_reach())
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, id, w)| (id, w))
-    }
-
-    /// The door we look at, close enough to work (a little behind the things on the
-    /// ground, so that loot by a doorway is still picked up).
-    fn door_in_reach(&self) -> Option<(f32, u16, Pick)> {
-        if self.world.doors.is_empty() {
-            return None;
+            .collect();
+        for (k, d) in self.world.doors.iter().enumerate() {
+            let open = self.world.door_open[k];
+            out.push((
+                Interactable {
+                    kind: Kind::Door { open },
+                    id: k as u16,
+                    pos: d.centre(),
+                },
+                Pick::Door(open),
+            ));
         }
-        let eye = self.eye();
-        let look = look_dir(self.yaw, self.pitch);
-        self.world
-            .doors
-            .iter()
-            .enumerate()
-            .filter_map(|(k, d)| {
-                let to = d.centre() - eye;
-                let dist = to.length();
-                let angle = to.normalize_or_zero().dot(look).clamp(-1.0, 1.0).acos();
-                (dist < reach::DOOR_REACH && angle < 0.9).then(|| {
-                    (
-                        angle * 4.0 + dist * 0.25 + 0.8,
-                        k as u16,
-                        Pick::Door(self.world.door_open[k]),
-                    )
-                })
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0))
+        out
     }
 
     /// Standing where F plants, defuses or picks up the bomb.
@@ -116,5 +102,16 @@ impl GameClient {
                 .sites
                 .iter()
                 .any(|s| flat(*s) < reach::SITE_REACH + reach::SITE_NEAR_MARGIN)
+    }
+}
+
+/// The kind of thing a hint is about.
+pub fn kind_of(p: Pick) -> Kind {
+    match p {
+        Pick::Weapon(_) => Kind::Weapon,
+        Pick::Loot(..) => Kind::Loot,
+        Pick::DeathBox => Kind::DeathBox,
+        Pick::Car(_) => Kind::Seat { change: false },
+        Pick::Door(open) => Kind::Door { open },
     }
 }

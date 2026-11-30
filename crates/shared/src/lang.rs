@@ -79,6 +79,27 @@ pub fn t(uk: &'static str, en: &'static str) -> &'static str {
     }
 }
 
+/// What the use key does, as its hint says it: "F — pick up AK", "F — open the door".
+/// One table for every interaction (`interact::Kind::prompt`), the verb only.
+pub mod prompt {
+    use super::Text;
+
+    pub const PICK_UP: Text = ("підібрати", "pick up");
+    pub const SWAP: Text = ("замінити на", "swap for");
+    pub const SEARCH_BOX: Text = ("обшукати ящик", "search the box");
+    pub const OPEN_CRATE: Text = ("відкрити скидання", "open the drop");
+    pub const OPEN_DOOR: Text = ("відчинити двері", "open the door");
+    pub const SHUT_DOOR: Text = ("зачинити двері", "shut the door");
+    pub const GET_IN: Text = ("сісти", "get in");
+    pub const CHANGE_SEAT: Text = ("пересісти", "change seats");
+    pub const REVIVE: Text = ("підняти", "revive");
+    pub const TAKE_BOMB: Text = ("взяти бомбу", "take the bomb");
+    pub const PLANT: Text = ("закласти бомбу", "plant the bomb");
+    pub const DEFUSE: Text = ("знешкодити бомбу", "defuse the bomb");
+    /// Before the verb of a held action: "hold F — revive".
+    pub const HOLD: Text = ("утримуй", "hold");
+}
+
 /// `format!` in the current language: `tr!("{n} вбивств", "{n} kills")`.
 #[macro_export]
 macro_rules! tr {

@@ -28,7 +28,7 @@ use crate::settings::Settings;
 use crate::ui::*;
 use macroquad::prelude::*;
 use toon_shared::consts::*;
-use toon_shared::lang::t;
+use toon_shared::lang::{pick as pick_text, t};
 use toon_shared::protocol::{flags, EntSnap, LootKind, MatchState};
 use toon_shared::tr;
 use toon_shared::weapons::{Cause, Killstreak, WeaponId};
@@ -393,35 +393,15 @@ impl GameClient {
                         "{} — step off the bomb to pick it up",
                         what
                     )
-                } else if let Pick::Door(open) = pick {
-                    if open {
-                        tr!(
-                            "{} — зачинити двері",
-                            "{} — shut the door",
-                            key(Action::Use)
-                        )
-                    } else {
-                        tr!(
-                            "{} — відчинити двері",
-                            "{} — open the door",
-                            key(Action::Use)
-                        )
-                    }
-                } else if let Pick::DeathBox = pick {
-                    tr!(
-                        "{} — обшукати ящик",
-                        "{} — search the box",
-                        key(Action::Use)
-                    )
-                } else if let Pick::Car(_) = pick {
-                    tr!("{} — сісти: {}", "{} — get in: {}", key(Action::Use), what)
                 } else {
-                    tr!(
-                        "{} — підібрати {}",
-                        "{} — pick up {}",
-                        key(Action::Use),
-                        what
-                    )
+                    // the verb from the one table (`lang::prompt`); doors and boxes need
+                    // no name, a car's comes after a colon
+                    let verb = pick_text(crate::game::kind_of(pick).prompt());
+                    match pick {
+                        Pick::Door(_) | Pick::DeathBox => format!("{} — {verb}", key(Action::Use)),
+                        Pick::Car(_) => format!("{} — {verb}: {what}", key(Action::Use)),
+                        _ => format!("{} — {verb} {what}", key(Action::Use)),
+                    }
                 };
                 ui.centered(&text, cx, cy + 90.0, 20, TEXT);
                 // which guns take these rounds

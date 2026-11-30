@@ -5,7 +5,7 @@ use crate::br::Loot;
 use crate::game::{Game, WState};
 use crate::pickups::Pickup;
 use glam::{vec3, Vec3};
-use toon_shared::interact::{server_within, BOX_REACH, PICKUP_HEIGHT};
+use toon_shared::interact::Kind;
 use toon_shared::protocol::{BoxView, EntSnap, LootKind};
 
 #[derive(Clone, Debug)]
@@ -55,12 +55,9 @@ impl Game {
     }
 
     fn box_near(&self, id: u8, box_id: u16) -> Option<usize> {
-        let p = self.p(id)?;
-        if !p.alive || p.downed {
-            return None;
-        }
         let i = self.br.boxes.iter().position(|b| b.id == box_id)?;
-        server_within(p.body.pos, self.br.boxes[i].pos, BOX_REACH, PICKUP_HEIGHT).then_some(i)
+        self.reaches(id, Kind::DeathBox, box_id, self.br.boxes[i].pos)
+            .then_some(i)
     }
 
     /// Takes thing `idx` out of a box (supplies first, then guns). Supplies follow the
@@ -171,14 +168,14 @@ impl Game {
 
     /// What is in the box a player has open (while they stay next to it).
     pub fn box_view(&self, id: u8) -> Option<BoxView> {
-        let p = self.p(id)?;
-        let box_id = p.open_box?;
+        let box_id = self.p(id)?.open_box?;
         let b = self.br.boxes.iter().find(|b| b.id == box_id)?;
-        server_within(p.body.pos, b.pos, BOX_REACH, PICKUP_HEIGHT).then(|| BoxView {
-            id: b.id,
-            name: b.name.clone(),
-            items: b.items.clone(),
-            guns: b.guns.iter().map(|g| (g.id, g.mag)).collect(),
-        })
+        self.reaches(id, Kind::DeathBox, box_id, b.pos)
+            .then(|| BoxView {
+                id: b.id,
+                name: b.name.clone(),
+                items: b.items.clone(),
+                guns: b.guns.iter().map(|g| (g.id, g.mag)).collect(),
+            })
     }
 }

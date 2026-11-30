@@ -220,7 +220,32 @@ fn dropped_weapons_can_be_picked_up_and_scavenged() {
     g.handle(other, C2S::JoinTeam(Some(Team::Axis)));
     g.handle(other, C2S::SetLoadout(DEFAULT_CLASSES[0].1));
     run(&mut g, 1.0);
-    let spot = glam::vec3(-18.0, 0.0, 0.0);
+    // open floor for both, out of every box (5 m apart along x)
+    let free = |g: &Game, p: glam::Vec3| {
+        !g.world.boxes.iter().any(|b| {
+            p.x > b.min.x - 0.6
+                && p.x < b.max.x + 0.6
+                && p.z > b.min.z - 0.6
+                && p.z < b.max.z + 0.6
+                && b.max.y > p.y + 0.2
+                && b.min.y < p.y + 2.0
+        })
+    };
+    let floor = |g: &Game, x: f32, z: f32| {
+        let y = g
+            .world
+            .floor_below(glam::vec3(x, 2.0, z), 5.0)
+            .unwrap_or(0.0);
+        glam::vec3(x, y, z)
+    };
+    let spot = (-40..40)
+        .flat_map(|i| (-40..40).map(move |k| (i as f32, k as f32)))
+        .map(|(x, z)| floor(&g, x, z))
+        .find(|p| {
+            let q = floor(&g, p.x + 5.0, p.z);
+            (q.y - p.y).abs() < 0.01 && free(&g, *p) && free(&g, q)
+        })
+        .expect("open floor on the Depot");
     for (id, x) in [(me, 0.0), (other, 5.0)] {
         let p = g.pm(id).unwrap();
         p.alive = true;

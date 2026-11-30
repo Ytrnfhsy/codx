@@ -1,7 +1,7 @@
 //! Picking things up and using the inventory: medkits, bandages, sights, attachments.
 
 use super::*;
-use toon_shared::interact::{server_within, PICKUP_HEIGHT, PICKUP_REACH};
+use toon_shared::interact::Kind;
 
 impl Game {
     /// Picks up battle royale supplies with the use key (returns false if `ent` is not
@@ -12,12 +12,12 @@ impl Game {
             return false;
         };
         let l = self.br.loot[i];
+        if !self.reaches(id, Kind::Loot, ent, l.pos) {
+            return true;
+        }
         let Some(p) = self.players[id as usize].as_mut() else {
             return true;
         };
-        if !p.alive || p.downed || !server_within(p.body.pos, l.pos, PICKUP_REACH, PICKUP_HEIGHT) {
-            return true;
-        }
         let mut left = l.amount;
         // what it swaps out (dropped where the new one lay)
         let mut swapped: Option<(LootKind, u16)> = None;
