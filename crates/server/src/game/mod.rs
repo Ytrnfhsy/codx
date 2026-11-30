@@ -393,6 +393,28 @@ impl Game {
         }
     }
 
+    /// Whether player `id` may use the thing: alive and on their feet, near enough (with
+    /// the lag margin) and not through a wall (`interact::Reacher::server_allows`).
+    pub fn reaches(
+        &self,
+        id: u8,
+        kind: toon_shared::interact::Kind,
+        thing: u16,
+        pos: Vec3,
+    ) -> bool {
+        self.p(id).is_some_and(|p| {
+            p.alive
+                && !p.downed
+                && p.reacher().server_allows(
+                    &self.world,
+                    &toon_shared::interact::Interactable {
+                        kind,
+                        id: thing,
+                        pos,
+                    },
+                )
+        })
+    }
     pub fn p(&self, id: u8) -> Option<&Player> {
         self.players.get(id as usize).and_then(|p| p.as_ref())
     }

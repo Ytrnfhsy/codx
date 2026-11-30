@@ -426,7 +426,8 @@ impl World {
 
     /// True if a hand reaches from `a` to `b`: nothing solid between them but cloth (an
     /// awning, a net: the hand goes through), and the last `end` metres free (the thing
-    /// reached may be a box of the world itself, a door panel).
+    /// reached may be a box of the world itself, a door panel). A box that holds either
+    /// end does not count (eyes pressed into a wall, a gun sunk into a crate).
     pub fn reach_clear(&self, a: Vec3, b: Vec3, end: f32) -> bool {
         let d = b - a;
         let len = d.length();
@@ -435,12 +436,16 @@ impl World {
         }
         let d = d / len;
         let max = len - end;
+        let end_at = b;
         let inv = vec3(1.0 / d.x, 1.0 / d.y, 1.0 / d.z);
         let mut blocked = false;
         self.walk_ray(a, d, max, |cell, _| {
             for &i in cell {
                 let b = &self.boxes[i as usize];
+                let holds = |p: Vec3| p.cmpge(b.min).all() && p.cmple(b.max).all();
                 if self.mats[i as usize].blocks_movement()
+                    && !holds(a)
+                    && !holds(end_at)
                     && crate::ray::ray_aabb(a, inv, b.min, b.max).is_some_and(|(t, _)| t <= max)
                 {
                     blocked = true;

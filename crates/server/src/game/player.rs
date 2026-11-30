@@ -322,6 +322,14 @@ impl Player {
     pub fn eye(&self) -> Vec3 {
         self.body.pos + vec3(0.0, self.body.stance.eye(), 0.0)
     }
+    /// Where the player reaches from (`interact`).
+    pub fn reacher(&self) -> toon_shared::interact::Reacher {
+        toon_shared::interact::Reacher {
+            feet: self.body.pos,
+            eye: self.eye(),
+            look: toon_shared::look_dir(self.yaw, self.pitch),
+        }
+    }
     pub fn chest(&self) -> Vec3 {
         self.body.pos + vec3(0.0, self.body.stance.height() * 0.62, 0.0)
     }

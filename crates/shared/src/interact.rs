@@ -58,13 +58,6 @@ pub const SITE_NEAR_MARGIN: f32 = 0.4;
 /// down; too big, and a cheating client reaches through more than it should.
 pub const LAG_SLACK: f32 = 0.5;
 
-/// The server's check for a reach the client offers: `thing` within `reach` of the
-/// player's feet over the ground and `height` above or below them, each with `LAG_SLACK`.
-pub fn server_within(feet: Vec3, thing: Vec3, reach: f32, height: f32) -> bool {
-    let d = thing - feet;
-    vec2(d.x, d.z).length() < reach + LAG_SLACK && d.y.abs() < height + LAG_SLACK
-}
-
 /// What kind of thing the use key works on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -224,15 +217,25 @@ pub struct Reacher {
 }
 
 impl Reacher {
-    /// Near enough, measured as the kind wants (no lag margin: the client's judgement;
-    /// the server adds `LAG_SLACK` in its own checks).
+    /// Near enough, measured as the kind wants (the client's judgement: no lag margin).
     pub fn in_reach(&self, it: &Interactable) -> bool {
+        self.within(it, 0.0)
+    }
+
+    /// The server's check of what a client asks to use: near enough with `LAG_SLACK` on
+    /// every limit, and reachable by hand (not through a wall).
+    pub fn server_allows(&self, world: &World, it: &Interactable) -> bool {
+        self.within(it, LAG_SLACK) && self.sees(world, it)
+    }
+
+    fn within(&self, it: &Interactable, slack: f32) -> bool {
         match it.kind.measure() {
             Measure::Feet => {
                 let d = it.pos - self.feet;
-                vec2(d.x, d.z).length() <= it.kind.reach() && d.y.abs() <= it.kind.height()
+                vec2(d.x, d.z).length() <= it.kind.reach() + slack
+                    && d.y.abs() <= it.kind.height() + slack
             }
-            Measure::Eye => self.eye.distance(it.pos) <= it.kind.reach(),
+            Measure::Eye => self.eye.distance(it.pos) <= it.kind.reach() + slack,
         }
     }
 
@@ -407,6 +410,18 @@ mod tests {
             look: vec3(-1.0, -0.6, 0.0).normalize(),
         };
         assert_eq!(choose(&me, &[under], None, &w).map(|t| t.id), Some(1));
+    }
+
+    #[test]
+    fn a_box_holding_either_end_does_not_block() {
+        let w = world();
+        // eyes inside the brick wall (pressed into it), a gun lying inside it: reachable
+        let me = Reacher {
+            feet: vec3(2.1, 0.0, 0.0),
+            eye: vec3(2.1, 1.6, 0.0),
+            look: vec3(1.0, -0.6, 0.0).normalize(),
+        };
+        assert!(me.sees(&w, &gun(1, 2.2, 0.5)));
     }
 
     #[test]
