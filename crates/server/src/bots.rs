@@ -74,6 +74,9 @@ pub struct SkillProfile {
     /// An automatic gun's burst and the pause after it (s).
     pub burst: f32,
     pub burst_pause: f32,
+    /// Seconds from when it may first fire until its bursts are full and its pauses short
+    /// (it starts with short bursts and long pauses).
+    pub fire_ramp: f32,
     /// How long a change in the target's movement takes to be read (s).
     pub read_lag: f32,
     /// How fully the target's movement is led (0..1).
@@ -107,6 +110,7 @@ impl SkillProfile {
             recoil_control: l.recoil_control,
             burst: l.burst,
             burst_pause: l.burst_pause,
+            fire_ramp: l.fire_ramp,
             read_lag: l.read_lag,
             lead: l.lead,
         }
@@ -875,19 +879,28 @@ impl Game {
                 && !reloading
                 && in_range
             {
+                // the fire picks up: short bursts with long pauses at first
+                let warm = if sk.fire_ramp > 0.0 {
+                    ((time - bot.seen_at - sk.reaction as f64) as f32 / sk.fire_ramp)
+                        .clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                let (shorter, longer) = (0.35 + 0.65 * warm, 1.0 + 1.5 * (1.0 - warm));
                 let can = if def.auto {
                     if time > bot.burst_until && time > bot.pause_until {
                         // weak bots spray long bursts, good ones tap
-                        let len = sk.burst * self.rng.range(0.6, 1.2);
+                        let len = sk.burst * shorter * self.rng.range(0.6, 1.2);
                         bot.burst_until = time + len as f64;
                         bot.pause_until = bot.burst_until
-                            + sk.burst_pause as f64 * self.rng.range(0.7, 1.4) as f64;
+                            + (sk.burst_pause * longer) as f64 * self.rng.range(0.7, 1.4) as f64;
                     }
                     time <= bot.burst_until
                 } else if time >= bot.next_semi {
                     bot.next_semi = time
-                        + (def.fire_interval() * self.rng.range(1.15, lerp(2.6, 1.5, skill)))
-                            as f64;
+                        + (def.fire_interval()
+                            * self.rng.range(1.15, lerp(2.6, 1.5, skill))
+                            * longer) as f64;
                     true
                 } else {
                     false

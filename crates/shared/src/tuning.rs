@@ -153,7 +153,7 @@ tuned! {
         max_sight: f32 = 67.0, [10.0, 400.0], "Бачить не далі, м";
         hearing: f32 = 25.0, [0.0, 150.0], "Чує постріли в радіусі, м";
         footsteps: f32 = 5.7, [0.0, 40.0], "Чує кроки в радіусі, м";
-        aim_initial: f32 = 0.25, [0.0, 1.0], "Похибка прицілу, коли щойно взяв ціль";
+        aim_initial: f32 = 0.21, [0.0, 1.0], "Похибка прицілу, коли щойно взяв ціль";
         aim_settle: f32 = 1.5, [0.05, 20.0], "Як швидко похибка сходить, 1/с";
         aim_wobble: f32 = 0.049, [0.0, 0.5], "Тремтіння рук, що лишається завжди";
         track_lag: f32 = 0.164, [0.0, 1.0], "Ціль, що рухається, бачить там, де вона була стільки с тому";
@@ -165,6 +165,7 @@ tuned! {
         recoil_control: f32 = 0.44, [0.0, 1.0], "Як тримає віддачу (0..1)";
         burst: f32 = 0.8, [0.05, 3.0], "Довжина черги з автомата, с";
         burst_pause: f32 = 0.27, [0.05, 3.0], "Пауза між чергами, с";
+        fire_ramp: f32 = 1.2, [0.0, 5.0], "За скільки с від першого пострілу темп черг сягає повного";
         read_lag: f32 = 0.4, [0.02, 2.0], "Як довго читає, куди змінила рух ціль, с";
         lead: f32 = 0.64, [0.0, 1.5], "Наскільки повно бере упередження (0..1)";
     }
@@ -210,6 +211,7 @@ impl Default for BotTuning {
                 recoil_control: 0.2,
                 burst: 1.0,
                 burst_pause: 0.22,
+                fire_ramp: 1.2,
                 read_lag: 0.5,
                 lead: 0.55,
             },
@@ -221,9 +223,9 @@ impl Default for BotTuning {
                 max_sight: 70.0,
                 hearing: 26.0,
                 footsteps: 6.0,
-                aim_initial: 0.2,
-                aim_settle: 2.1,
-                aim_wobble: 0.043,
+                aim_initial: 0.19,
+                aim_settle: 2.2,
+                aim_wobble: 0.036,
                 track_lag: 0.16,
                 fire_tolerance: 0.128,
                 turn_speed: 5.5,
@@ -233,6 +235,7 @@ impl Default for BotTuning {
                 recoil_control: 0.48,
                 burst: 0.77,
                 burst_pause: 0.27,
+                fire_ramp: 0.0,
                 read_lag: 0.38,
                 lead: 0.66,
             },
@@ -256,6 +259,7 @@ impl Default for BotTuning {
                 recoil_control: 0.54,
                 burst: 0.72,
                 burst_pause: 0.29,
+                fire_ramp: 0.0,
                 read_lag: 0.36,
                 lead: 0.69,
             },
@@ -315,6 +319,7 @@ impl BotLevel {
             recoil_control: m(self.recoil_control, o.recoil_control),
             burst: m(self.burst, o.burst),
             burst_pause: m(self.burst_pause, o.burst_pause),
+            fire_ramp: m(self.fire_ramp, o.fire_ramp),
             read_lag: m(self.read_lag, o.read_lag),
             lead: m(self.lead, o.lead),
         }

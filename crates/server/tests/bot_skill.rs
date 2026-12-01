@@ -358,8 +358,9 @@ fn juking_makes_bots_miss() {
 /// What each difficulty is meant to be, against a player standing 20 m off with an
 /// assault rifle in the bot's hands, on a good network and on Wi-Fi (the bot sees the
 /// player as late as the player sees it); times from when the bot noticed the player.
-/// Normal: fires 0.4-0.6 s after noticing, its first shots go wide and it gets better,
-/// it kills no sooner than about 1.2 s. Easy: much weaker. Veteran: about 1 s, and it
+/// Normal: fires 0.4-0.6 s after noticing, hits 10-20% of its first five shots and gets
+/// better, and its fire picks up (short bursts, long pauses at first), so that it kills no
+/// sooner than about 1.2 s. Easy: much weaker. Veteran: about 1 s, and it
 /// misses too (no more near-perfect aim). Hard: between.
 #[test]
 fn each_difficulty_is_what_it_should_be() {
@@ -399,7 +400,7 @@ fn each_difficulty_is_what_it_should_be() {
             normal.kill
         );
         assert!(
-            normal.first5 <= 0.15 && normal.first5 < normal.all,
+            (0.08..=0.25).contains(&normal.first5) && normal.first5 < normal.all,
             "{net}: normal's first shots {} (all {})",
             normal.first5,
             normal.all
