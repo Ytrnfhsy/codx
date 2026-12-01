@@ -3,6 +3,19 @@
 use super::*;
 
 impl GameClient {
+    /// " · Боти: звичайні" when bots play, else nothing.
+    fn bots_level(&self) -> String {
+        if self.scoreboard.iter().any(|r| r.bot) {
+            tr!(
+                " · Боти: {}",
+                " · Bots: {}",
+                toon_server::bots::skill_name(self.gs.bot_skill)
+            )
+        } else {
+            String::new()
+        }
+    }
+
     pub(super) fn draw_score_panel(&self, ui: &Ui) {
         if self.mode == Mode::Br {
             self.draw_br_panel(ui);
@@ -78,7 +91,12 @@ impl GameClient {
         ui.panel(x0, top, pw, 90.0 + rows_per * 24.0);
         ui.bold(&self.server_name, x0 + 16.0, top + 30.0, 20, ACCENT);
         ui.text(
-            &format!("{} · {}", self.map.id.name(), self.mode.name()),
+            &format!(
+                "{} · {}{}",
+                self.map.id.name(),
+                self.mode.name(),
+                self.bots_level()
+            ),
             x0 + 16.0,
             top + 52.0,
             15,
@@ -190,12 +208,13 @@ impl GameClient {
         let alive = rows.iter().filter(|r| r.place == 0).count();
         ui.text(
             &tr!(
-                "{} · {} · живих {} з {}",
-                "{} · {} · {} of {} still in",
+                "{} · {} · живих {} з {}{}",
+                "{} · {} · {} of {} still in{}",
                 self.map.id.name(),
                 self.mode.name(),
                 alive,
-                rows.len()
+                rows.len(),
+                self.bots_level()
             ),
             x0 + 16.0,
             top + 52.0,
