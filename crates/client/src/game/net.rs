@@ -466,6 +466,7 @@ impl GameClient {
                 }
             }
             S2C::Ping(ms) => self.net.send_unreliable(C2S::Pong(ms)),
+            S2C::Settings(gs) => self.gs = gs,
             S2C::Tuning(mut t) => {
                 t.finalize();
                 if (self.tuning.movement != t.movement || self.tuning.weapons != t.weapons)

@@ -141,6 +141,187 @@ tuned! {
 }
 
 tuned! {
+    /// What one difficulty of bots is like (`BotTuning` holds four, the skill in between
+    /// goes from one to the next in a straight line). Angles in radians.
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    #[serde(default)]
+    pub struct BotLevel {
+        reaction: f32 = 0.5, [0.05, 3.0], "Від того, як помітив, до першого пострілу, с";
+        notice_base: f32 = 0.55, [0.02, 3.0], "Помітити ціль просто перед собою, с";
+        notice_per_m: f32 = 0.027, [0.0, 0.2], "…і ще на кожен метр, с";
+        fov_deg: f32 = 61.0, [20.0, 90.0], "Половина поля зору, градуси";
+        max_sight: f32 = 67.0, [10.0, 400.0], "Бачить не далі, м";
+        hearing: f32 = 25.0, [0.0, 150.0], "Чує постріли в радіусі, м";
+        footsteps: f32 = 5.7, [0.0, 40.0], "Чує кроки в радіусі, м";
+        aim_initial: f32 = 0.25, [0.0, 1.0], "Похибка прицілу, коли щойно взяв ціль";
+        aim_settle: f32 = 1.5, [0.05, 20.0], "Як швидко похибка сходить, 1/с";
+        aim_wobble: f32 = 0.049, [0.0, 0.5], "Тремтіння рук, що лишається завжди";
+        track_lag: f32 = 0.164, [0.0, 1.0], "Ціль, що рухається, бачить там, де вона була стільки с тому";
+        fire_tolerance: f32 = 0.137, [0.005, 0.5], "Стріляє, коли приціл ближче до цілі за цей кут";
+        turn_speed: f32 = 5.15, [0.5, 30.0], "Швидкість повороту, рад/с";
+        ads_distance: f32 = 20.0, [0.0, 200.0], "Цілиться в приціл далі, м";
+        head_bias: f32 = 0.07, [0.0, 1.0], "Куди цілиться: 0 — груди, 1 — голова";
+        memory: f32 = 2.85, [0.1, 20.0], "Пам'ятає ціль, що зникла, с";
+        recoil_control: f32 = 0.44, [0.0, 1.0], "Як тримає віддачу (0..1)";
+        burst: f32 = 0.8, [0.05, 3.0], "Довжина черги з автомата, с";
+        burst_pause: f32 = 0.27, [0.05, 3.0], "Пауза між чергами, с";
+        read_lag: f32 = 0.4, [0.02, 2.0], "Як довго читає, куди змінила рух ціль, с";
+        lead: f32 = 0.64, [0.0, 1.5], "Наскільки повно бере упередження (0..1)";
+    }
+}
+
+/// Bots by difficulty: four levels (skill 0.1, 0.4, 0.7, 1.0), anything between taken
+/// from the two around it in a straight line (below the first: as the first).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BotTuning {
+    pub easy: BotLevel,
+    pub normal: BotLevel,
+    pub hard: BotLevel,
+    pub veteran: BotLevel,
+    /// Each bot's own difference from the server's skill, ± this.
+    pub spread: f32,
+}
+
+/// The skill each of `BotTuning`'s levels stands for.
+pub const BOT_LEVELS: [f32; 4] = [0.1, 0.4, 0.7, 1.0];
+
+impl Default for BotTuning {
+    fn default() -> Self {
+        let normal = BotLevel::default();
+        BotTuning {
+            easy: BotLevel {
+                reaction: 0.85,
+                notice_base: 0.8,
+                notice_per_m: 0.04,
+                fov_deg: 54.0,
+                max_sight: 52.0,
+                hearing: 17.0,
+                footsteps: 4.0,
+                aim_initial: 0.35,
+                aim_settle: 0.9,
+                aim_wobble: 0.15,
+                track_lag: 0.19,
+                fire_tolerance: 0.19,
+                turn_speed: 3.0,
+                ads_distance: 27.0,
+                head_bias: 0.0,
+                memory: 1.9,
+                recoil_control: 0.2,
+                burst: 1.0,
+                burst_pause: 0.22,
+                read_lag: 0.5,
+                lead: 0.55,
+            },
+            hard: BotLevel {
+                reaction: 0.45,
+                notice_base: 0.5,
+                notice_per_m: 0.025,
+                fov_deg: 63.0,
+                max_sight: 70.0,
+                hearing: 26.0,
+                footsteps: 6.0,
+                aim_initial: 0.2,
+                aim_settle: 2.1,
+                aim_wobble: 0.043,
+                track_lag: 0.16,
+                fire_tolerance: 0.128,
+                turn_speed: 5.5,
+                ads_distance: 19.0,
+                head_bias: 0.09,
+                memory: 3.0,
+                recoil_control: 0.48,
+                burst: 0.77,
+                burst_pause: 0.27,
+                read_lag: 0.38,
+                lead: 0.66,
+            },
+            veteran: BotLevel {
+                reaction: 0.4,
+                notice_base: 0.45,
+                notice_per_m: 0.022,
+                fov_deg: 64.5,
+                max_sight: 74.0,
+                hearing: 28.0,
+                footsteps: 6.5,
+                aim_initial: 0.13,
+                aim_settle: 2.8,
+                aim_wobble: 0.036,
+                track_lag: 0.154,
+                fire_tolerance: 0.12,
+                turn_speed: 6.0,
+                ads_distance: 17.0,
+                head_bias: 0.12,
+                memory: 3.2,
+                recoil_control: 0.54,
+                burst: 0.72,
+                burst_pause: 0.29,
+                read_lag: 0.36,
+                lead: 0.69,
+            },
+            normal,
+            spread: 0.05,
+        }
+    }
+}
+
+impl BotTuning {
+    pub fn clamp_all(&mut self) {
+        for l in [
+            &mut self.easy,
+            &mut self.normal,
+            &mut self.hard,
+            &mut self.veteran,
+        ] {
+            l.clamp_all();
+        }
+        self.spread = ClampVal::clamp_to(self.spread, 0.0, 0.3);
+    }
+
+    /// The level for a skill 0..1, in between taken in a straight line.
+    pub fn at(&self, skill: f32) -> BotLevel {
+        let levels = [&self.easy, &self.normal, &self.hard, &self.veteran];
+        let s = if skill.is_finite() { skill } else { 0.4 };
+        let i = BOT_LEVELS
+            .windows(2)
+            .position(|w| s < w[1])
+            .unwrap_or(BOT_LEVELS.len() - 2);
+        let k = ((s - BOT_LEVELS[i]) / (BOT_LEVELS[i + 1] - BOT_LEVELS[i])).clamp(0.0, 1.0);
+        levels[i].mix(levels[i + 1], k)
+    }
+}
+
+impl BotLevel {
+    /// This level `k` of the way (0..1) to `o`.
+    fn mix(&self, o: &BotLevel, k: f32) -> BotLevel {
+        let m = |a: f32, b: f32| a + (b - a) * k;
+        BotLevel {
+            reaction: m(self.reaction, o.reaction),
+            notice_base: m(self.notice_base, o.notice_base),
+            notice_per_m: m(self.notice_per_m, o.notice_per_m),
+            fov_deg: m(self.fov_deg, o.fov_deg),
+            max_sight: m(self.max_sight, o.max_sight),
+            hearing: m(self.hearing, o.hearing),
+            footsteps: m(self.footsteps, o.footsteps),
+            aim_initial: m(self.aim_initial, o.aim_initial),
+            aim_settle: m(self.aim_settle, o.aim_settle),
+            aim_wobble: m(self.aim_wobble, o.aim_wobble),
+            track_lag: m(self.track_lag, o.track_lag),
+            fire_tolerance: m(self.fire_tolerance, o.fire_tolerance),
+            turn_speed: m(self.turn_speed, o.turn_speed),
+            ads_distance: m(self.ads_distance, o.ads_distance),
+            head_bias: m(self.head_bias, o.head_bias),
+            memory: m(self.memory, o.memory),
+            recoil_control: m(self.recoil_control, o.recoil_control),
+            burst: m(self.burst, o.burst),
+            burst_pause: m(self.burst_pause, o.burst_pause),
+            read_lag: m(self.read_lag, o.read_lag),
+            lead: m(self.lead, o.lead),
+        }
+    }
+}
+
+tuned! {
     /// Killstreaks: how many kills each takes and how strong it is.
     #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
     #[serde(default)]
@@ -321,6 +502,8 @@ pub struct Tuning {
     pub movement: MoveTuning,
     pub grenade: GrenadeTuning,
     pub streaks: StreakTuning,
+    /// How bots play at each difficulty.
+    pub bots: BotTuning,
     /// Keyed by [`WeaponId::key`] for readable configs.
     pub weapons: BTreeMap<String, WeaponStats>,
     /// Fast lookup by weapon id, rebuilt by [`Tuning::finalize`].
@@ -343,6 +526,7 @@ impl Default for Tuning {
             movement: MoveTuning::default(),
             grenade: GrenadeTuning::default(),
             streaks: StreakTuning::default(),
+            bots: BotTuning::default(),
             weapons,
             cache: Vec::new(),
         };
@@ -358,6 +542,7 @@ impl Tuning {
         self.movement.clamp_all();
         self.grenade.clamp_all();
         self.streaks.clamp_all();
+        self.bots.clamp_all();
         self.weapons.retain(|k, _| WeaponId::from_key(k).is_some());
         for d in WEAPONS.iter() {
             self.weapons

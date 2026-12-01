@@ -139,8 +139,8 @@ fn a_far_shot_needs_holdover_and_arrives_late() {
     );
 }
 
-/// A good bot with a sniper rifle opens fire far beyond its old sight range and, leading a
-/// target that runs sideways and holding over for the drop, hits it.
+/// A bot with a steady hand and a sniper rifle opens fire far beyond its old sight range
+/// and, leading a target that runs sideways and holding over for the drop, hits it.
 #[test]
 fn a_bot_leads_a_far_runner() {
     let cfg = ServerConfig {
@@ -156,6 +156,15 @@ fn a_bot_leads_a_far_runner() {
         ..Default::default()
     };
     let mut g = Game::new(cfg);
+    // (a steady hand and a keen eye, as the veteran's used to be: this is about leading and
+    // holding over, not how good the bot is)
+    let mut t = g.tuning.clone();
+    let v = &mut t.bots.veteran;
+    (v.aim_initial, v.aim_settle, v.aim_wobble, v.fire_tolerance) = (0.05, 4.5, 0.006, 0.035);
+    (v.lead, v.read_lag, v.track_lag) = (0.82, 0.22, 0.12);
+    (v.notice_base, v.notice_per_m) = (0.12, 0.006);
+    t.bots.spread = 0.0;
+    g.set_tuning(t);
     // (the same aim errors every run; seeds 1..8 all give 5..11 hits of 12..14 shots)
     g.rng = toon_shared::rng::Rng::new(1);
     g.change_map(MapId::Island, Mode::Tdm);

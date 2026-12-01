@@ -239,6 +239,14 @@ impl Game {
         }
         let cur_mag = self.tuning.weapon(cur).mag;
         let def = self.tuning.weapon(weapon).clone();
+        // (a bot sees a person as late as their lag: its shot is judged in that world too, as
+        // a person's is in the one their client showed)
+        let bot_target_lag = self
+            .p(id)
+            .filter(|p| p.is_bot())
+            .and_then(|p| p.bot.as_ref()?.target())
+            .and_then(|t| self.p(t))
+            .map(|t| t.rewind(self.cfg.max_rewind));
         let Some(p) = self.players[id as usize].as_mut() else {
             return;
         };
@@ -303,7 +311,7 @@ impl Game {
         let max_angle =
             (def.hip_spread.max(def.ads_spread) * 2.0 + def.move_spread + 12.0).to_radians();
         let max = self.cfg.max_rewind;
-        let lag = p.rewind(max);
+        let lag = bot_target_lag.unwrap_or_else(|| p.rewind(max));
         let rewind = match seen.filter(|t| t.is_finite() && !p.is_bot()) {
             Some(t) => ((self.tick as f64 - t) * TICK_DT as f64)
                 .clamp((lag - SEEN_WINDOW).max(0.0), lag + SEEN_WINDOW)
