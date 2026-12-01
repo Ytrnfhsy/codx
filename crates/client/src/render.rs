@@ -884,6 +884,8 @@ pub fn render_world(
         None => g.live_actors(),
     };
     let mut muzzles = Vec::with_capacity(actors.len());
+    // squadmates seen through walls (`Materials::xray`): their shapes in their colour
+    let mut xray = crate::mesh::MeshBuilder::new();
     let clouds: Vec<(Vec3, f32)> = ents
         .iter()
         .filter_map(|e| match e {
@@ -913,7 +915,49 @@ pub fn render_world(
             reload: a.reload,
             outline: soldier::outline_at(a.pos.distance(view.pos)),
         };
-        let muzzle = soldier::add_soldier(&mut m, &pose);
+        // a squadmate seen through walls (battle royale only, where the player turned it
+        // on): built once, into the frame and as a silhouette in their colour (not right
+        // next to us: seen anyway, and grass or the ground under one lying down would light
+        // them up whole)
+        let ally = (settings.xray_squad
+            && g.mode.solo()
+            && kc.is_none()
+            && a.pos.distance(view.pos) > 6.0)
+            .then(|| g.ally_color(a.id))
+            .flatten();
+        let muzzle = match ally {
+            Some(c) => {
+                let mut shape = ToonMesh::new();
+                let muzzle = soldier::add_soldier(&mut shape, &pose);
+                let rgba = [
+                    (c.r * 255.0) as u8,
+                    (c.g * 255.0) as u8,
+                    (c.b * 255.0) as u8,
+                    140,
+                ];
+                for ch in &shape.fill.chunks {
+                    m.fill.add_indexed(&ch.verts, &ch.idx);
+                    let tinted: Vec<_> = ch
+                        .verts
+                        .iter()
+                        .map(|v| {
+                            let mut v = *v;
+                            v.color = rgba;
+                            v
+                        })
+                        .collect();
+                    xray.add_indexed(&tinted, &ch.idx);
+                }
+                for ch in &shape.outline.chunks {
+                    m.outline.add_indexed(&ch.verts, &ch.idx);
+                }
+                for ch in &shape.decals.chunks {
+                    m.decals.add_indexed(&ch.verts, &ch.idx);
+                }
+                muzzle
+            }
+            None => soldier::add_soldier(&mut m, &pose),
+        };
         // knocked down: the shield they hold up in front
         if kc.is_none() && g.remotes.get(&a.id).is_some_and(|r| r.downed) {
             let f = look_dir(a.yaw, 0.0);
@@ -1039,6 +1083,11 @@ pub fn render_world(
                 r.muzzle = mz;
             }
         }
+    }
+    if !xray.is_empty() {
+        gl_use_material(&mats.xray);
+        xray.draw();
+        gl_use_default_material();
     }
     g.frame_mesh = m;
     g.fx_mesh = shadows;

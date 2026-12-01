@@ -980,6 +980,19 @@ impl Synth {
             Sfx::Beep => mono(&Synth::tone(0.12, 1760.0, 14.0, &[0.7, 0.15])),
             Sfx::Jet => self.jet(),
             Sfx::Click => mono(&Synth::tone(0.04, 1100.0, 80.0, &[0.6, 0.2])),
+            Sfx::MateDown => {
+                // urgent, unlike the ping's rising pair: high-low, high-low
+                let mut b = Synth::tone(0.62, 1046.0, 14.0, &[0.5, 0.15]);
+                for (k, (f, at)) in [(784.0, 0.13), (1046.0, 0.3), (784.0, 0.43)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let n = Synth::tone(0.16 + k as f32 * 0.02, f, 16.0, &[0.5, 0.15]);
+                    Synth::mix(&mut b, &n, at, 1.0);
+                }
+                Synth::norm(&mut b, 0.55);
+                mono(&b)
+            }
             Sfx::Ping => {
                 let mut b = Synth::tone(0.22, 1320.0, 18.0, &[0.5, 0.12]);
                 let up = Synth::tone(0.16, 1980.0, 20.0, &[0.45, 0.1]);

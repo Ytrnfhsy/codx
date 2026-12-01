@@ -59,7 +59,7 @@ Modes:
   In the middle of a match the `Esc` menu has "Back to the lobby": you are out of the round (your
   things stay in a box) and wait in the lobby for the next match. Players who picked no squad fill the incomplete ones in
   the order they joined, then bots. Squadmates do not hurt each other, see each other's
-  names and marks, their markers on the map, the squad panel on the left with their health and
+  markers, their marks on the map, the squad panel on the left with their health and
   each other on the minimap, and team chat (`Y`) reaches the squad only. A deadly hit while
   somebody in the squad is still on their feet only **knocks the player down**: they crawl,
   cannot shoot and bleed out (~40 s), but hold a **shield** up in front (it lets through only
@@ -68,6 +68,20 @@ Modes:
   `br.revive_hp`). Finishing off a downed player is a kill for whoever knocked them down. When
   nobody is left on their feet the squad is out; the last squad wins. Bots in squads land
   together, keep close to the leader (a real player) and pick up the downed.
+  **Seeing your own.** Every squadmate has their own colour, the same everywhere: you are
+  yellow, then blue, green, orange. Over a squadmate in sight there is a marker, an arrow in their
+  colour, with the distance under it; the name shows only when they are near the crosshair. The
+  marker is HUD, so it shows through walls too. Anyone off the screen gets an arrow on its edge
+  with the distance. A knocked-down squadmate: a notice at the top, "<name> is down — 45 m",
+  with its own sound (seen through a scope too), a red badge over them ringed in their colour
+  with the time left before they bleed out going round it (green while being picked up), a red
+  pulsing arrow on the screen's edge, their state and seconds on the minimap and the squad
+  panel; then "Being picked up: <name>" or "<name> is lost". The settings have "Squadmates
+  through walls (battle royale)": a squadmate's shape in their colour behind walls (off by
+  default). None of this is in team deathmatch and Sabotage: there an ally has only their name
+  over them in the team's colour, when they are really in sight (not through walls) and within
+  60 m (the font follows the screen's height); no arrows, distances or silhouettes, allies are
+  on the minimap only.
   Everybody lands with only a **knife** (left mouse button or `V`) and finds everything else.
   **Vehicles**: jeeps stand by every town and village and at the bases, boats on the lake and
   the river (`F`: get in / out). The first one in drives (`W`/`S`: throttle and brake,
@@ -896,6 +910,14 @@ Three ways, all with the same commands:
 | `give bomb [here\|<id\|name>]` | the same; `here` (or nothing) is whoever typed it in the game |
 | `drop [here\|<id\|name>]` | a supply crate lands 5 m in front of the player (battle royale) |
 | `down <id\|name> [here\|<id\|name>]` | knock a player (a bot) of your own squad down, lying 1.5 m in front of you |
+| `bring <id\|name> [metres]` | put a player N m (3 by default) in front of you |
+| `bots passive on\|off` | bots walk about but never shoot or throw |
+| `plant here` | the bomb is planted on the site nearest you (Sabotage), to try defusing |
+| `give gun <gun>` / `give sight <0..4>` | a gun in your hand / a sight on it (battle royale) |
+| `land` | onto dry ground below you (straight out of the plane) |
+| `bring mate [metres]`, `down mate` | `mate` is your first squadmate; negative metres: behind |
+
+Several commands at once, with `;`: `/rcon bots passive on; land; give gun scarh; give sight 3`.
 | `boom <x> <y> <z> [radius]` or `boom <player> [distance] [radius]` | an explosion at a point or in front of a player, to try how things break |
 | `set <key> <value>` | `scorelimit`, `timelimit`, `sabtime`, `rounds`, `bombtimer`, `planttime`, `defusetime`, `ff`, `autobalance`, `maxplayers`, `brmaxplayers`, `password`, `name`, `motd`, `botskill`, `spawnprotect`, `postmatch`, `bleedtime`, `revivetime`, `revivehp` |
 | `save` | save the current settings into the config |

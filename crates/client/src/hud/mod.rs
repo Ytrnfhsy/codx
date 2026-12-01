@@ -1,5 +1,6 @@
 //! 2D HUD and in-game menus.
 
+mod allies;
 mod br_inventory;
 mod br_lobby;
 mod br_status;
@@ -126,8 +127,9 @@ impl GameClient {
                     Some(d) => format!("{d:.0} {}", t("м", "m")),
                     None => format!("--- {}", t("м", "m")),
                 };
-                let (x, y) = (w / 2.0 + h * 0.46 * 0.42, h / 2.0 - 30.0);
-                ui.centered(&label, x, y, 22, TEXT);
+                let s = (h / 720.0).max(0.8);
+                let (x, y) = (w / 2.0 + h * 0.46 * 0.42, h / 2.0 - 30.0 * s);
+                ui.centered(&label, x, y, (22.0 * s).max(18.0) as u16, TEXT);
             }
             // a variable scope says what it is set to, and how to turn it
             if self.scope_turns() {
@@ -197,16 +199,23 @@ impl GameClient {
             let Some(sp) = view.project(t.pos) else {
                 continue;
             };
+            // allies' names in team modes: in plain sight (not through walls) and within
+            // 60 m, as big as the screen is tall (the battle royale's squad: `draw_allies`)
             if t.friendly {
-                let d = t.pos.distance(view.pos);
-                if d < 60.0 {
+                if !self.mode.solo()
+                    && t.pos.distance(view.pos) < 60.0
+                    && self
+                        .world
+                        .line_of_sight(view.pos, t.pos - vec3(0.0, 0.4, 0.0))
+                {
                     let label = if t.bomb {
                         tr!("[Б] {}", "[B] {}", t.name)
                     } else {
                         t.name.clone()
                     };
-                    let tw = ui.width(&label, 15, true);
-                    ui.shadowed(&label, sp.x - tw / 2.0, sp.y, 15, self.tcol(self.team));
+                    let size = (15.0 * (h / 720.0)).max(14.0) as u16;
+                    let tw = ui.width(&label, size, true);
+                    ui.shadowed(&label, sp.x - tw / 2.0, sp.y, size, self.tcol(self.team));
                 }
             } else if (sp - vec2(cx, cy)).length() < 50.0
                 && self
@@ -226,7 +235,10 @@ impl GameClient {
             self.draw_world_marker(ui, view);
             self.draw_pings(ui, view);
             self.draw_squad_world(ui, view);
+            self.draw_allies(ui, view);
         }
+        // (over a scope's mask too)
+        self.draw_ally_notices(ui);
         drop(markers);
         {
             let _p = prof::scope("  hud: squad, knocked out");

@@ -100,6 +100,22 @@ pub mod prompt {
     pub const HOLD: Text = ("утримуй", "hold");
 }
 
+/// The squad's notices and labels (`hud::allies`).
+pub mod squad {
+    use super::Text;
+
+    /// "Taras is down — 45 m"
+    pub const DOWN: Text = ("поранений", "is down");
+    /// "Being picked up: Taras"
+    pub const BEING_REVIVED_NOTICE: Text = ("Піднімають", "Being picked up");
+    /// Under a downed squadmate's badge while somebody picks them up.
+    pub const BEING_REVIVED: Text = ("піднімають", "being picked up");
+    /// "Taras is lost"
+    pub const LOST: Text = ("загинув", "is lost");
+    /// In the squad list: knocked down, seconds left.
+    pub const DOWN_SHORT: Text = ("ПОРАНЕНИЙ", "DOWN");
+}
+
 /// Why the server turned an interaction down (`interact::Refusal`).
 pub mod refusal {
     use super::Text;

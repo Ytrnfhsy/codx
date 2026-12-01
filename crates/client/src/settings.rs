@@ -106,6 +106,9 @@ pub struct Settings {
     /// The old way: a tap swaps at once.
     #[serde(default)]
     pub instant_swap: bool,
+    /// (Battle royale) squadmates' shapes in their colour through walls. Off by default.
+    #[serde(default)]
+    pub xray_squad: bool,
     pub show_fps: bool,
     pub fullscreen: bool,
     /// Draw cartoon outlines on characters (slightly slower).
@@ -194,6 +197,7 @@ impl Settings {
             mouse_smoothing: true,
             swap_hold: 0.25,
             instant_swap: false,
+            xray_squad: false,
             show_fps: true,
             fullscreen: false,
             outlines: true,

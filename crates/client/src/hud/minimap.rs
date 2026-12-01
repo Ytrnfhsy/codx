@@ -221,19 +221,24 @@ impl GameClient {
             }
             // battle royale: only the squad is on our side
             if self.is_friend(r) && r.downed {
-                draw_circle(p.x, p.y, 6.0, BLACK);
-                draw_circle(p.x, p.y, 5.0, BAD);
-                draw_rectangle(p.x - 1.0, p.y - 3.5, 2.0, 7.0, WHITE);
-                draw_rectangle(p.x - 3.5, p.y - 1.0, 7.0, 2.0, WHITE);
+                self.draw_map_downed(ui, p, rid);
             } else if self.is_friend(r) {
+                // a bigger arrow in the ally's own colour, outlined
+                let col = self.ally_color(rid).unwrap_or(self.tcol(self.team));
                 let a = r.yaw - yaw;
                 let d = vec2(-a.sin(), -a.cos());
                 let perp = vec2(-d.y, d.x);
                 draw_triangle(
-                    p + d * 7.0,
-                    p - d * 4.0 + perp * 5.0,
-                    p - d * 4.0 - perp * 5.0,
-                    self.tcol(self.team),
+                    p + d * 10.5,
+                    p - d * 6.0 + perp * 7.5,
+                    p - d * 6.0 - perp * 7.5,
+                    BLACK,
+                );
+                draw_triangle(
+                    p + d * 8.0,
+                    p - d * 4.5 + perp * 5.5,
+                    p - d * 4.5 - perp * 5.5,
+                    col,
                 );
             } else if r.flags & flags::ON_RADAR != 0 {
                 let pulse = 5.0 + ((self.now * 6.0).sin() as f32) * 1.0;
@@ -257,13 +262,12 @@ impl GameClient {
             } else {
                 p
             };
-            draw_circle(p.x, p.y, 6.0, BLACK);
-            draw_circle(
-                p.x,
-                p.y,
-                4.5,
-                if m.downed { BAD } else { self.mate_color(m.id) },
-            );
+            if m.downed {
+                self.draw_map_downed(ui, p, m.id);
+            } else {
+                draw_circle(p.x, p.y, 7.0, BLACK);
+                draw_circle(p.x, p.y, 5.5, self.mate_color(m.id));
+            }
         }
         // artillery about to land: a pulsing red ring
         for (t, r, at) in &self.artillery {
@@ -472,4 +476,25 @@ pub fn big_map_rect() -> (f32, f32, f32) {
     let (w, h) = (screen_width(), screen_height());
     let side = (h * 0.86).min(w * 0.9);
     ((w - side) / 2.0, (h - side) / 2.0, side)
+}
+
+impl GameClient {
+    /// A knocked-down squadmate on the map: a red badge ringed in their colour, and the
+    /// seconds they have left.
+    fn draw_map_downed(&self, ui: &Ui, p: Vec2, id: u8) {
+        draw_circle(p.x, p.y, 8.5, BLACK);
+        draw_circle(p.x, p.y, 7.0, self.mate_color(id));
+        draw_circle(p.x, p.y, 5.0, BAD);
+        draw_rectangle(p.x - 1.0, p.y - 3.5, 2.0, 7.0, WHITE);
+        draw_rectangle(p.x - 3.5, p.y - 1.0, 7.0, 2.0, WHITE);
+        let left = self
+            .br
+            .as_ref()
+            .and_then(|b| b.squad.iter().find(|m| m.id == id))
+            .map_or(0.0, |m| m.bleed_left);
+        if left > 0.0 {
+            let s = format!("{left:.0}");
+            ui.shadowed(&s, p.x + 9.0, p.y + 4.0, 12, BAD);
+        }
+    }
 }

@@ -590,6 +590,9 @@ pub struct Materials {
     pub fx: Material,
     /// Writes packed depth for the sun's shadow map.
     pub depth: Material,
+    /// Allies seen through walls: drawn only behind what is nearer (depth test
+    /// "greater"), blended, writing no depth.
+    pub xray: Material,
     /// Rivers, lakes and the sea.
     pub water: Material,
     /// Colour grading of the finished picture.
@@ -761,6 +764,29 @@ uniform mat4 Model;
 uniform mat4 Projection;
 void main() {
     gl_Position = Projection * Model * vec4(position, 1.0);
+}
+"#;
+
+/// Allies through walls: their models in one flat colour (the vertex colour), only where
+/// something stands in front of them (`Materials::xray`).
+const XRAY_VS: &str = r#"#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+attribute vec4 normal;
+varying lowp vec4 color;
+uniform mat4 Model;
+uniform mat4 Projection;
+void main() {
+    color = color0 / 255.0;
+    gl_Position = Projection * Model * vec4(position, 1.0);
+}
+"#;
+
+const XRAY_FS: &str = r#"#version 100
+varying lowp vec4 color;
+void main() {
+    gl_FragColor = color;
 }
 "#;
 
@@ -1061,8 +1087,31 @@ impl Materials {
             },
         )
         .expect("depth material");
+        let xray = load_material(
+            ShaderSource::Glsl {
+                vertex: XRAY_VS,
+                fragment: XRAY_FS,
+            },
+            MaterialParams {
+                pipeline_params: PipelineParams {
+                    cull_face: CullFace::Back,
+                    depth_test: Comparison::Greater,
+                    depth_write: false,
+                    color_blend: Some(BlendState::new(
+                        Equation::Add,
+                        BlendFactor::Value(BlendValue::SourceAlpha),
+                        BlendFactor::OneMinusValue(BlendValue::SourceAlpha),
+                    )),
+                    ..Default::default()
+                },
+                uniforms: vec![],
+                textures: vec![],
+            },
+        )
+        .expect("xray material");
         let white = Texture2D::from_rgba8(1, 1, &[255, 255, 255, 255]);
         let m = Materials {
+            xray,
             world: mat(CullFace::Nothing, true),
             outline: mat(CullFace::Front, true),
             fx: mat(CullFace::Nothing, true),

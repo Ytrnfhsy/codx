@@ -62,6 +62,13 @@ impl Game {
                             downed: p.downed,
                             pos: p.body.pos.to_array(),
                             marker: p.marker,
+                            // (what is left of the bleeding pool, at the rate it runs out)
+                            bleed_left: if p.downed {
+                                p.hp.max(0.0) / DOWNED_HP * self.cfg.br.bleed_time.max(1.0)
+                            } else {
+                                0.0
+                            },
+                            reviving: p.downed && p.revive > 0.0,
                         })
                         .collect()
                 })

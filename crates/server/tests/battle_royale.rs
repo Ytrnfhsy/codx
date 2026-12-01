@@ -877,9 +877,23 @@ fn squads_knock_down_and_revive() {
     mate_x.set(1.0);
     step(&mut g, 0.5);
     assert_eq!(g.p(me).unwrap().revive, 0.0, "goes on from afar");
+    // the squad list tells the squadmate how long we have and that we are being picked up
+    let mine = |g: &Game| {
+        g.snapshot_for(mate)
+            .br
+            .unwrap()
+            .squad
+            .into_iter()
+            .find(|m| m.id == me)
+            .unwrap()
+    };
+    let m = mine(&g);
+    assert!(m.downed && m.bleed_left > 1.0 && !m.reviving, "{m:?}");
     // held right through: picked up after five seconds
     g.handle(mate, hold(Action::HoldStart));
-    step(&mut g, 5.4);
+    step(&mut g, 0.5);
+    assert!(mine(&g).reviving, "not shown as being picked up");
+    step(&mut g, 4.9);
     let p = g.p(me).unwrap();
     assert!(p.alive && !p.downed, "not picked up");
     assert!((p.hp - 30.0).abs() < 1.5, "hp {}", p.hp);

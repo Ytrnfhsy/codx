@@ -161,20 +161,7 @@ impl GameClient {
                     }
                 }
             }
-            if m.alive && m.downed {
-                let pos = Vec3::from_array(m.pos) + vec3(0.0, 1.0, 0.0);
-                if let Some(p) = view.project(pos) {
-                    if p.x > 0.0 && p.x < w && p.y > 0.0 && p.y < h {
-                        draw_circle(p.x, p.y, 11.0, BAD);
-                        draw_rectangle(p.x - 2.0, p.y - 7.0, 4.0, 14.0, WHITE);
-                        draw_rectangle(p.x - 7.0, p.y - 2.0, 14.0, 4.0, WHITE);
-                        let d = pos.distance(eye);
-                        let label = format!("{} · {:.0} {}", m.name, d, t("м", "m"));
-                        let tw = ui.width(&label, 13, true);
-                        ui.shadowed(&label, p.x - tw / 2.0, p.y + 26.0, 13, BAD);
-                    }
-                }
-            }
+            // (a squadmate down: `allies::draw_downed_badge`)
         }
         // knocked down ourselves
         if self.downed() {

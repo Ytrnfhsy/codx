@@ -78,7 +78,14 @@ pub const HELP: &str = "Команди:
   givebomb <id|ім'я> — дати бомбу гравцю (Саботаж)
   give bomb [here|<id|ім'я>] — те саме; here — тому, хто ввів команду в грі
   drop [here|<id|ім'я>]      — скидання припасів приземлиться за 5 м перед гравцем (королівська битва)
-  down <id|ім'я> [here|<id|ім'я>] — збити гравця (бота із загону) і покласти пораненим поруч
+  down <id|ім'я|mate> [here|<id|ім'я>] — збити гравця (бота із загону; mate — першого напарника) і покласти пораненим поруч
+  bring <id|ім'я|mate> [метри] — поставити гравця (mate — свого напарника) за N м (типово 3) перед тим, хто ввів команду (мінус — позаду)
+  bots passive on|off        — боти ходять, але не стріляють і не кидають гранат
+  plant here                 — бомбу закладено на найближчій точці (Саботаж)
+  give gun <зброя> [here|<id|ім'я>] — зброю в руки, з набоями
+  give sight <0..4> [here|<id|ім'я>] — приціл на зброю в руках (королівська битва)
+  land [here|<id|ім'я>]      — на землю під собою (королівська битва: одразу з літака)
+  (кілька команд через ;)
   tune [movement|weapons|<зброя>]           — показати параметри руху/зброї
   tune <шлях> <значення>     — змінити: tune movement.sprint_speed 8; tune negev.rpm 850
   tune reset [movement|<зброя>|all]         — повернути заводські значення
@@ -171,12 +178,12 @@ fn testing(g: &mut Game, caller: Option<u8>, line: &str) -> Option<String> {
             let Some(target) = rest.first() else {
                 return Some("Використання: down <id|ім'я> [here|<id|ім'я>]".into());
             };
-            let Some(v) = find_player(g, target) else {
-                return Some(format!("Гравця «{target}» не знайдено"));
-            };
             let near = match who(g, rest.get(1)) {
                 Ok(id) => id,
                 Err(e) => return Some(e),
+            };
+            let Some(v) = mate_or(g, near, target) else {
+                return Some(format!("Гравця «{target}» не знайдено"));
             };
             // (still in the plane: out first)
             for id in [v, near] {
@@ -225,6 +232,196 @@ fn testing(g: &mut Game, caller: Option<u8>, line: &str) -> Option<String> {
                 _ => "Не вдалося збити (у загоні має стояти ще хтось)".into(),
             }
         }
+        "bots"
+            if rest
+                .first()
+                .is_some_and(|w| w.eq_ignore_ascii_case("passive")) =>
+        {
+            g.bots_passive = match rest.get(1).map(|w| w.to_lowercase()).as_deref() {
+                Some("on") => true,
+                Some("off") => false,
+                _ => return Some("Використання: bots passive on|off".into()),
+            };
+            if g.bots_passive {
+                "Боти не стріляють і не кидають гранат".into()
+            } else {
+                "Боти знову б'ються".into()
+            }
+        }
+        "bring" => {
+            let Some(target) = rest.first() else {
+                return Some("Використання: bring <id|ім'я|mate> [метри]".into());
+            };
+            let near = match who(g, None) {
+                Ok(id) => id,
+                Err(e) => return Some(e),
+            };
+            let v = mate_or(g, near, target);
+            let Some(v) = v else {
+                return Some(format!("Гравця «{target}» не знайдено"));
+            };
+            let m: f32 = rest.get(1).and_then(|s| s.parse().ok()).unwrap_or(3.0);
+            if g.mode == Mode::Br && g.p(v).is_some_and(|p| p.in_plane) {
+                g.br_jump(v);
+            }
+            // (a negative distance: behind)
+            let m = m.clamp(-200.0, 200.0);
+            let Some(at) = ahead(g, near, if m.abs() < 0.5 { 0.5 } else { m }) else {
+                return Some("Гравця не знайдено".into());
+            };
+            let floor = g
+                .world
+                .floor_below(at + glam::vec3(0.0, 1.5, 0.0), 30.0)
+                .unwrap_or(at.y);
+            let Some(p) = g.pm(v) else {
+                return Some("Гравця не знайдено".into());
+            };
+            p.body.pos = glam::vec3(at.x, floor, at.z);
+            p.body.vel = glam::Vec3::ZERO;
+            p.body.chute = toon_shared::physics::Chute::None;
+            format!(
+                "{} за {:.0} м {}",
+                p.name,
+                m.abs(),
+                if m < 0.0 {
+                    "позаду"
+                } else {
+                    "перед тобою"
+                }
+            )
+        }
+        "plant" if rest.first().is_none_or(|w| w.eq_ignore_ascii_case("here")) => {
+            if g.mode != Mode::Sab {
+                return Some("Бомба є лише в режимі Саботаж".into());
+            }
+            let near = match who(g, None) {
+                Ok(id) => id,
+                Err(e) => return Some(e),
+            };
+            let Some(at) = g.p(near).map(|p| p.body.pos) else {
+                return Some("Гравця не знайдено".into());
+            };
+            // the nearest site; planted by the other side
+            let site = if g.map.sites[0].distance(at) <= g.map.sites[1].distance(at) {
+                Team::Allies
+            } else {
+                Team::Axis
+            };
+            g.sab.carrier = None;
+            g.sab.plant = None;
+            g.sab.defuse = None;
+            g.sab.owner = Some(site.enemy());
+            g.sab.planted_at = Some(site);
+            g.sab.pos = g.map.sites[site.index()];
+            g.sab.explode_at = g.time + g.cfg.sab.bomb_timer as f64;
+            g.say(crate::game::Dest::All, || S2C::BombEvent {
+                text: toon_shared::lang::t("Бомбу закладено!", "The bomb is planted!").into(),
+            });
+            format!(
+                "Бомбу закладено на точці {} ({:.0} м)",
+                if site == Team::Allies { "A" } else { "B" },
+                g.sab.pos.distance(at)
+            )
+        }
+        // (battle royale) a gun in the hand in use, with rounds; a sight on it
+        "give" if rest.first().is_some_and(|w| w.eq_ignore_ascii_case("gun")) => {
+            let Some(key) = rest.get(1) else {
+                return Some("Використання: give gun <зброя> [here|<id|ім'я>]".into());
+            };
+            let Some(w) = WeaponId::all().find(|w| w.key() == key.to_lowercase()) else {
+                return Some(format!("Немає зброї «{key}»"));
+            };
+            let id = match who(g, rest.get(2)) {
+                Ok(id) => id,
+                Err(e) => return Some(e),
+            };
+            let mag = g.tuning.weapon(w).mag;
+            let br = g.mode == Mode::Br;
+            let Some(p) = g.pm(id) else {
+                return Some("Гравця не знайдено".into());
+            };
+            let slot = p.slot as usize & 1;
+            *p.weapon_mut() = crate::game::WState {
+                id: w,
+                mag,
+                reserve: mag * 4,
+            };
+            if br {
+                p.empty &= !(1 << slot);
+                p.inv
+                    .add_ammo(toon_shared::inventory::AmmoType::of(w), mag * 4);
+                p.br_refresh_reserve();
+            }
+            format!("{} у руках", w.def().name())
+        }
+        "give"
+            if rest
+                .first()
+                .is_some_and(|w| w.eq_ignore_ascii_case("sight")) =>
+        {
+            let Some(level) = rest.get(1).and_then(|l| l.parse::<u8>().ok()) else {
+                return Some("Використання: give sight <0..4> [here|<id|ім'я>]".into());
+            };
+            if g.mode != Mode::Br {
+                return Some("Приціли є лише в королівській битві".into());
+            }
+            let id = match who(g, rest.get(2)) {
+                Ok(id) => id,
+                Err(e) => return Some(e),
+            };
+            let Some(p) = g.pm(id) else {
+                return Some("Гравця не знайдено".into());
+            };
+            let slot = p.slot as usize & 1;
+            if !toon_shared::inventory::sight_fits(level, p.weapon().id) {
+                return Some("Цей приціл на цю зброю не ставиться".into());
+            }
+            p.inv.sights[slot] = level;
+            toon_shared::inventory::sight_name(level).into()
+        }
+        // on the ground below, on a walkable spot (out of the plane first)
+        "land" => {
+            let id = match who(g, rest.first()) {
+                Ok(id) => id,
+                Err(e) => return Some(e),
+            };
+            if g.p(id).is_some_and(|p| p.in_plane) {
+                g.br_jump(id);
+            }
+            let Some(at) = g.p(id).map(|p| p.body.pos) else {
+                return Some("Гравця не знайдено".into());
+            };
+            // the nearest dry walkable spot: rings round us, 20 m apart
+            let dry = |g: &Game, p: glam::Vec3| {
+                g.world
+                    .terrain
+                    .as_ref()
+                    .is_none_or(|t| t.height(p.x, p.z) > t.water + 0.5)
+            };
+            let spot = (0..12)
+                .flat_map(|ring| {
+                    let n = (ring * 6).max(1);
+                    (0..n).map(move |k| {
+                        let a = k as f32 / n as f32 * std::f32::consts::TAU;
+                        glam::vec3(
+                            at.x + a.cos() * ring as f32 * 20.0,
+                            400.0,
+                            at.z + a.sin() * ring as f32 * 20.0,
+                        )
+                    })
+                })
+                .filter_map(|q| g.nav.snap(q))
+                .find(|p| dry(g, *p));
+            let Some(spot) = spot else {
+                return Some("Ніде стати".into());
+            };
+            if let Some(p) = g.pm(id) {
+                p.body.pos = spot;
+                p.body.vel = glam::Vec3::ZERO;
+                p.body.chute = toon_shared::physics::Chute::None;
+            }
+            format!("На землі ({:.0}, {:.0})", spot.x, spot.z)
+        }
         "give" if rest.first().is_some_and(|w| w.eq_ignore_ascii_case("bomb")) => {
             let id = match who(g, rest.get(1)) {
                 Ok(id) => id,
@@ -235,6 +432,29 @@ fn testing(g: &mut Game, caller: Option<u8>, line: &str) -> Option<String> {
         _ => return None,
     };
     Some(reply)
+}
+
+/// `mate`: the first other player on `near`'s side (their squad, or team); otherwise a
+/// player by id or name.
+fn mate_or(g: &Game, near: u8, who: &str) -> Option<u8> {
+    if !who.eq_ignore_ascii_case("mate") {
+        return find_player(g, who);
+    }
+    let (team, squad) = g
+        .p(near)
+        .map_or((Team::Spectator, 0), |p| (p.team, p.squad));
+    g.players
+        .iter()
+        .flatten()
+        .find(|p| {
+            p.id != near
+                && if g.mode == Mode::Br {
+                    squad != 0 && p.squad == squad
+                } else {
+                    p.team == team
+                }
+        })
+        .map(|p| p.id)
 }
 
 fn find_player(g: &Game, who: &str) -> Option<u8> {
@@ -309,6 +529,15 @@ pub fn exec(g: &mut Game, line: &str) -> String {
 /// them.
 pub fn exec_as(g: &mut Game, caller: Option<u8>, line: &str) -> String {
     let line = line.trim();
+    // several commands at once: `give gun awm; give sight 4`
+    if line.contains(';') {
+        return line
+            .split(';')
+            .map(|c| exec_as(g, caller, c))
+            .filter(|r| !r.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
     // (testing commands that act where the caller stands)
     if let Some(reply) = testing(g, caller, line) {
         return reply;

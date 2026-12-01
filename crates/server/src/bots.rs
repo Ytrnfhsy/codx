@@ -398,7 +398,12 @@ impl Game {
             let _p = prof::scope("  bots: perception");
             self.bot_perceive(id, &mut bot, &v);
         }
-        let target = self.bot_target(&mut bot, &v);
+        // (passive bots, for testing: nobody to fight)
+        let target = if self.bots_passive {
+            None
+        } else {
+            self.bot_target(&mut bot, &v)
+        };
         let (aim_err_angle, dist_to_target) =
             Self::bot_aim(&mut bot, &v, target, dt, &mut yaw, &mut pitch);
 
@@ -427,7 +432,9 @@ impl Game {
             &mut yaw,
             &mut pitch,
         );
-        self.bot_sab_smoke(id, &v);
+        if !self.bots_passive {
+            self.bot_sab_smoke(id, &v);
+        }
         let inp = self.bot_move(
             id,
             &mut bot,
