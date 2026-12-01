@@ -98,9 +98,11 @@ pub const DOWNED_SHIELD_FRONT: f32 = 0.15;
 pub const DOWNED_SHIELD_REST: f32 = 0.5;
 const DOWNED_SHIELD_COS: f32 = 0.42;
 
-/// How much further back than its ping and interpolation explain a shot's moment may be
-/// (s): the lag's spread, and a lost datagram sent again.
-pub const SEEN_MARGIN: f64 = 0.15;
+/// How far a shot's own moment may lie either side of what the shooter's ping and
+/// interpolation explain (s): the spread of their lag. Further, and it is moved back
+/// within: a stamp cannot reach for where a target was a moment longer (behind cover by
+/// now) than the lag accounts for.
+pub const SEEN_WINDOW: f64 = 0.05;
 
 impl Game {
     fn combat_allowed(&self) -> bool {
@@ -206,9 +208,9 @@ impl Game {
     }
 
     /// A shot from a client that showed the world at tick `seen` (fractional) when it
-    /// fired: hit checks rewind to then, within what its ping and interpolation explain
-    /// and a margin for the spread of the lag and a lost datagram sent again
-    /// (`SEEN_MARGIN`), `MAX_REWIND` at most. Without it, by the ping and the interpolation.
+    /// fired: hit checks rewind to then, within `SEEN_WINDOW` of what its ping and
+    /// interpolation explain, the server's `max_rewind` at most. Without it, by the ping
+    /// and the interpolation.
     pub fn fire_seen(
         &mut self,
         id: u8,
@@ -300,10 +302,13 @@ impl Game {
         };
         let max_angle =
             (def.hip_spread.max(def.ads_spread) * 2.0 + def.move_spread + 12.0).to_radians();
+        let max = self.cfg.max_rewind;
+        let lag = p.rewind(max);
         let rewind = match seen.filter(|t| t.is_finite() && !p.is_bot()) {
             Some(t) => ((self.tick as f64 - t) * TICK_DT as f64)
-                .clamp(0.0, (p.rewind() + SEEN_MARGIN).min(MAX_REWIND as f64)),
-            None => p.rewind(),
+                .clamp((lag - SEEN_WINDOW).max(0.0), lag + SEEN_WINDOW)
+                .min(max as f64),
+            None => lag,
         };
         let team = p.team;
         let t = time - rewind;

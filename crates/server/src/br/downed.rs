@@ -42,9 +42,9 @@ impl Game {
                 .flatten()
                 .filter(|o| o.squad == squad && o.id != id)
                 .map(|o| {
-                    let at = self
-                        .p(id)
-                        .map_or(pos, |v| v.rewound(self.time - o.rewind()).0);
+                    let at = self.p(id).map_or(pos, |v| {
+                        v.rewound(self.time - o.rewind(self.cfg.max_rewind)).0
+                    });
                     (o.id, at)
                 })
                 .collect();

@@ -350,15 +350,15 @@ impl Player {
         &mut self.weapons[self.slot as usize & 1]
     }
     /// How far back the world was as this player's client showed it when they did
-    /// something (`MAX_REWIND` at most): the whole ping — the client shows the world as
-    /// it was when the snapshot left (half a ping ago), and what it does reaches us half a
-    /// ping later — plus how far behind the newest snapshot it shows other players. A
-    /// bot sees the world as it is now.
-    pub fn rewind(&self) -> f64 {
+    /// something (`max` at most, the server's `max_rewind`): the whole ping — the client
+    /// shows the world as it was when the snapshot left (half a ping ago), and what it does
+    /// reaches us half a ping later — plus how far behind the newest snapshot it shows
+    /// other players. A bot sees the world as it is now.
+    pub fn rewind(&self, max: f32) -> f64 {
         if self.is_bot() {
             0.0
         } else {
-            (self.ping + self.interp).clamp(0.0, MAX_REWIND) as f64
+            (self.ping + self.interp).clamp(0.0, max) as f64
         }
     }
 

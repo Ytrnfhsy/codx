@@ -34,9 +34,10 @@ impl Net {
 
 const SHOTS: usize = 40;
 
-/// Plays it out: (shots fired, hits counted). `back`: a cheat aims this much further in
-/// the past than it shows, and says so in the shot.
-fn duel(net: Net, interp: f64, back: f64, seed: u64) -> (usize, u32) {
+/// Plays it out: (shots fired, hits counted, shots whose datagram was lost and that went
+/// again later). `back`: a cheat aims this much further in the past than it shows, and
+/// says so in the shot.
+fn duel(net: Net, interp: f64, back: f64, seed: u64) -> (usize, u32, usize) {
     let cfg = ServerConfig {
         ready_check: false,
         bots: 0,
@@ -89,6 +90,7 @@ fn duel(net: Net, interp: f64, back: f64, seed: u64) -> (usize, u32) {
     let mut outgoing: Vec<C2S> = Vec::new();
     let mut seq = 0u32;
     let mut fired = 0;
+    let mut resent = 0;
     let t0 = g.time;
     // when tick 0 was (the snapshots' ticks and the time go together)
     let tick_zero = g.time - g.tick as f64 * TICK_DT as f64;
@@ -172,6 +174,7 @@ fn duel(net: Net, interp: f64, back: f64, seed: u64) -> (usize, u32) {
                     loop {
                         match net.one_way(&mut rng) {
                             Some(l) => {
+                                resent += (extra > 0.0) as usize;
                                 up.push((c + extra + l, m));
                                 break;
                             }
@@ -238,7 +241,7 @@ fn duel(net: Net, interp: f64, back: f64, seed: u64) -> (usize, u32) {
         g.outbox.clear();
     }
     let hits = g.p(a).unwrap().shots_hit - hit0;
-    (fired, hits)
+    (fired, hits, resent)
 }
 
 #[test]
@@ -267,23 +270,39 @@ fn hits_count_the_same_on_a_bad_network() {
         Net {
             ping: 0.15,
             jitter: 0.05,
+            loss: 0.0,
+        },
+        0.16,
+        0.0,
+        3,
+    );
+    // with losses: a shot whose datagram was lost goes again 120 ms later, past the
+    // window a stamp is trusted in (`SEEN_WINDOW`): only those may miss
+    let lossy = duel(
+        Net {
+            ping: 0.15,
+            jitter: 0.05,
             loss: 0.05,
         },
         0.16,
         0.0,
         3,
     );
-    println!("hits: none {none:?}, wifi {wifi:?}, bad {bad:?}");
-    assert_eq!(none, (SHOTS, SHOTS as u32), "every shot hits on no lag");
-    assert_eq!(wifi, none);
-    assert_eq!(bad, none);
+    println!("hits: none {none:?}, wifi {wifi:?}, bad {bad:?}, bad with 5% lost {lossy:?}");
+    assert_eq!(none, (SHOTS, SHOTS as u32, 0), "every shot hits on no lag");
+    assert_eq!((wifi.0, wifi.1), (SHOTS, SHOTS as u32));
+    assert_eq!((bad.0, bad.1), (SHOTS, SHOTS as u32));
+    assert!(
+        lossy.1 as usize + lossy.2 >= SHOTS,
+        "misses besides the resent shots: {lossy:?}"
+    );
 }
 
 /// A cheat that shoots where a target was a second ago (and stamps the shot so) gets no
 /// further back than its ping and interpolation explain: it misses a running target.
 #[test]
 fn a_shot_stamped_far_back_is_not_rewound_that_far() {
-    let (fired, hits) = duel(
+    let (fired, hits, _) = duel(
         Net {
             ping: 0.06,
             jitter: 0.0,
@@ -397,4 +416,126 @@ fn a_revive_is_measured_where_the_client_shows_the_crawler() {
         !revive_reaches(0.0, 0.0),
         "reached with no lag: the test is too easy"
     );
+}
+
+/// Whether a shot stamped `shift` further back than its shooter's lag (`lag`: ping and
+/// interpolation) hits a target that sprints (7.6 m/s) into cover: a container between
+/// them. The shot is aimed at where the target was at the stamped moment, just clear of
+/// the container's edge; by the moment the lag explains it is behind it.
+fn backtrack_hits(shift: f64, lag: f32) -> bool {
+    let cfg = ServerConfig {
+        ready_check: false,
+        bots: 0,
+        spawn_protection: 0.0,
+        data_dir: std::env::temp_dir()
+            .join("tw-backtrack")
+            .to_string_lossy()
+            .into(),
+        ..Default::default()
+    };
+    let mut g = Game::new(cfg);
+    g.play_on(toon_shared::maps::test_yard(), Mode::Tdm);
+    let join = |g: &mut Game, port: u16, team: Team| {
+        let id = g
+            .connect(
+                format!("127.0.0.1:{port}").parse().unwrap(),
+                "Стрілець",
+                "",
+                toon_shared::consts::PROTOCOL_VERSION,
+            )
+            .unwrap();
+        g.handle(id, C2S::JoinTeam(Some(team)));
+        id
+    };
+    let a = join(&mut g, 5501, Team::Allies);
+    let b = join(&mut g, 5502, Team::Axis);
+    // north of the container at (-10, 5) (2.45 m wide, 6 m deep, 2.6 m tall); the target
+    // runs east along z = 0, south of it
+    let shooter = vec3(-10.0, 0.0, 25.0);
+    let mut x = -18.0f32;
+    let place = |g: &mut Game, x: f32| {
+        for (id, pos) in [(a, shooter), (b, vec3(x, 0.0, 0.0))] {
+            let p = g.pm(id).unwrap();
+            p.body.pos = pos;
+            p.body.vel = Vec3::ZERO;
+            p.hp = 100.0;
+            p.alive = true;
+            p.protected_until = 0.0;
+        }
+        let now = g.time;
+        let p = g.pm(a).unwrap();
+        p.ping = lag - 0.1;
+        p.interp = 0.1;
+        p.yaw = yaw_of(vec3(0.0, 0.0, -1.0));
+        p.slot = 0;
+        p.weapons[0] = WState {
+            id: WeaponId::Uar15,
+            mag: 30,
+            reserve: 90,
+        };
+        p.reload_end = None;
+        p.switch_end = now - 1.0;
+        p.shot_budget = 3.0;
+    };
+    for _ in 0..(30.0 / TICK_DT) as usize {
+        place(&mut g, x);
+        g.tick(TICK_DT);
+        g.outbox.clear();
+        if g.state == MatchState::Playing {
+            break;
+        }
+    }
+    assert_eq!(g.state, MatchState::Playing);
+    let tick_zero = g.time - g.tick as f64 * TICK_DT as f64;
+    let hit0 = g.p(a).unwrap().shots_hit;
+    for _ in 0..(5.0 / TICK_DT) as usize {
+        // the stamped moment: where was the target then?
+        let at = g.time - lag as f64 - shift;
+        let (then, _, _) = g.p(b).unwrap().rewound(at);
+        // just clear of the container's edge (seen from here: x < -11.8), so fire
+        if then.x > -12.25 && then.x < -11.95 {
+            let p = g.p(a).unwrap();
+            let eye = p.eye();
+            let chest = then + (g.p(b).unwrap().chest() - g.p(b).unwrap().body.pos);
+            let d = (chest - eye).normalize();
+            g.handle(
+                a,
+                C2S::Fire {
+                    weapon: WeaponId::Uar15,
+                    origin: eye.to_array(),
+                    dirs: vec![d.to_array()],
+                    draw: 1.0,
+                    seen: (at - tick_zero) / TICK_DT as f64,
+                },
+            );
+            for _ in 0..5 {
+                place(&mut g, x);
+                g.tick(TICK_DT);
+                g.outbox.clear();
+            }
+            return g.p(a).unwrap().shots_hit > hit0;
+        }
+        x += 7.6 * TICK_DT;
+        place(&mut g, x);
+        g.tick(TICK_DT);
+        g.outbox.clear();
+    }
+    panic!("never came to the edge");
+}
+
+/// "Backtracking": a stamp moved 100-150 ms further back than the shooter's lag explains
+/// does not reach a target that has run into cover since; the same shot from a player
+/// whose lag does explain that moment hits (the scene is fair).
+#[test]
+fn a_stamp_moved_back_does_not_reach_behind_cover() {
+    for shift in [0.10, 0.15] {
+        assert!(
+            backtrack_hits(0.0, 0.2 + shift as f32),
+            "the shot of a player that laggy should hit ({shift} s)"
+        );
+        assert!(
+            !backtrack_hits(shift, 0.2),
+            "a stamp {shift} s further back hit a target behind cover"
+        );
+    }
 }

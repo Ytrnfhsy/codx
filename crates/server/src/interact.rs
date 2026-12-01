@@ -127,7 +127,7 @@ impl Game {
                     return Err(Refusal::Unavailable);
                 }
                 // (they crawl: where the reviver's client showed them)
-                Ok(v.rewound(self.time - me.rewind()).0)
+                Ok(v.rewound(self.time - me.rewind(self.cfg.max_rewind)).0)
             }
             Kind::BombSite { defuse } if self.mode == Mode::Sab => {
                 let site = match thing {

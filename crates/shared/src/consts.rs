@@ -10,9 +10,10 @@ pub const INTERP_DELAY: f32 = 0.1;
 pub const MIN_INTERP: f32 = 0.05;
 /// …and no more than this, whatever a client says.
 pub const MAX_INTERP: f32 = 0.25;
-/// Max amount of time the server rewinds for lag compensation (a ping of 250 ms and the
-/// most interpolation a client may ask for).
-pub const MAX_REWIND: f32 = 0.5;
+/// How far back lag compensation may ever be set to rewind (s): the history kept
+/// (`HISTORY_TICKS`) covers a little more. A server's own limit is `max_rewind` in its
+/// config.
+pub const REWIND_LIMIT: f32 = 1.0;
 
 pub const DEFAULT_PORT: u16 = 27015;
 /// The public server list (`toon-server --master` serves it on this TCP port).

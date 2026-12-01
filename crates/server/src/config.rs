@@ -140,6 +140,10 @@ pub struct ServerConfig {
     pub bot_skill: f32,
     /// Seconds of invulnerability after respawning (0 = off). Ends early when you shoot.
     pub spawn_protection: f32,
+    /// Lag compensation rewinds hits at most this far (s): a player whose ping and
+    /// interpolation add up to more has to lead targets by the rest; a bigger value is
+    /// kinder to them and harder on those they shoot (hit behind cover a moment longer).
+    pub max_rewind: f32,
     /// Players required to start a match (otherwise warmup).
     pub min_players: usize,
     /// The match waits until every player has pressed «Ready».
@@ -227,6 +231,7 @@ impl Default for ServerConfig {
             bots: 6,
             bot_skill: 0.4,
             spawn_protection: 3.0,
+            max_rewind: 0.4,
             min_players: 2,
             ready_check: true,
             ready_timeout: 30.0,
@@ -291,6 +296,12 @@ impl ServerConfig {
             .clamp(1.0, toon_shared::consts::MAX_HEALTH);
         self.bot_skill = self.bot_skill.clamp(0.0, 1.0);
         self.spawn_protection = self.spawn_protection.clamp(0.0, 30.0);
+        self.max_rewind = if self.max_rewind.is_finite() {
+            self.max_rewind
+                .clamp(0.0, toon_shared::consts::REWIND_LIMIT)
+        } else {
+            0.4
+        };
         self.postmatch_time = if self.postmatch_time.is_finite() {
             self.postmatch_time.clamp(5.0, 90.0)
         } else {
