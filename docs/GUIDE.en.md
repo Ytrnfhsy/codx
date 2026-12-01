@@ -254,7 +254,8 @@ names the current level: "… · Bots: normal".
   interpolation delay ago, as late as the player sees the bot. A bot's shot at a player counts
   in that same past (as a player's shot counts in the world their client showed). Bots among
   themselves: no delay.
-* **They miss**: the first shots after noticing go to a side and the aim gets better; easy
+* **They miss**: the first shots after noticing mostly go to a side, and both the aim and
+  the pace (short bursts with long pauses at first) pick up; easy
   bots have a large error that never goes away (a shaking hand), a slow reaction, they lag
   behind a moving target and hold recoil worse. Recoil and the spread while moving work on bots
   just as on players.
@@ -265,9 +266,9 @@ Measured in tests (`bot_skill.rs`, `bot_ttk.rs`): a bot with an assault rifle, a
 | | easy | normal | hard | veteran |
 |---|---|---|---|---|
 | first shot | 1.0 s | 0.5 s | 0.43 s | 0.4 s |
-| kills (median) | 3.8 s, half not within 10 s | 1.8 / 1.7 s | 1.3 / 1.6 s | 0.9 / 1.1 s |
-| fastest | 1.6 s | 1.2 s | 0.8 s | 0.6 s |
-| hits of the first 5 shots / of all | 1–4% / 6% | 0% / 25% | 14% / 30% | 40% / 50% |
+| kills (median) | 4-7 s, half not within 10 s | 1.9 / 1.9 s | 1.2 / 1.5 s | 0.9 / 1.1 s |
+| fastest | 2.2 s | 1.5 s | 0.8 s | 0.6 s |
+| hits of the first 5 shots / of all | 5-7% / 7% | 16% / 35% | 15% / 33% | 40% / 50% |
 
 Every bot number is in the config's `tuning.bots` (`tune bots`): four levels, anything between
 in proportion; `tune bots.normal.reaction 0.55` changes one number of one level, `bots.spread`
