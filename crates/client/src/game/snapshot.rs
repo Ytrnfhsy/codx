@@ -10,9 +10,16 @@ impl GameClient {
 
     pub(super) fn on_snapshot(&mut self, s: Snapshot, audio: &mut Option<&Audio>) {
         if s.tick <= self.latest_tick && self.latest_tick - s.tick < 1000 {
+            // overtaken by a newer one on the way: what it alone carried goes with it
+            self.netstat.stale += 1;
+            self.netstat.stale_shots += s.shots.len() as u64;
             return;
         }
         self.latest_tick = s.tick;
+        if let Some(t) = self.netstat.last_snapshot {
+            self.netstat.gaps.push((self.now - t) as f32);
+        }
+        self.netstat.last_snapshot = Some(self.now);
         let st = s.tick as f64 * TICK_DT as f64;
         let target = st - self.now;
         if !self.have_clock || (target - self.clock_offset).abs() > 0.25 {
@@ -451,6 +458,7 @@ impl GameClient {
         let now = self.now;
         let listener = self.camera().0;
         let mut deaths = Vec::new();
+        let mut starved = false;
         for (id, r) in self.remotes.iter_mut() {
             // find the two snapshots around rt
             let mut a = None;
@@ -468,7 +476,11 @@ impl GameClient {
                     let (ta, tb) = (r.buf[i].0, r.buf[j].0);
                     (i, j, ((rt - ta) / (tb - ta).max(1e-6)) as f32)
                 }
-                (Some(i), None) => (i, i, 0.0),
+                (Some(i), None) => {
+                    // past the newest snapshot: held where it left them
+                    starved |= r.buf[i].1.alive;
+                    (i, i, 0.0)
+                }
                 (None, Some(j)) => (j, j, 0.0),
                 (None, None) => continue,
             };
@@ -550,6 +562,10 @@ impl GameClient {
             while r.buf.len() > 2 && r.buf[1].0 < rt - 0.5 {
                 r.buf.pop_front();
             }
+        }
+        if dt > 0.0 && !self.remotes.is_empty() {
+            self.netstat.frames += 1;
+            self.netstat.starved += starved as u64;
         }
         for (id, pos, yaw, stance, vel, team, weapon) in deaths {
             let blow = self.blows.get(&id).map(|b| b.0).unwrap_or(DeathBlow {

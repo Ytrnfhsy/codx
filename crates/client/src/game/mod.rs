@@ -199,6 +199,55 @@ pub const NET_GIVE_UP: f32 = 30.0;
 /// The map marker goes away once we get this close to it (metres).
 const MARKER_REACHED: f32 = 15.0;
 
+/// Counts of how the network treated the game, for `--profile`'s report.
+#[derive(Default)]
+pub struct NetStat {
+    /// Frames drawn while playing, and those where some player had to be shown where the
+    /// last snapshot left them (nothing newer to move them towards yet).
+    pub frames: u64,
+    pub starved: u64,
+    /// Our position put back by the server.
+    pub corrections: u64,
+    /// Snapshots that came after a newer one (and were dropped), and the shot effects in
+    /// them (gone with them).
+    pub stale: u64,
+    pub stale_shots: u64,
+    /// Seconds between snapshots as they came.
+    pub gaps: Vec<f32>,
+    pub last_snapshot: Option<f64>,
+}
+
+impl NetStat {
+    /// The report's lines on what came through and how.
+    pub fn lines(&self) -> Vec<String> {
+        let mut g = self.gaps.clone();
+        g.sort_by(f32::total_cmp);
+        let at = |q: f32| g.get(((g.len() as f32 * q) as usize).min(g.len().saturating_sub(1)));
+        vec![
+            format!(
+                "snapshots came {} times; between them: median {:.0} ms, p99 {:.0} ms, most {:.0} ms",
+                g.len() + 1,
+                at(0.5).copied().unwrap_or(0.0) * 1000.0,
+                at(0.99).copied().unwrap_or(0.0) * 1000.0,
+                g.last().copied().unwrap_or(0.0) * 1000.0
+            ),
+            format!(
+                "frames with a player held where the last snapshot left them (nothing newer \
+                 to move towards): {} of {} ({:.1}%)",
+                self.starved,
+                self.frames,
+                toon_shared::netsim::pct(self.starved, self.frames)
+            ),
+            format!(
+                "snapshots overtaken by a newer one on the way (dropped): {}, with {} shot \
+                 effects in them",
+                self.stale, self.stale_shots
+            ),
+            format!("our position put back by the server: {} times", self.corrections),
+        ]
+    }
+}
+
 pub struct GameClient {
     pub net: NetClient,
     pub my_id: u8,
@@ -292,6 +341,8 @@ pub struct GameClient {
     pub draw_from: Option<f64>,
     /// (smoke tests) the trigger held down
     pub hold_fire: bool,
+    /// What the network did to this game (the profile's report on it).
+    pub netstat: NetStat,
     /// (smoke tests) aiming down the sights held
     pub hold_ads: bool,
     /// The draw was let down (R): no new draw until the trigger is let go.
@@ -673,6 +724,7 @@ impl GameClient {
             next_fire: 0.0,
             draw_from: None,
             hold_fire: false,
+            netstat: NetStat::default(),
             hold_ads: false,
             draw_blocked: false,
             spin_held: 0.0,

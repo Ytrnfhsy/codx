@@ -4,6 +4,7 @@ use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
 use std::time::Instant;
 use toon_shared::consts::*;
 use toon_shared::net::Channel;
+use toon_shared::netsim::{Impair, Link};
 use toon_shared::protocol::{C2S, S2C};
 
 pub struct NetClient {
@@ -13,7 +14,12 @@ pub struct NetClient {
     pub last_recv: Instant,
     last_send: Instant,
     started: Instant,
+    /// (Testing, `--net-lag` and the rest) the network made bad on purpose, both ways.
+    pub link: Option<Link>,
 }
+
+/// (Testing) how bad to make the network: set from the command line before connecting.
+pub static IMPAIR: std::sync::OnceLock<Impair> = std::sync::OnceLock::new();
 
 pub fn resolve(addr: &str) -> Result<SocketAddr, String> {
     let a = addr.trim();
@@ -54,6 +60,10 @@ impl NetClient {
             last_recv: Instant::now(),
             last_send: Instant::now(),
             started: Instant::now(),
+            link: IMPAIR
+                .get()
+                .filter(|i| i.active())
+                .map(|i| Link::new(*i, true, 1)),
         };
         c.chan.send_reliable(&C2S::Lang(toon_shared::lang::get()));
         c.chan.send_reliable(&C2S::Hello {
@@ -79,11 +89,32 @@ impl NetClient {
     pub fn flush(&mut self) {
         let now = self.started.elapsed().as_secs_f64();
         let pkt = self.chan.build_packet(now);
-        let _ = self.sock.send_to(&pkt, self.server);
-        for more in self.chan.spill.drain(..) {
-            let _ = self.sock.send_to(&more, self.server);
+        let spill = std::mem::take(&mut self.chan.spill);
+        for d in std::iter::once(pkt).chain(spill) {
+            match &mut self.link {
+                Some(l) => l.send(now, d),
+                None => {
+                    let _ = self.sock.send_to(&d, self.server);
+                }
+            }
         }
+        self.pump_out(now);
         self.last_send = Instant::now();
+    }
+
+    /// (A bad network) what of ours has got through by now goes out.
+    fn pump_out(&mut self, now: f64) {
+        if let Some(l) = &mut self.link {
+            for d in l.sent_due(now) {
+                let _ = self.sock.send_to(&d, self.server);
+            }
+        }
+    }
+
+    /// Reliable messages: how long they took to get through (s, mean and most).
+    pub fn reliable_delay(&self) -> (f64, f64, u64) {
+        let st = self.chan.rel_stats;
+        (st.mean(), st.max, st.acked)
     }
 
     /// Sends at most every `interval` seconds.
@@ -94,7 +125,9 @@ impl NetClient {
     }
 
     pub fn poll(&mut self) -> Vec<S2C> {
-        let mut out = Vec::new();
+        let now = self.started.elapsed().as_secs_f64();
+        self.pump_out(now);
+        let mut datagrams = Vec::new();
         let mut buf = [0u8; 8192];
         loop {
             match self.sock.recv_from(&mut buf) {
@@ -102,17 +135,27 @@ impl NetClient {
                     if from != self.server {
                         continue;
                     }
-                    if let Some(msgs) = self.chan.receive::<S2C>(&buf[..n]) {
-                        // (bare acks do not count: a server that has dropped us still
-                        // answers those)
-                        if !msgs.is_empty() {
-                            self.last_recv = Instant::now();
-                        }
-                        out.extend(msgs);
+                    match &mut self.link {
+                        Some(l) => l.receive(now, buf[..n].to_vec()),
+                        None => datagrams.push(buf[..n].to_vec()),
                     }
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
                 Err(_) => break,
+            }
+        }
+        if let Some(l) = &mut self.link {
+            datagrams.extend(l.received_due(now));
+        }
+        let mut out = Vec::new();
+        for d in datagrams {
+            if let Some(msgs) = self.chan.receive::<S2C>(&d) {
+                // (bare acks do not count: a server that has dropped us still answers
+                // those)
+                if !msgs.is_empty() {
+                    self.last_recv = Instant::now();
+                }
+                out.extend(msgs);
             }
         }
         out

@@ -14,8 +14,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use toon_shared::consts::*;
 use toon_shared::net::Channel;
+use toon_shared::netsim::{Impair, Link};
 use toon_shared::prof;
 use toon_shared::protocol::{C2S, S2C};
+
+/// (Testing, `--net-lag` and the rest) the network to every client made bad on purpose,
+/// both ways: set before the server starts.
+pub static IMPAIR: std::sync::OnceLock<Impair> = std::sync::OnceLock::new();
 
 /// A silent client is dropped after this long (its game waits as long for us).
 const TIMEOUT: f64 = 30.0;
@@ -189,12 +194,17 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
     let tick = Duration::from_secs_f64(1.0 / TICK_RATE as f64);
     let mut next = Instant::now();
     let mut buf = vec![0u8; 8192];
+    // (testing) each client's bad network, `IMPAIR`
+    let impair = IMPAIR.get().copied().filter(Impair::active);
+    let mut links: HashMap<SocketAddr, Link> = HashMap::new();
+    let mut next_net_report = 30.0;
 
     while !stop.load(Ordering::Relaxed) {
         let now = start.elapsed().as_secs_f64();
 
         // ---- receive
         let receive = prof::scope("net: receive");
+        let mut incoming: Vec<(SocketAddr, Vec<u8>)> = Vec::new();
         loop {
             match socket.recv_from(&mut buf) {
                 Ok((n, addr)) => {
@@ -205,94 +215,17 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
                         let _ = socket.send_to(&reply, addr);
                         continue;
                     }
-                    let fresh = !conns.contains_key(&addr);
-                    if fresh {
-                        if conns.len() >= 128 {
-                            continue;
+                    // (testing: a bad network on purpose, `--net-lag` and the rest)
+                    match impair {
+                        Some(imp) if links.len() < 128 || links.contains_key(&addr) => {
+                            let salt = links.len() as u64 + 1;
+                            links
+                                .entry(addr)
+                                .or_insert_with(|| Link::new(imp, false, salt))
+                                .receive(now, data.to_vec());
                         }
-                        conns.insert(
-                            addr,
-                            Conn {
-                                counted: (0, 0),
-                                chan: Channel::new(),
-                                lang: Default::default(),
-                                id: None,
-                                last_recv: now,
-                                closing: None,
-                            },
-                        );
-                    }
-                    // (there just now, or made above)
-                    let Some(conn) = conns.get_mut(&addr) else {
-                        continue;
-                    };
-                    let Some(msgs) = conn.chan.receive::<C2S>(data) else {
-                        // junk from an unknown address takes no connection slot
-                        if fresh {
-                            conns.remove(&addr);
-                        }
-                        continue;
-                    };
-                    conn.last_recv = now;
-                    for m in msgs {
-                        match (conn.id, m) {
-                            (
-                                None,
-                                C2S::Hello {
-                                    name,
-                                    password,
-                                    version,
-                                    game: client_game,
-                                    key,
-                                },
-                            ) => {
-                                if conn.closing.is_some() {
-                                    continue;
-                                }
-                                match game.connect_as(
-                                    addr,
-                                    &name,
-                                    &password,
-                                    version,
-                                    &client_game,
-                                    conn.lang,
-                                ) {
-                                    Ok(id) => {
-                                        conn.id = Some(id);
-                                        game.set_key(id, key);
-                                    }
-                                    Err(reason) => {
-                                        println!("[net] відмова {addr}: {reason}");
-                                        conn.chan.send_reliable(&S2C::Reject(reason));
-                                        conn.closing = Some(now + 1.0);
-                                    }
-                                }
-                            }
-                            (None, C2S::Lang(l)) => conn.lang = l,
-                            (None, C2S::Disconnect) => {}
-                            (None, _) => {
-                                // a client still playing on a connection this server already
-                                // dropped (it was silent too long): tell it to come back in
-                                // properly. Unreliably: its reliable stream is long past
-                                // where this fresh channel starts
-                                if conn.closing.is_none() {
-                                    let text = toon_shared::lang::with(conn.lang, || {
-                                        toon_shared::lang::t(
-                                            "З'єднання з сервером обірвалося — підключись знову",
-                                            "The connection to the server was lost — join again",
-                                        )
-                                    });
-                                    conn.chan.send_unreliable(&S2C::Reject(text.into()));
-                                    conn.closing = Some(now + 1.0);
-                                }
-                            }
-                            (Some(id), C2S::Disconnect) => {
-                                game.remove_player(id, None);
-                                conn.id = None;
-                                conn.closing = Some(now);
-                            }
-                            (Some(id), m) => game.handle(id, m),
-                        }
+                        Some(_) => {}
+                        None => incoming.push((addr, data.to_vec())),
                     }
                 }
                 Err(e) if e.kind() == ErrorKind::WouldBlock => break,
@@ -305,6 +238,101 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
                 Err(e) => {
                     eprintln!("[net] помилка сокета: {e}");
                     break;
+                }
+            }
+        }
+        for (addr, l) in links.iter_mut() {
+            incoming.extend(l.received_due(now).into_iter().map(|d| (*addr, d)));
+        }
+        for (addr, data) in incoming {
+            let data = &data[..];
+            let fresh = !conns.contains_key(&addr);
+            if fresh {
+                if conns.len() >= 128 {
+                    continue;
+                }
+                conns.insert(
+                    addr,
+                    Conn {
+                        counted: (0, 0),
+                        chan: Channel::new(),
+                        lang: Default::default(),
+                        id: None,
+                        last_recv: now,
+                        closing: None,
+                    },
+                );
+            }
+            // (there just now, or made above)
+            let Some(conn) = conns.get_mut(&addr) else {
+                continue;
+            };
+            let Some(msgs) = conn.chan.receive::<C2S>(data) else {
+                // junk from an unknown address takes no connection slot
+                if fresh {
+                    conns.remove(&addr);
+                }
+                continue;
+            };
+            conn.last_recv = now;
+            for m in msgs {
+                match (conn.id, m) {
+                    (
+                        None,
+                        C2S::Hello {
+                            name,
+                            password,
+                            version,
+                            game: client_game,
+                            key,
+                        },
+                    ) => {
+                        if conn.closing.is_some() {
+                            continue;
+                        }
+                        match game.connect_as(
+                            addr,
+                            &name,
+                            &password,
+                            version,
+                            &client_game,
+                            conn.lang,
+                        ) {
+                            Ok(id) => {
+                                conn.id = Some(id);
+                                game.set_key(id, key);
+                            }
+                            Err(reason) => {
+                                println!("[net] відмова {addr}: {reason}");
+                                conn.chan.send_reliable(&S2C::Reject(reason));
+                                conn.closing = Some(now + 1.0);
+                            }
+                        }
+                    }
+                    (None, C2S::Lang(l)) => conn.lang = l,
+                    (None, C2S::Disconnect) => {}
+                    (None, _) => {
+                        // a client still playing on a connection this server already
+                        // dropped (it was silent too long): tell it to come back in
+                        // properly. Unreliably: its reliable stream is long past
+                        // where this fresh channel starts
+                        if conn.closing.is_none() {
+                            let text = toon_shared::lang::with(conn.lang, || {
+                                toon_shared::lang::t(
+                                    "З'єднання з сервером обірвалося — підключись знову",
+                                    "The connection to the server was lost — join again",
+                                )
+                            });
+                            conn.chan.send_unreliable(&S2C::Reject(text.into()));
+                            conn.closing = Some(now + 1.0);
+                        }
+                    }
+                    (Some(id), C2S::Disconnect) => {
+                        game.remove_player(id, None);
+                        conn.id = None;
+                        conn.closing = Some(now);
+                    }
+                    (Some(id), m) => game.handle(id, m),
                 }
             }
         }
@@ -400,9 +428,34 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
         let send = prof::scope("net: send");
         for (addr, c) in conns.iter_mut() {
             let pkt = c.chan.build_packet(now);
-            let _ = socket.send_to(&pkt, addr);
-            for more in c.chan.spill.drain(..) {
-                let _ = socket.send_to(&more, addr);
+            let spill = std::mem::take(&mut c.chan.spill);
+            for d in std::iter::once(pkt).chain(spill) {
+                match links.get_mut(addr) {
+                    Some(l) => l.send(now, d),
+                    None => {
+                        let _ = socket.send_to(&d, addr);
+                    }
+                }
+            }
+        }
+        for (addr, l) in links.iter_mut() {
+            for d in l.sent_due(now) {
+                let _ = socket.send_to(&d, addr);
+            }
+        }
+        // (a bad network on purpose: what it did, now and then)
+        if impair.is_some() && now >= next_net_report {
+            next_net_report = now + 30.0;
+            for (addr, l) in &links {
+                let who = conns
+                    .get(addr)
+                    .and_then(|c| c.id)
+                    .and_then(|id| game.p(id))
+                    .map_or_else(|| addr.to_string(), |p| p.name.clone());
+                println!("[net] {who}, {}:", impair.unwrap_or_default().describe());
+                for line in l.report(&[(0, "sprint"), (1, "aim"), (3, "use")]) {
+                    println!("[net]   {line}");
+                }
             }
         }
         drop(send);
@@ -430,6 +483,7 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
             }
         }
         for addr in dead {
+            links.remove(&addr);
             if let Some(c) = conns.remove(&addr) {
                 if let Some(id) = c.id {
                     game.remove_player(id, Some("втрачено з'єднання"));

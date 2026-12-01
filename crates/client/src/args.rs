@@ -59,6 +59,11 @@ pub(crate) struct Args {
     pub(crate) pitch: Option<f32>,
     /// (screenshots) no HUD over the world
     pub(crate) no_hud: bool,
+    /// (Testing) the network made bad on purpose, both ways: `--net-lag MS`,
+    /// `--net-jitter MS`, `--net-loss PERCENT`, `--net-seed N`
+    pub(crate) net: toon_shared::netsim::Impair,
+    /// (Testing) once alive, play by itself: run, crouch, aim, shoot, tap the use key
+    pub(crate) auto_play: bool,
     /// (smoke tests) an admin command sent once alive (needs --rcon)
     pub(crate) exec: Option<String>,
     /// (smoke tests) keep looking at this point
@@ -176,6 +181,20 @@ fn parse(v: Vec<String>) -> Args {
                 a.seed = next.and_then(|s| s.parse().ok());
                 i += 1;
             }
+            "--net-lag" | "--net-jitter" | "--net-loss" | "--net-seed" => {
+                let x = next
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .unwrap_or(0.0)
+                    .max(0.0);
+                match v[i].as_str() {
+                    "--net-lag" => a.net.lag = x / 1000.0,
+                    "--net-jitter" => a.net.jitter = x / 1000.0,
+                    "--net-loss" => a.net.loss = (x / 100.0).min(1.0) as f32,
+                    _ => a.net.seed = x as u64,
+                }
+                i += 1;
+            }
+            "--auto-play" => a.auto_play = true,
             "--hold-fire" => a.hold_fire = true,
             "--tap-fire" => a.tap_fire = true,
             "--ads" => a.ads = true,
@@ -299,6 +318,17 @@ mod tests {
         assert_eq!((a.bots, a.seed), (Some(12), Some(7)));
         assert_eq!(a.shot.as_deref(), Some("out.png"));
         assert_eq!((a.shot_after, a.width, a.height), (9.0, 800, 600));
+    }
+
+    #[test]
+    fn a_bad_network_by_switches() {
+        let a = args("--net-lag 60 --net-jitter 20 --net-loss 1.5 --net-seed 4 --auto-play");
+        assert_eq!(a.net.lag, 0.06);
+        assert_eq!(a.net.jitter, 0.02);
+        assert_eq!(a.net.loss, 0.015);
+        assert_eq!(a.net.seed, 4);
+        assert!(a.auto_play && a.net.active());
+        assert!(!args("").net.active());
     }
 
     #[test]

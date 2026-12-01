@@ -36,7 +36,15 @@ impl ProfileRun {
 
     /// Once a frame, after it is shown: true once the measuring is over and the report
     /// written.
-    pub fn frame(&mut self, in_game: bool, present_ms: f64, frame_ms: f64, s: &Settings) -> bool {
+    /// `net`: the report's section on the network, if a game is on.
+    pub fn frame(
+        &mut self,
+        in_game: bool,
+        present_ms: f64,
+        frame_ms: f64,
+        s: &Settings,
+        net: impl FnOnce() -> Option<String>,
+    ) -> bool {
         crate::gpu_timer::frame_end();
         crate::gpu_timer::start();
         prof::time("present (swap, GPU, vsync)", present_ms);
@@ -57,7 +65,11 @@ impl ProfileRun {
                 if let Some(csv) = &self.csv {
                     let _ = std::fs::write(csv, prof::csv());
                 }
-                let report = report(s);
+                let mut report = report(s);
+                if let Some(n) = net() {
+                    report += "\n";
+                    report += &n;
+                }
                 match std::fs::write(&self.out, &report) {
                     Ok(()) => println!("profile written: {}", self.out),
                     Err(e) => println!("profile: cannot write {}: {e}\n{report}", self.out),
