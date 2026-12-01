@@ -241,25 +241,37 @@ installs updates by itself (see [Updates](#updates)). Builds of a release tag ar
 
 ### Bots and difficulty
 
-Difficulty is set from 0 to 1 or by name: `easy`, `normal` (the default), `hard`, `veteran`.
-Each bot strays a little from the overall level, and a change in the admin panel
-(`set botskill hard`) takes effect at once, without a restart.
+Difficulty is set from 0 to 1 or by name: `easy` (0.1), `normal` (0.4, the default), `hard`
+(0.7), `veteran` (1.0). Each bot strays ±0.05 from the overall level, and a change in the admin
+panel (`set botskill hard`) takes effect at once, without a restart. The scoreboard (`Tab`)
+names the current level: "… · Bots: normal".
 
-* **They only see in front of them** (a 100–150° field of view) and notice an enemy **not at
+* **They only see in front of them** (a 100–130° field of view) and notice an enemy **not at
   once**: later if they are far away, at the edge of the view, crouching, lying or standing
   still; sooner if they shoot. An enemy behind their back is not seen. They **hear** shots and
   footsteps (but not the quiet shots of a bow or a crossbow) and turn towards the sound.
-* **They miss**: easy bots have a large error that never goes away (a shaking hand), a slow
-  reaction, they lag behind a moving target and hold recoil worse. Recoil and the spread while
-  moving work on bots just as on players.
+* **They see a player as late as their network**: where the player was their ping and
+  interpolation delay ago, as late as the player sees the bot. A bot's shot at a player counts
+  in that same past (as a player's shot counts in the world their client showed). Bots among
+  themselves: no delay.
+* **They miss**: the first shots after noticing go to a side and the aim gets better; easy
+  bots have a large error that never goes away (a shaking hand), a slow reaction, they lag
+  behind a moving target and hold recoil worse. Recoil and the spread while moving work on bots
+  just as on players.
 
-Measured in tests (a duel with an enemy moving sideways):
+Measured in tests (`bot_skill.rs`, `bot_ttk.rs`): a bot with an assault rifle, a player standing
+20 m off, times from when the bot noticed them (a good network / Wi-Fi):
 
 | | easy | normal | hard | veteran |
 |---|---|---|---|---|
-| hits at 10 m | 13% | 44% | 64% | 73% |
-| hits at 25 m | 3% | 23% | 66% | 68% |
-| noticing an enemy at 20 m | 2.3 s | | | 0.4 s |
+| first shot | 1.0 s | 0.5 s | 0.43 s | 0.4 s |
+| kills (median) | 3.8 s, half not within 10 s | 1.8 / 1.7 s | 1.3 / 1.6 s | 0.9 / 1.1 s |
+| fastest | 1.6 s | 1.2 s | 0.8 s | 0.6 s |
+| hits of the first 5 shots / of all | 1–4% / 6% | 0% / 25% | 14% / 30% | 40% / 50% |
+
+Every bot number is in the config's `tuning.bots` (`tune bots`): four levels, anything between
+in proportion; `tune bots.normal.reaction 0.55` changes one number of one level, `bots.spread`
+each bot's spread, `tune reset bots` brings the factory ones back.
 
 ### Where players appear
 
