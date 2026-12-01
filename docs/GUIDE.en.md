@@ -752,6 +752,7 @@ An example: [`server.example.json`](../server.example.json). The main fields:
 | `friendly_fire`, `auto_balance` | friendly fire, team auto-balance |
 | `bots`, `bot_skill` | fill with bots up to N players; difficulty 0..1 (0.1 easy, 0.4 normal, 0.7 hard, 1 veteran) |
 | `spawn_protection` | seconds of invulnerability after respawning (0 = off) |
+| `max_rewind` | how many seconds lag compensation rewinds hits at most (0.4 by default; 0-1). A trade-off: more, and players with a high ping need not lead a moving target, but those they shoot die "behind cover already" more often; less, the other way round. 0.4 s covers a ping of ~250 ms and ~150 ms of interpolation |
 | `postmatch_time` | seconds between matches: the final killcam, the results and the best moments (5–90, 20 by default) |
 | `min_players` | how many players a match needs to start (until then, warm-up) |
 | `ready_check`, `ready_timeout` | wait for everybody's "Ready", but not for ever: once somebody is ready the rest get `ready_timeout` seconds (30), and with nobody ready twice as long (0: wait for everyone); the battle royale lobby has no countdown and waits until everybody is ready |
@@ -1047,9 +1048,12 @@ crates/
 * Movement: **client-side prediction** with the same physics (`shared/physics.rs`) + server checks
   of speed and walls with position corrections.
 * Hits: **server-side hitscan with lag compensation**: a shot carries the moment the client
-  showed (in ticks), and players' positions are rewound to it, but no further back than the
-  client's ping and interpolation delay explain plus 150 ms (the lag's spread, a resent
-  datagram), and 0.5 s at most (a 30-tick-a-second history). Picking up a knocked-down player
+  showed (in ticks), and players' positions are rewound to it, within ±50 ms of what the
+  client's ping and interpolation delay explain (the lag's spread), and `max_rewind` at most
+  (0.4 s by default; a 30-tick-a-second history). A stamp moved further back, to reach a target
+  that has run into cover since, is moved back into that window. The price: a shot whose
+  datagram was lost and went again (+120 ms) is rewound to the window's edge and may miss a
+  running target. Picking up a knocked-down player
   is measured the same way, to where the client shows them.
 * Network: UDP, its own light reliable channel (ack + resend) for events and unreliable snapshots
   at 30 Hz; other players are interpolated with a delay that follows the network: as long as

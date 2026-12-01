@@ -55,6 +55,7 @@
   "bots": 6,
   "bot_skill": 0.4,
   "spawn_protection": 3.0,
+  "max_rewind": 0.4,
   "min_players": 2,
   "http_enabled": true,
   "require_same_version": true,
