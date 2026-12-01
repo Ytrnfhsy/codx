@@ -1136,6 +1136,8 @@ fn automate(app: &mut App, g: &mut GameClient) {
             || args.tap_fire && alive_at.is_some() && (0.3..1.5).contains(&since_alive));
     if args.auto_play {
         auto_play(g, since_alive);
+    } else if args.open_scoreboard {
+        binds::fake(&[binds::Action::Scoreboard]);
     }
     if let Some(p) = args.pitch.filter(|_| g.alive) {
         g.pitch = p;
