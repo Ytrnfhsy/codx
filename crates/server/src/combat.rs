@@ -98,6 +98,12 @@ pub const DOWNED_SHIELD_FRONT: f32 = 0.15;
 pub const DOWNED_SHIELD_REST: f32 = 0.5;
 const DOWNED_SHIELD_COS: f32 = 0.42;
 
+/// How far a shot's own moment may lie either side of what the shooter's ping and
+/// interpolation explain (s): the spread of their lag. Further, and it is moved back
+/// within: a stamp cannot reach for where a target was a moment longer (behind cover by
+/// now) than the lag accounts for.
+pub const SEEN_WINDOW: f64 = 0.05;
+
 impl Game {
     fn combat_allowed(&self) -> bool {
         matches!(self.state, MatchState::Warmup | MatchState::Playing)
@@ -198,6 +204,22 @@ impl Game {
     /// A shot; `draw` is how far a bow was drawn (the server allows no more than the time
     /// since the last shot gave).
     pub fn fire_drawn(&mut self, id: u8, weapon: WeaponId, origin: Vec3, dirs: &[Vec3], draw: f32) {
+        self.fire_seen(id, weapon, origin, dirs, draw, None);
+    }
+
+    /// A shot from a client that showed the world at tick `seen` (fractional) when it
+    /// fired: hit checks rewind to then, within `SEEN_WINDOW` of what its ping and
+    /// interpolation explain, the server's `max_rewind` at most. Without it, by the ping
+    /// and the interpolation.
+    pub fn fire_seen(
+        &mut self,
+        id: u8,
+        weapon: WeaponId,
+        origin: Vec3,
+        dirs: &[Vec3],
+        draw: f32,
+        seen: Option<f64>,
+    ) {
         if !self.combat_allowed() {
             return;
         }
@@ -280,11 +302,13 @@ impl Game {
         };
         let max_angle =
             (def.hip_spread.max(def.ads_spread) * 2.0 + def.move_spread + 12.0).to_radians();
-        // (a bot sees the world as it is now: nothing to rewind)
-        let rewind = if p.is_bot() {
-            0.0
-        } else {
-            (p.ping * 0.5 + INTERP_DELAY).clamp(0.0, MAX_REWIND) as f64
+        let max = self.cfg.max_rewind;
+        let lag = p.rewind(max);
+        let rewind = match seen.filter(|t| t.is_finite() && !p.is_bot()) {
+            Some(t) => ((self.tick as f64 - t) * TICK_DT as f64)
+                .clamp((lag - SEEN_WINDOW).max(0.0), lag + SEEN_WINDOW)
+                .min(max as f64),
+            None => lag,
         };
         let team = p.team;
         let t = time - rewind;
@@ -311,6 +335,7 @@ impl Game {
                     to: path.end().to_array(),
                     flesh: false,
                     quiet,
+                    seq: 0,
                 });
                 self.shots.len() - 1
             });
@@ -1699,6 +1724,7 @@ impl Game {
                 to: (from + d * dist).to_array(),
                 flesh,
                 quiet: false,
+                seq: 0,
             });
         }
     }

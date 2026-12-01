@@ -58,6 +58,7 @@ fn send(g: &mut Game, me: u8, seq: &mut u32, pos: Vec3, on_ground: bool) {
             stance: Stance::Stand.to_u8(),
             flags: if on_ground { flags::ON_GROUND } else { 0 },
             slot: 0,
+            interp_ms: 100,
         }),
     );
 }
@@ -193,6 +194,7 @@ fn a_kick_off_a_wall_breaks_the_fall() {
                     stance: Stance::Stand.to_u8(),
                     flags: f,
                     slot: 0,
+                    interp_ms: 100,
                 }),
             );
             g.tick(TICK_DT);

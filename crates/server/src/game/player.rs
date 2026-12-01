@@ -52,6 +52,8 @@ pub struct Player {
     pub respawn_at: f64,
     pub life: u16,
     pub ping: f32,
+    /// How far in the past their client shows other players (s, `MAX_INTERP` at most).
+    pub interp: f32,
     /// Pressed «Ready» (the match waits for everybody).
     pub ready: bool,
     /// Battle royale squad (0 = on your own).
@@ -272,6 +274,7 @@ impl Player {
             respawn_at: 0.0,
             life: 0,
             ping: 0.05,
+            interp: INTERP_DELAY,
             ready: false,
             party: 0,
             lobby_wait: false,
@@ -346,6 +349,19 @@ impl Player {
     pub fn weapon_mut(&mut self) -> &mut WState {
         &mut self.weapons[self.slot as usize & 1]
     }
+    /// How far back the world was as this player's client showed it when they did
+    /// something (`max` at most, the server's `max_rewind`): the whole ping — the client
+    /// shows the world as it was when the snapshot left (half a ping ago), and what it does
+    /// reaches us half a ping later — plus how far behind the newest snapshot it shows
+    /// other players. A bot sees the world as it is now.
+    pub fn rewind(&self, max: f32) -> f64 {
+        if self.is_bot() {
+            0.0
+        } else {
+            (self.ping + self.interp).clamp(0.0, max) as f64
+        }
+    }
+
     /// Position/yaw/stance at a past time (lag compensation).
     pub fn rewound(&self, t: f64) -> (Vec3, f32, Stance) {
         let h = &self.history;

@@ -62,6 +62,46 @@ struct Pending {
     id: u32,
     data: Vec<u8>,
     last_sent: f64,
+    /// When it first went out (how long it took to get through: `RelStats`).
+    first_sent: f64,
+}
+
+/// How long reliable messages took from their first sending to the other side's
+/// acknowledgement (a round trip, plus every resend a loss cost).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RelStats {
+    pub acked: u64,
+    pub total: f64,
+    pub max: f64,
+}
+
+impl RelStats {
+    pub fn mean(&self) -> f64 {
+        if self.acked == 0 {
+            0.0
+        } else {
+            self.total / self.acked as f64
+        }
+    }
+}
+
+/// What a datagram carries, read without taking it in (`netsim` counts what a lost one
+/// held): the unreliable messages, a piece of a big one, how many reliable pieces.
+pub struct Peeked {
+    pub unrel: Vec<Vec<u8>>,
+    /// (message number, piece, pieces, bytes)
+    pub frag: Option<(u16, u8, u8, Vec<u8>)>,
+    pub rel: usize,
+}
+
+/// Reads a datagram's contents (None: not one of ours).
+pub fn peek(data: &[u8]) -> Option<Peeked> {
+    let p: Packet = decode(data)?;
+    Some(Peeked {
+        unrel: p.unrel,
+        frag: p.frag,
+        rel: p.rel.len(),
+    })
 }
 
 #[derive(Default)]
@@ -81,6 +121,9 @@ pub struct Channel {
     /// The big message being put together: its number and the pieces so far.
     frag_in: Option<(u16, Vec<Option<Vec<u8>>>)>,
     frag_done: Option<u16>,
+    /// The time of the last `build_packet` (what acknowledgements are measured against).
+    last_now: f64,
+    pub rel_stats: RelStats,
 }
 
 impl Channel {
@@ -101,6 +144,7 @@ impl Channel {
                 id: self.next_id,
                 data: piece,
                 last_sent: f64::NEG_INFINITY,
+                first_sent: f64::NAN,
             });
             self.next_id = self.next_id.wrapping_add(1);
         }
@@ -126,6 +170,7 @@ impl Channel {
             ack: self.expected,
             ..Default::default()
         };
+        self.last_now = now;
         let mut budget = RELIABLE_BUDGET;
         for m in self.out.iter_mut() {
             if now - m.last_sent < RESEND_AFTER {
@@ -136,6 +181,9 @@ impl Channel {
             }
             budget = budget.saturating_sub(m.data.len() + 8);
             m.last_sent = now;
+            if m.first_sent.is_nan() {
+                m.first_sent = now;
+            }
             p.rel.push((m.id, m.data.clone()));
         }
         // unreliable messages: what fits goes along, the rest in datagrams of its own
@@ -194,6 +242,13 @@ impl Channel {
         // drop acknowledged messages
         while let Some(front) = self.out.front() {
             if seq_lt(front.id, p.ack) {
+                if !front.first_sent.is_nan() {
+                    let took = (self.last_now - front.first_sent).max(0.0);
+                    let st = &mut self.rel_stats;
+                    st.acked += 1;
+                    st.total += took;
+                    st.max = st.max.max(took);
+                }
                 self.out.pop_front();
             } else {
                 break;

@@ -87,8 +87,46 @@ fn window_conf(a: &Args, vsync: bool, fullscreen: bool) -> macroquad::conf::Conf
     }
 }
 
+/// (Testing, `--auto-play`) plays by itself once alive, the same way every run: runs and
+/// turns, sprints, jumps, crouches, aims, fires bursts and taps the use key (for a bad
+/// network's run to have held keys and shots to lose).
+fn auto_play(g: &mut GameClient, t: f64) {
+    use binds::Action as A;
+    if !g.alive || t <= 0.0 {
+        binds::fake(&[]);
+        return;
+    }
+    let cycle = |period: f64, on: f64, at: f64| (t + at).rem_euclid(period) < on;
+    let mut held = vec![A::Forward];
+    if cycle(4.0, 2.0, 0.0) {
+        held.push(A::Left);
+    } else {
+        held.push(A::Right);
+    }
+    if cycle(6.0, 3.0, 1.0) {
+        held.push(A::Sprint);
+    } else if cycle(5.0, 1.5, 0.0) {
+        held.push(A::Aim);
+    }
+    for (what, period, on, at) in [
+        (A::Jump, 4.3, 0.1, 0.5),
+        (A::Crouch, 7.1, 0.1, 2.0),
+        (A::Fire, 2.5, 0.4, 0.7),
+        // a short tap of the use key (as when opening a door in passing)
+        (A::Use, 3.1, 0.08, 1.3),
+    ] {
+        if cycle(period, on, at) {
+            held.push(what);
+        }
+    }
+    binds::fake(&held);
+    // (round and round: not into one wall for ever)
+    g.yaw = toon_shared::wrap_angle(g.yaw + clock::frame_time() * 0.5);
+}
+
 fn main() {
     let args = parse_args();
+    let _ = netclient::IMPAIR.set(args.net);
     if args.fixed_clock {
         clock::fix();
     }
@@ -371,7 +409,12 @@ async fn amain(args: Args) {
         if let Some(p) = &mut profiling {
             let present = frame_start.elapsed().as_secs_f64() * 1000.0;
             let frame = last_shown.elapsed().as_secs_f64() * 1000.0;
-            if p.frame(matches!(screen, Screen::Game(_)), present, frame, settings) {
+            let in_game = matches!(screen, Screen::Game(_));
+            let net = || match &screen {
+                Screen::Game(g) => Some(g.net_report()),
+                _ => None,
+            };
+            if p.frame(in_game, present, frame, settings, net) {
                 if let Screen::Game(g) = &mut screen {
                     g.disconnect();
                 }
@@ -1091,6 +1134,9 @@ fn automate(app: &mut App, g: &mut GameClient) {
     g.hold_fire = g.alive
         && (args.hold_fire && held > 5.0
             || args.tap_fire && alive_at.is_some() && (0.3..1.5).contains(&since_alive));
+    if args.auto_play {
+        auto_play(g, since_alive);
+    }
     if let Some(p) = args.pitch.filter(|_| g.alive) {
         g.pitch = p;
     }

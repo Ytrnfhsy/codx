@@ -200,6 +200,7 @@ fn run(s: &Scene, threads: usize) {
                 stance: p.body.stance.to_u8(),
                 flags: p.flags,
                 slot: p.slot,
+                interp_ms: 100,
             };
             let c = up[id as usize].as_mut().unwrap();
             c.send_unreliable(&C2S::Input(inp));

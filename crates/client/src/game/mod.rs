@@ -199,6 +199,102 @@ pub const NET_GIVE_UP: f32 = 30.0;
 /// The map marker goes away once we get this close to it (metres).
 const MARKER_REACHED: f32 = 15.0;
 
+/// The numbers of the shots shown lately: a shot comes in two snapshots in a row, and is
+/// shown once.
+#[derive(Default)]
+pub struct SeenShots {
+    order: VecDeque<u32>,
+    set: std::collections::HashSet<u32>,
+}
+
+impl SeenShots {
+    /// True the first time `seq` comes (0: a server that does not number them).
+    pub fn first(&mut self, seq: u32) -> bool {
+        if seq == 0 {
+            return true;
+        }
+        if !self.set.insert(seq) {
+            return false;
+        }
+        self.order.push_back(seq);
+        if self.order.len() > 2048 {
+            if let Some(old) = self.order.pop_front() {
+                self.set.remove(&old);
+            }
+        }
+        true
+    }
+}
+
+/// Counts of how the network treated the game, for `--profile`'s report.
+#[derive(Default)]
+pub struct NetStat {
+    /// Frames drawn while playing, and those where some player had to be shown where the
+    /// last snapshot left them (nothing newer to move them towards yet).
+    pub frames: u64,
+    pub starved: u64,
+    /// Our position put back by the server.
+    pub corrections: u64,
+    /// Snapshots that came after a newer one (dropped), and the shot effects in them not
+    /// seen before (shown all the same).
+    pub stale: u64,
+    pub stale_shots: u64,
+    /// Shot effects shown.
+    pub shots: u64,
+    /// The interpolation delay, frame by frame (s).
+    pub interp: Vec<f32>,
+    /// Seconds between snapshots as they came.
+    pub gaps: Vec<f32>,
+    pub last_snapshot: Option<f64>,
+}
+
+impl NetStat {
+    /// The report's lines on what came through and how.
+    pub fn lines(&self) -> Vec<String> {
+        let mut g = self.gaps.clone();
+        g.sort_by(f32::total_cmp);
+        let at = |q: f32| g.get(((g.len() as f32 * q) as usize).min(g.len().saturating_sub(1)));
+        vec![
+            format!(
+                "snapshots came {} times; between them: median {:.0} ms, p99 {:.0} ms, most {:.0} ms",
+                g.len() + 1,
+                at(0.5).copied().unwrap_or(0.0) * 1000.0,
+                at(0.99).copied().unwrap_or(0.0) * 1000.0,
+                g.last().copied().unwrap_or(0.0) * 1000.0
+            ),
+            format!(
+                "frames with a player held where the last snapshot left them (nothing newer \
+                 to move towards): {} of {} ({:.1}%)",
+                self.starved,
+                self.frames,
+                toon_shared::netsim::pct(self.starved, self.frames)
+            ),
+            format!(
+                "snapshots overtaken by a newer one on the way (dropped): {}; shot effects \
+                 shown: {}, {} of them out of those late snapshots",
+                self.stale, self.shots, self.stale_shots
+            ),
+            format!("our position put back by the server: {} times", self.corrections),
+            {
+                let mut v = self.interp.clone();
+                v.sort_by(f32::total_cmp);
+                let q = |k: f32| {
+                    v.get(((v.len() as f32 * k) as usize).min(v.len().saturating_sub(1)))
+                        .copied()
+                        .unwrap_or(0.0)
+                        * 1000.0
+                };
+                format!(
+                    "interpolation delay: median {:.0} ms, from {:.0} to {:.0} ms",
+                    q(0.5),
+                    q(0.0),
+                    q(1.0)
+                )
+            },
+        ]
+    }
+}
+
 pub struct GameClient {
     pub net: NetClient,
     pub my_id: u8,
@@ -269,6 +365,10 @@ pub struct GameClient {
     pub scoreboard: Vec<ScoreRow>,
     latest_tick: u32,
     clock_offset: f64,
+    /// How far in the past other players are shown (s, `adapt_interp`), and what the
+    /// last few seconds of snapshots needed (when, how much).
+    pub interp: f32,
+    interp_need: VecDeque<(f64, f32)>,
     have_clock: bool,
     pub remotes: HashMap<u8, Remote>,
     pub team: Team,
@@ -292,6 +392,10 @@ pub struct GameClient {
     pub draw_from: Option<f64>,
     /// (smoke tests) the trigger held down
     pub hold_fire: bool,
+    /// What the network did to this game (the profile's report on it).
+    pub netstat: NetStat,
+    /// The numbers of the shots shown lately (each comes twice).
+    pub seen_shots: SeenShots,
     /// (smoke tests) aiming down the sights held
     pub hold_ads: bool,
     /// The draw was let down (R): no new draw until the trigger is let go.
@@ -652,6 +756,8 @@ impl GameClient {
             scoreboard: Vec::new(),
             latest_tick: 0,
             clock_offset: 0.0,
+            interp: INTERP_DELAY,
+            interp_need: VecDeque::new(),
             have_clock: false,
             remotes: HashMap::new(),
             team: Team::Spectator,
@@ -673,6 +779,8 @@ impl GameClient {
             next_fire: 0.0,
             draw_from: None,
             hold_fire: false,
+            netstat: NetStat::default(),
+            seen_shots: SeenShots::default(),
             hold_ads: false,
             draw_blocked: false,
             spin_held: 0.0,
@@ -1178,4 +1286,52 @@ pub fn ping_label(what: PingWhat) -> String {
 fn smooth(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::snapshot::next_interp;
+    use super::SeenShots;
+
+    /// The delay follows what the snapshots need: up within a fraction of a second, down
+    /// slowly, never out of bounds.
+    #[test]
+    fn the_interpolation_delay_follows_the_snapshots() {
+        let mut d = 0.1;
+        // a good network: down to the least, slowly (20 ms a second)
+        for _ in 0..60 {
+            d = next_interp(d, Some(0.035), 1.0 / 60.0);
+        }
+        assert!((d - 0.08).abs() < 0.002, "{d}");
+        for _ in 0..600 {
+            d = next_interp(d, Some(0.035), 1.0 / 60.0);
+        }
+        assert!((d - 0.05).abs() < 1e-4, "{d}");
+        // a gap of 150 ms: covered within half a second
+        for _ in 0..30 {
+            d = next_interp(d, Some(0.15), 1.0 / 60.0);
+        }
+        assert!(d > 0.15, "{d}");
+        // whatever comes, within bounds; nothing yet: as it was
+        assert_eq!(next_interp(0.2, Some(5.0), 10.0), 0.25);
+        assert_eq!(next_interp(0.07, None, 1.0), 0.07);
+    }
+
+    /// A shot comes twice (and a late snapshot may bring it a third time): shown once;
+    /// unnumbered ones (an older server) every time.
+    #[test]
+    fn each_shot_is_shown_once() {
+        let mut s = SeenShots::default();
+        assert!(s.first(5));
+        assert!(!s.first(5));
+        assert!(s.first(6));
+        assert!(!s.first(5));
+        assert!(s.first(0) && s.first(0));
+        // a long match: old numbers are let go, the recent ones still known
+        for k in 100..5000 {
+            assert!(s.first(k));
+        }
+        assert!(!s.first(4999));
+        assert!(s.first(5), "long forgotten");
+    }
 }

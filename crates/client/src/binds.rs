@@ -433,12 +433,32 @@ fn slots(a: Action) -> [Bind; 2] {
 
 /// The action's key or button is held.
 pub fn down(a: Action) -> bool {
-    slots(a).iter().any(|b| b.down())
+    slots(a).iter().any(|b| b.down()) || fake_bits().0 & bit(a) != 0
 }
 
 /// It went down this frame.
 pub fn pressed(a: Action) -> bool {
-    slots(a).iter().any(|b| b.pressed())
+    slots(a).iter().any(|b| b.pressed()) || fake_bits().1 & bit(a) != 0
+}
+
+/// (Testing, `--auto-play`) actions held as if by hand: (held, went down this frame).
+static FAKE: Mutex<(u64, u64)> = Mutex::new((0, 0));
+
+fn bit(a: Action) -> u64 {
+    1 << (a as u64)
+}
+
+fn fake_bits() -> (u64, u64) {
+    FAKE.lock().map(|f| *f).unwrap_or((0, 0))
+}
+
+/// (Testing) for this frame, these actions are held as if by hand (those that were not
+/// last frame went down now).
+pub fn fake(held: &[Action]) {
+    let now = held.iter().fold(0, |m, a| m | bit(*a));
+    if let Ok(mut f) = FAKE.lock() {
+        *f = (now, now & !f.0);
+    }
 }
 
 /// Its main key as shown in hints ("F", "ЛКМ").

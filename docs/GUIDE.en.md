@@ -752,6 +752,7 @@ An example: [`server.example.json`](../server.example.json). The main fields:
 | `friendly_fire`, `auto_balance` | friendly fire, team auto-balance |
 | `bots`, `bot_skill` | fill with bots up to N players; difficulty 0..1 (0.1 easy, 0.4 normal, 0.7 hard, 1 veteran) |
 | `spawn_protection` | seconds of invulnerability after respawning (0 = off) |
+| `max_rewind` | how many seconds lag compensation rewinds hits at most (0.4 by default; 0-1). A trade-off: more, and players with a high ping need not lead a moving target, but those they shoot die "behind cover already" more often; less, the other way round. 0.4 s covers a ping of ~250 ms and ~150 ms of interpolation |
 | `postmatch_time` | seconds between matches: the final killcam, the results and the best moments (5–90, 20 by default) |
 | `min_players` | how many players a match needs to start (until then, warm-up) |
 | `ready_check`, `ready_timeout` | wait for everybody's "Ready", but not for ever: once somebody is ready the rest get `ready_timeout` seconds (30), and with nobody ready twice as long (0: wait for everyone); the battle royale lobby has no countdown and waits until everybody is ready |
@@ -1046,10 +1047,19 @@ crates/
 * **The server is authoritative** over health, hits, ammo, the score, the bomb and killstreaks.
 * Movement: **client-side prediction** with the same physics (`shared/physics.rs`) + server checks
   of speed and walls with position corrections.
-* Hits: **server-side hitscan with lag compensation**: players' positions are rewound by
-  `ping/2 + 100 ms` (a 30-tick-a-second history).
+* Hits: **server-side hitscan with lag compensation**: a shot carries the moment the client
+  showed (in ticks), and players' positions are rewound to it, within ±50 ms of what the
+  client's ping and interpolation delay explain (the lag's spread), and `max_rewind` at most
+  (0.4 s by default; a 30-tick-a-second history). A stamp moved further back, to reach a target
+  that has run into cover since, is moved back into that window. The price: a shot whose
+  datagram was lost and went again (+120 ms) is rewound to the window's edge and may miss a
+  running target. Picking up a knocked-down player
+  is measured the same way, to where the client shows them.
 * Network: UDP, its own light reliable channel (ack + resend) for events and unreliable snapshots
-  at 30 Hz; other players are interpolated with a 100 ms delay. Messages are encoded compactly
+  at 30 Hz; other players are interpolated with a delay that follows the network: as long as
+  the last few seconds had to wait for a new snapshot, and 10 ms more (50-250 ms; about 60 ms on
+  a good connection). The client tells the server in every input. Each shot's effect goes in
+  two snapshots in a row (numbered), so one lost or late snapshot does not lose it. Messages are encoded compactly
   (variable-length numbers); guns, supplies and boxes on the ground are not in every snapshot: the
   client gets only the changes nearby. A snapshot is about 0.5 KB on small maps and up to ~1.3 KB
   on the island; whatever does not fit in a datagram (1100 bytes) is cut into pieces by the game
@@ -1082,6 +1092,16 @@ cargo test --release
 For automatic screenshots the client has `--auto --team allies|axis|spec`,
 `--screenshot file.png`, `--screenshot-after seconds`, `--screenshot-killcam seconds` (a shot in
 the middle of the killcam) and `--score-limit N` (a short match on a local server).
+
+**A bad network on demand.** The client and the server take `--net-lag MS` (each datagram's
+lag one way), `--net-jitter MS` (± spread; datagrams can overtake each other), `--net-loss %`
+(the share lost) and `--net-seed N`. On the client this spoils both ways of its connection, on
+the server both ways of every player's (turn it on at one end). The client writes what exactly
+got lost (inputs, snapshots, shot effects, melee swings…), how long reliable messages took and
+how many frames had nothing new to interpolate towards into its `--profile` report (the
+"Network" section); the server into its log every 30 s. `--auto-play` makes the client play by
+itself (run, jump, crouch, aim, fire bursts, tap the use key). `tools/net-sim.sh DIR` runs it
+all on the profiles "good", "Wi-Fi" (ping 60 ± 20 ms, 1%) and "bad" (150 ± 50 ms, 5%).
 
 The plan and the task list: [PLAN.md](../PLAN.md).
 

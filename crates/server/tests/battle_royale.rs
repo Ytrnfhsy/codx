@@ -816,6 +816,7 @@ fn squads_knock_down_and_revive() {
             origin: g.p(me).unwrap().eye().to_array(),
             dirs: vec![[1.0, 0.0, 0.0]],
             draw: 1.0,
+            seen: f64::NAN,
         },
     );
     assert_eq!(g.p(me).unwrap().weapon().mag, mag, "fired while down");
@@ -865,6 +866,7 @@ fn squads_knock_down_and_revive() {
             origin: g.p(mate).unwrap().eye().to_array(),
             dirs: vec![[1.0, 0.0, 0.0]],
             draw: 1.0,
+            seen: f64::NAN,
         },
     );
     step(&mut g, 0.2);
@@ -1027,6 +1029,7 @@ fn jeeps_drive_carry_and_blow_up() {
                 origin: eye.to_array(),
                 dirs: vec![d.to_array()],
                 draw: 1.0,
+                seen: f64::NAN,
             },
         );
     };
@@ -1295,6 +1298,7 @@ fn attachments_change_the_gun() {
             origin: eye.to_array(),
             dirs: vec![d.to_array()],
             draw: 1.0,
+            seen: f64::NAN,
         },
     );
     assert!(g.shots.iter().all(|s| s.quiet) && !g.shots.is_empty());

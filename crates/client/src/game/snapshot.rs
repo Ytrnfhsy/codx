@@ -2,17 +2,69 @@
 
 use super::*;
 
+/// The interpolation delay a frame later: towards the most the last few seconds' snapshots
+/// needed (`need`) and a little more, quickly up, slowly (20 ms a second) down, within
+/// `MIN_INTERP`..`MAX_INTERP`; as it was without any yet.
+pub(super) fn next_interp(cur: f32, need: Option<f32>, dt: f32) -> f32 {
+    let Some(need) = need else { return cur };
+    let target = (need + 0.01).clamp(MIN_INTERP, MAX_INTERP);
+    if target > cur {
+        cur + (target - cur) * (dt * 6.0).min(1.0)
+    } else {
+        (cur - dt * 0.02).max(target)
+    }
+}
+
 impl GameClient {
     /// Server time we render remote players at.
     pub fn render_time(&self) -> f64 {
-        self.now + self.clock_offset - INTERP_DELAY as f64
+        self.now + self.clock_offset - self.interp as f64
+    }
+
+    /// Follows how the snapshots come: as far in the past as the newest one has lately
+    /// had to be waited for, and a little more (`MIN_INTERP`..`MAX_INTERP`). Up quickly
+    /// (players would otherwise stop where the last snapshot left them), down slowly.
+    fn adapt_interp(&mut self, dt: f32) {
+        let now = self.now;
+        while self
+            .interp_need
+            .front()
+            .is_some_and(|(t, _)| *t < now - 3.0)
+        {
+            self.interp_need.pop_front();
+        }
+        let need = self.interp_need.iter().map(|(_, n)| *n).reduce(f32::max);
+        self.interp = next_interp(self.interp, need, dt);
+        self.netstat.interp.push(self.interp);
     }
 
     pub(super) fn on_snapshot(&mut self, s: Snapshot, audio: &mut Option<&Audio>) {
+        let mut s = s;
+        // each shot comes in two snapshots in a row: shown once
+        let shots: Vec<ShotFx> = std::mem::take(&mut s.shots)
+            .into_iter()
+            .filter(|sh| self.seen_shots.first(sh.seq))
+            .collect();
+        self.netstat.shots += shots.len() as u64;
         if s.tick <= self.latest_tick && self.latest_tick - s.tick < 1000 {
+            // overtaken by a newer one on the way: only its shots not seen yet count
+            self.netstat.stale += 1;
+            self.netstat.stale_shots += shots.len() as u64;
+            self.play_shots(shots, *audio);
             return;
         }
+        // how far the shown time had run past the newest snapshot by the time this one
+        // came: what the delay has to cover
+        if self.have_clock {
+            let newest = self.latest_tick as f64 * TICK_DT as f64;
+            let need = (self.now + self.clock_offset - newest) as f32;
+            self.interp_need.push_back((self.now, need));
+        }
         self.latest_tick = s.tick;
+        if let Some(t) = self.netstat.last_snapshot {
+            self.netstat.gaps.push((self.now - t) as f32);
+        }
+        self.netstat.last_snapshot = Some(self.now);
         let st = s.tick as f64 * TICK_DT as f64;
         let target = st - self.now;
         if !self.have_clock || (target - self.clock_offset).abs() > 0.25 {
@@ -28,13 +80,12 @@ impl GameClient {
             }
         }
         // what lies on the ground comes separately (`S2C::Ents`)
-        let mut s = s;
         s.ents.extend(self.lying.values().cloned());
         self.recorder.push(Frame {
             t: st,
             players: s.players.clone(),
             ents: s.ents.clone(),
-            shots: s.shots.clone(),
+            shots: shots.clone(),
             bomb: s.bomb.clone(),
         });
         if self.state != s.state {
@@ -267,9 +318,13 @@ impl GameClient {
         }
         self.pickup_seen.retain(|id, _| present.contains(id));
 
-        // effects for other players' shots
+        self.play_shots(shots, *audio);
+    }
+
+    /// Effects for other players' shots.
+    fn play_shots(&mut self, shots: Vec<ShotFx>, audio: Option<&Audio>) {
         let eye = self.eye();
-        for shot in s.shots {
+        for shot in shots {
             if shot.id == self.my_id {
                 continue;
             }
@@ -446,11 +501,13 @@ impl GameClient {
     }
 
     pub(super) fn update_remotes(&mut self, dt: f32, audio: Option<&Audio>) {
+        self.adapt_interp(dt);
         let rt = self.render_time();
         let walk_speed = self.tuning.movement.walk_speed;
         let now = self.now;
         let listener = self.camera().0;
         let mut deaths = Vec::new();
+        let mut starved = false;
         for (id, r) in self.remotes.iter_mut() {
             // find the two snapshots around rt
             let mut a = None;
@@ -468,7 +525,11 @@ impl GameClient {
                     let (ta, tb) = (r.buf[i].0, r.buf[j].0);
                     (i, j, ((rt - ta) / (tb - ta).max(1e-6)) as f32)
                 }
-                (Some(i), None) => (i, i, 0.0),
+                (Some(i), None) => {
+                    // past the newest snapshot: held where it left them
+                    starved |= r.buf[i].1.alive;
+                    (i, i, 0.0)
+                }
                 (None, Some(j)) => (j, j, 0.0),
                 (None, None) => continue,
             };
@@ -550,6 +611,10 @@ impl GameClient {
             while r.buf.len() > 2 && r.buf[1].0 < rt - 0.5 {
                 r.buf.pop_front();
             }
+        }
+        if dt > 0.0 && !self.remotes.is_empty() {
+            self.netstat.frames += 1;
+            self.netstat.starved += starved as u64;
         }
         for (id, pos, yaw, stance, vel, team, weapon) in deaths {
             let blow = self.blows.get(&id).map(|b| b.0).unwrap_or(DeathBlow {

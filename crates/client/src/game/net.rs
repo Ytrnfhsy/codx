@@ -121,6 +121,7 @@ impl GameClient {
                 }
             }
             S2C::Correction { pos, life } => {
+                self.netstat.corrections += 1;
                 if life == self.life {
                     let new = Vec3::from_array(pos);
                     // small corrections glide instead of teleporting the view
@@ -536,6 +537,47 @@ impl GameClient {
         } else {
             Overlay::Class
         };
+    }
+
+    /// The profile's section on the network: what the bad one (`--net-*`) lost, by kind,
+    /// how long reliable messages took, and what the game made of it.
+    pub fn net_report(&self) -> String {
+        use toon_shared::protocol::flags as f;
+        let mut out = String::from("## Network\n\n");
+        match &self.net.link {
+            Some(l) => {
+                let imp = crate::netclient::IMPAIR.get().copied().unwrap_or_default();
+                out += &format!(
+                    "Made bad on purpose, each way: {}.\n\n```\n",
+                    imp.describe()
+                );
+                let keys = [(0u8, "sprint"), (1, "aim"), (3, "use"), (4, "wall kick")];
+                debug_assert_eq!(1 << 3, f::USE);
+                for line in l.report(&keys) {
+                    out += &line;
+                    out.push('\n');
+                }
+                out += "```\n\n";
+            }
+            None => out += "The network as it is (no `--net-*`).\n\n",
+        }
+        let (up, down, secs) = self.net.traffic();
+        out += &format!(
+            "- traffic: {:.1} kB/s down, {:.1} kB/s up\n",
+            down as f64 / secs.max(1.0) / 1000.0,
+            up as f64 / secs.max(1.0) / 1000.0
+        );
+        let (mean, max, n) = self.net.reliable_delay();
+        out += &format!(
+            "- reliable messages (shots, throws, the use key's actions…): {n} acknowledged, \
+             {:.0} ms on average from sending to the acknowledgement, at most {:.0} ms\n",
+            mean * 1000.0,
+            max * 1000.0
+        );
+        for line in self.netstat.lines() {
+            out += &format!("- {line}\n");
+        }
+        out
     }
 
     pub fn disconnect(&mut self) {

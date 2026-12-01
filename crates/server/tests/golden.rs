@@ -167,6 +167,7 @@ impl Human {
                 stance: self.body.stance.to_u8(),
                 flags: fl,
                 slot: 0,
+                interp_ms: 100,
             }),
         );
     }

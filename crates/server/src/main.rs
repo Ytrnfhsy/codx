@@ -22,6 +22,10 @@ fn usage() {
   --check-update      показати, чи вийшла новіша версія, і вийти
   --update            завантажити новішу версію сервера з GitHub замість цієї й вийти
                       (потім перезапусти сервер; гравцям гра запропонує оновитися сама)
+  --net-lag <мс>      (перевірка) затримка кожного пакета в один бік
+  --net-jitter <мс>   (перевірка) розкид затримки ± мс (пакети можуть обганяти один одного)
+  --net-loss <%>      (перевірка) частка загублених пакетів; звіт, що загубилося, — у журналі
+  --net-seed <n>      (перевірка) інша послідовність втрат
   --version           версія сервера
   -h, --help          ця довідка
 
@@ -81,6 +85,7 @@ fn main() {
     };
     let mut first: Option<(String, String)> = None;
     let mut bots: Option<usize> = None;
+    let mut impair = toon_shared::netsim::Impair::default();
     for (k, v) in overrides {
         match k.as_str() {
             "port" => cfg.port = v.parse().unwrap_or(cfg.port),
@@ -95,6 +100,15 @@ fn main() {
                 ));
                 let _ = cfg.save(&cfg_path);
             }
+            "net-lag" | "net-jitter" | "net-loss" | "net-seed" => {
+                let x: f64 = v.parse().unwrap_or(0.0_f64).max(0.0);
+                match k.as_str() {
+                    "net-lag" => impair.lag = x / 1000.0,
+                    "net-jitter" => impair.jitter = x / 1000.0,
+                    "net-loss" => impair.loss = (x / 100.0).min(1.0) as f32,
+                    _ => impair.seed = x as u64,
+                }
+            }
             "map" => first.get_or_insert((String::new(), String::new())).0 = v,
             "mode" => first.get_or_insert((String::new(), String::new())).1 = v,
             _ => {
@@ -103,6 +117,10 @@ fn main() {
                 std::process::exit(2);
             }
         }
+    }
+    if impair.active() {
+        println!("[net] мережу навмисно погіршено: {}", impair.describe());
+        let _ = toon_server::netserver::IMPAIR.set(impair);
     }
     if let Some((map, mode)) = first {
         let cur = cfg.rotation[0].clone();

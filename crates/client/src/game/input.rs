@@ -1123,6 +1123,7 @@ impl GameClient {
                 stance: self.body.stance.to_u8(),
                 flags: f,
                 slot: self.slot,
+                interp_ms: (self.interp * 1000.0).round() as u16,
             }));
             self.net.flush();
         }

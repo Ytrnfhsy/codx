@@ -392,6 +392,7 @@ impl Game {
             to: (from + d * dist).to_array(),
             flesh,
             quiet: false,
+            seq: 0,
         });
     }
 
