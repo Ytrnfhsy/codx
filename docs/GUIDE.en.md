@@ -1046,10 +1046,16 @@ crates/
 * **The server is authoritative** over health, hits, ammo, the score, the bomb and killstreaks.
 * Movement: **client-side prediction** with the same physics (`shared/physics.rs`) + server checks
   of speed and walls with position corrections.
-* Hits: **server-side hitscan with lag compensation**: players' positions are rewound by
-  `ping/2 + 100 ms` (a 30-tick-a-second history).
+* Hits: **server-side hitscan with lag compensation**: a shot carries the moment the client
+  showed (in ticks), and players' positions are rewound to it, but no further back than the
+  client's ping and interpolation delay explain plus 150 ms (the lag's spread, a resent
+  datagram), and 0.5 s at most (a 30-tick-a-second history). Picking up a knocked-down player
+  is measured the same way, to where the client shows them.
 * Network: UDP, its own light reliable channel (ack + resend) for events and unreliable snapshots
-  at 30 Hz; other players are interpolated with a 100 ms delay. Messages are encoded compactly
+  at 30 Hz; other players are interpolated with a delay that follows the network: as long as
+  the last few seconds had to wait for a new snapshot, and 10 ms more (50-250 ms; about 60 ms on
+  a good connection). The client tells the server in every input. Each shot's effect goes in
+  two snapshots in a row (numbered), so one lost or late snapshot does not lose it. Messages are encoded compactly
   (variable-length numbers); guns, supplies and boxes on the ground are not in every snapshot: the
   client gets only the changes nearby. A snapshot is about 0.5 KB on small maps and up to ~1.3 KB
   on the island; whatever does not fit in a datagram (1100 bytes) is cut into pieces by the game
