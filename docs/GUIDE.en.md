@@ -1083,6 +1083,16 @@ For automatic screenshots the client has `--auto --team allies|axis|spec`,
 `--screenshot file.png`, `--screenshot-after seconds`, `--screenshot-killcam seconds` (a shot in
 the middle of the killcam) and `--score-limit N` (a short match on a local server).
 
+**A bad network on demand.** The client and the server take `--net-lag MS` (each datagram's
+lag one way), `--net-jitter MS` (± spread; datagrams can overtake each other), `--net-loss %`
+(the share lost) and `--net-seed N`. On the client this spoils both ways of its connection, on
+the server both ways of every player's (turn it on at one end). The client writes what exactly
+got lost (inputs, snapshots, shot effects, melee swings…), how long reliable messages took and
+how many frames had nothing new to interpolate towards into its `--profile` report (the
+"Network" section); the server into its log every 30 s. `--auto-play` makes the client play by
+itself (run, jump, crouch, aim, fire bursts, tap the use key). `tools/net-sim.sh DIR` runs it
+all on the profiles "good", "Wi-Fi" (ping 60 ± 20 ms, 1%) and "bad" (150 ± 50 ms, 5%).
+
 The plan and the task list: [PLAN.md](../PLAN.md).
 
 License: GNU GPL 3.0 or later ([LICENSE](../LICENSE)); third-party models, fonts and sounds keep
