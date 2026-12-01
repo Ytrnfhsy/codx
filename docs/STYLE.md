@@ -13,6 +13,18 @@ cargo clippy --workspace --all-targets   # без нових попередже�
 cargo test --release
 ```
 
+Найшвидше з цього (форматування, clippy з `-D warnings` на всьому workspace і тест
+`protocol_lock` — чи не змінився протокол без `PROTOCOL_VERSION`) перевіряє git-хук
+`tools/pre-commit`. Поставити один раз, з кореня репозиторію:
+
+```sh
+ln -sf ../../tools/pre-commit .git/hooks/pre-commit
+```
+
+Далі кожен `git commit` спершу проганяє ці перевірки й не дає закомітити, якщо щось не так
+(`git commit --no-verify` — обійти, лише коли справді треба). Повні тести (`cargo test
+--release`) хук не запускає: вони довгі, їх проганяє CI і ви перед пушем.
+
 Один логічний крок — один коміт. Повідомлення англійською: заголовок до ~70 знаків у
 наказовому способі («Pick the nearest body without panicking on NaN»), далі — що було не так
 і чому зроблено саме так.
