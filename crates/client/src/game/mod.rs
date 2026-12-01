@@ -199,6 +199,33 @@ pub const NET_GIVE_UP: f32 = 30.0;
 /// The map marker goes away once we get this close to it (metres).
 const MARKER_REACHED: f32 = 15.0;
 
+/// The numbers of the shots shown lately: a shot comes in two snapshots in a row, and is
+/// shown once.
+#[derive(Default)]
+pub struct SeenShots {
+    order: VecDeque<u32>,
+    set: std::collections::HashSet<u32>,
+}
+
+impl SeenShots {
+    /// True the first time `seq` comes (0: a server that does not number them).
+    pub fn first(&mut self, seq: u32) -> bool {
+        if seq == 0 {
+            return true;
+        }
+        if !self.set.insert(seq) {
+            return false;
+        }
+        self.order.push_back(seq);
+        if self.order.len() > 2048 {
+            if let Some(old) = self.order.pop_front() {
+                self.set.remove(&old);
+            }
+        }
+        true
+    }
+}
+
 /// Counts of how the network treated the game, for `--profile`'s report.
 #[derive(Default)]
 pub struct NetStat {
@@ -208,10 +235,12 @@ pub struct NetStat {
     pub starved: u64,
     /// Our position put back by the server.
     pub corrections: u64,
-    /// Snapshots that came after a newer one (and were dropped), and the shot effects in
-    /// them (gone with them).
+    /// Snapshots that came after a newer one (dropped), and the shot effects in them not
+    /// seen before (shown all the same).
     pub stale: u64,
     pub stale_shots: u64,
+    /// Shot effects shown.
+    pub shots: u64,
     /// Seconds between snapshots as they came.
     pub gaps: Vec<f32>,
     pub last_snapshot: Option<f64>,
@@ -239,9 +268,9 @@ impl NetStat {
                 toon_shared::netsim::pct(self.starved, self.frames)
             ),
             format!(
-                "snapshots overtaken by a newer one on the way (dropped): {}, with {} shot \
-                 effects in them",
-                self.stale, self.stale_shots
+                "snapshots overtaken by a newer one on the way (dropped): {}; shot effects \
+                 shown: {}, {} of them out of those late snapshots",
+                self.stale, self.shots, self.stale_shots
             ),
             format!("our position put back by the server: {} times", self.corrections),
         ]
@@ -343,6 +372,8 @@ pub struct GameClient {
     pub hold_fire: bool,
     /// What the network did to this game (the profile's report on it).
     pub netstat: NetStat,
+    /// The numbers of the shots shown lately (each comes twice).
+    pub seen_shots: SeenShots,
     /// (smoke tests) aiming down the sights held
     pub hold_ads: bool,
     /// The draw was let down (R): no new draw until the trigger is let go.
@@ -725,6 +756,7 @@ impl GameClient {
             draw_from: None,
             hold_fire: false,
             netstat: NetStat::default(),
+            seen_shots: SeenShots::default(),
             hold_ads: false,
             draw_blocked: false,
             spin_held: 0.0,
@@ -1230,4 +1262,27 @@ pub fn ping_label(what: PingWhat) -> String {
 fn smooth(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SeenShots;
+
+    /// A shot comes twice (and a late snapshot may bring it a third time): shown once;
+    /// unnumbered ones (an older server) every time.
+    #[test]
+    fn each_shot_is_shown_once() {
+        let mut s = SeenShots::default();
+        assert!(s.first(5));
+        assert!(!s.first(5));
+        assert!(s.first(6));
+        assert!(!s.first(5));
+        assert!(s.first(0) && s.first(0));
+        // a long match: old numbers are let go, the recent ones still known
+        for k in 100..5000 {
+            assert!(s.first(k));
+        }
+        assert!(!s.first(4999));
+        assert!(s.first(5), "long forgotten");
+    }
 }

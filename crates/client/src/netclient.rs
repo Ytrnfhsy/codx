@@ -111,6 +111,15 @@ impl NetClient {
         }
     }
 
+    /// Bytes sent and received since connecting, and over how many seconds.
+    pub fn traffic(&self) -> (u64, u64, f64) {
+        (
+            self.chan.bytes_sent,
+            self.chan.bytes_recv,
+            self.started.elapsed().as_secs_f64(),
+        )
+    }
+
     /// Reliable messages: how long they took to get through (s, mean and most).
     pub fn reliable_delay(&self) -> (f64, f64, u64) {
         let st = self.chan.rel_stats;

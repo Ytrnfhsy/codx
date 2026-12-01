@@ -9,10 +9,18 @@ impl GameClient {
     }
 
     pub(super) fn on_snapshot(&mut self, s: Snapshot, audio: &mut Option<&Audio>) {
+        let mut s = s;
+        // each shot comes in two snapshots in a row: shown once
+        let shots: Vec<ShotFx> = std::mem::take(&mut s.shots)
+            .into_iter()
+            .filter(|sh| self.seen_shots.first(sh.seq))
+            .collect();
+        self.netstat.shots += shots.len() as u64;
         if s.tick <= self.latest_tick && self.latest_tick - s.tick < 1000 {
-            // overtaken by a newer one on the way: what it alone carried goes with it
+            // overtaken by a newer one on the way: only its shots not seen yet count
             self.netstat.stale += 1;
-            self.netstat.stale_shots += s.shots.len() as u64;
+            self.netstat.stale_shots += shots.len() as u64;
+            self.play_shots(shots, *audio);
             return;
         }
         self.latest_tick = s.tick;
@@ -35,13 +43,12 @@ impl GameClient {
             }
         }
         // what lies on the ground comes separately (`S2C::Ents`)
-        let mut s = s;
         s.ents.extend(self.lying.values().cloned());
         self.recorder.push(Frame {
             t: st,
             players: s.players.clone(),
             ents: s.ents.clone(),
-            shots: s.shots.clone(),
+            shots: shots.clone(),
             bomb: s.bomb.clone(),
         });
         if self.state != s.state {
@@ -274,9 +281,13 @@ impl GameClient {
         }
         self.pickup_seen.retain(|id, _| present.contains(id));
 
-        // effects for other players' shots
+        self.play_shots(shots, *audio);
+    }
+
+    /// Effects for other players' shots.
+    fn play_shots(&mut self, shots: Vec<ShotFx>, audio: Option<&Audio>) {
         let eye = self.eye();
-        for shot in s.shots {
+        for shot in shots {
             if shot.id == self.my_id {
                 continue;
             }

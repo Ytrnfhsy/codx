@@ -723,6 +723,9 @@ pub struct ShotFx {
     pub flesh: bool,
     /// Fired through a suppressor: hardly heard, no flash.
     pub quiet: bool,
+    /// The server's number for this shot: each goes in two snapshots in a row (one of
+    /// them may get lost, or come after a newer one), the client shows it once.
+    pub seq: u32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -213,7 +213,12 @@ pub struct Game {
     pub br: crate::br::BrState,
     pub rotation_idx: usize,
     pub outbox: Vec<(Dest, S2C, bool)>,
+    /// This tick's shots (their effects for the clients), and the last tick's: each goes
+    /// in two snapshots in a row, numbered (`ShotFx::seq`), so one lost snapshot loses
+    /// none.
     pub shots: Vec<ShotFx>,
+    pub shots_prev: Vec<ShotFx>,
+    shot_seq: u32,
     /// Battle royale lobby: spots around the spawn points (worked out on first use).
     lobby_spots: Option<Vec<Spawn>>,
     /// The same rings round each team's base spawns (a team can outnumber its spawn
@@ -328,6 +333,8 @@ impl Game {
             rotation_idx: 0,
             outbox: Vec::new(),
             shots: Vec::new(),
+            shots_prev: Vec::new(),
+            shot_seq: 0,
             lobby_spots: None,
             base_spots: [None, None],
             spawn_rng: Rng::new(0x5a3d),
@@ -360,6 +367,19 @@ impl Game {
         while self.log.len() > 300 {
             self.log.pop_front();
         }
+    }
+
+    /// Numbers this tick's shots, before the snapshots go.
+    pub fn number_shots(&mut self) {
+        for s in &mut self.shots {
+            self.shot_seq = self.shot_seq.wrapping_add(1);
+            s.seq = self.shot_seq;
+        }
+    }
+
+    /// The snapshots have gone: this tick's shots go once more with the next ones.
+    pub fn shots_sent(&mut self) {
+        self.shots_prev = std::mem::take(&mut self.shots);
     }
 
     pub fn send(&mut self, to: u8, msg: S2C) {

@@ -209,8 +209,9 @@ impl Game {
         }
         // gunshots carry further than you can see
         let shots = self
-            .shots
+            .shots_prev
             .iter()
+            .chain(&self.shots)
             .filter(|s| near(Vec3::from_array(s.from), INTEREST_RANGE + 150.0))
             .cloned()
             .collect();

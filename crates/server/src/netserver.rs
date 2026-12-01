@@ -415,6 +415,7 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
         }
         drop(route);
         let snapshots = prof::scope("net: snapshots");
+        game.number_shots();
         for c in conns.values_mut() {
             if let Some(id) = c.id {
                 if game.p(id).is_some() {
@@ -424,7 +425,7 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
             }
         }
         drop(snapshots);
-        game.shots.clear();
+        game.shots_sent();
         let send = prof::scope("net: send");
         for (addr, c) in conns.iter_mut() {
             let pkt = c.chan.build_packet(now);

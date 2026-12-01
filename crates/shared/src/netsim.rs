@@ -241,6 +241,9 @@ pub struct Link {
     pub input_keys: Pulses,
     pub drive_keys: Pulses,
     client: bool,
+    /// Numbered shots (`ShotFx::seq`, two copies each): copies counted so far, and
+    /// whether any got through.
+    shot_copies: HashMap<u32, (u8, bool)>,
 }
 
 impl Link {
@@ -254,6 +257,7 @@ impl Link {
             input_keys: Pulses::default(),
             drive_keys: Pulses::default(),
             client,
+            shot_copies: HashMap::new(),
         }
     }
 
@@ -303,7 +307,26 @@ impl Link {
                 match net::decode::<S2C>(&m) {
                     Some(S2C::Snapshot(s)) => {
                         tally.count("snapshots", 1, lost);
-                        tally.count("shot effects (in snapshots)", s.shots.len() as u64, lost);
+                        for sh in &s.shots {
+                            if sh.seq == 0 {
+                                tally.count("shot effects (in snapshots)", 1, lost);
+                                continue;
+                            }
+                            // (each goes twice: lost when both copies are)
+                            let e = self.shot_copies.entry(sh.seq).or_insert((0, false));
+                            e.0 += 1;
+                            e.1 |= !lost;
+                            if e.0 >= 2 {
+                                let through = e.1;
+                                self.shot_copies.remove(&sh.seq);
+                                tally.count("shot effects (in snapshots)", 1, !through);
+                            }
+                        }
+                        if self.shot_copies.len() > 4096 {
+                            let newest = s.shots.iter().map(|x| x.seq).max().unwrap_or(0);
+                            self.shot_copies
+                                .retain(|k, _| newest.wrapping_sub(*k) < 2048);
+                        }
                     }
                     Some(S2C::Melee { .. }) => tally.count("melee swings", 1, lost),
                     Some(S2C::Scoreboard(_)) => tally.count("scoreboards", 1, lost),

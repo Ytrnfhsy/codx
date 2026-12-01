@@ -311,6 +311,7 @@ impl Game {
                     to: path.end().to_array(),
                     flesh: false,
                     quiet,
+                    seq: 0,
                 });
                 self.shots.len() - 1
             });
@@ -1699,6 +1700,7 @@ impl Game {
                 to: (from + d * dist).to_array(),
                 flesh,
                 quiet: false,
+                seq: 0,
             });
         }
     }

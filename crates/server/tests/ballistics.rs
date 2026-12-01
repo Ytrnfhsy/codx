@@ -247,3 +247,34 @@ fn a_bot_leads_a_far_runner() {
         "the bot hit a far runner only {hits} times of {shots}"
     );
 }
+
+/// A shot's effect goes to the clients numbered, in two snapshots in a row (one of them
+/// may get lost), and no more.
+#[test]
+fn a_shot_goes_in_two_snapshots_in_a_row() {
+    let (mut g, a, b) = setup();
+    let (eye, chest) = place(&mut g, a, b);
+    shoot(&mut g, a, eye, chest + vec3(0.0, 40.0, 0.0));
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        // as the server loop does around the snapshots
+        g.number_shots();
+        let snap = g.snapshot_for(b);
+        seen.push(
+            snap.shots
+                .iter()
+                .filter(|s| s.id == a)
+                .map(|s| s.seq)
+                .collect::<Vec<_>>(),
+        );
+        g.shots_sent();
+        g.tick(TICK_DT);
+        g.outbox.clear();
+    }
+    let first = seen.iter().position(|s| !s.is_empty()).expect("a shot");
+    let seq = seen[first][0];
+    assert!(seq > 0, "numbered");
+    assert_eq!(seen[first], vec![seq]);
+    assert_eq!(seen[first + 1], vec![seq], "again in the next one");
+    assert!(seen[first + 2..].iter().all(|s| s.is_empty()), "{seen:?}");
+}

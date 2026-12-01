@@ -561,6 +561,12 @@ impl GameClient {
             }
             None => out += "The network as it is (no `--net-*`).\n\n",
         }
+        let (up, down, secs) = self.net.traffic();
+        out += &format!(
+            "- traffic: {:.1} kB/s down, {:.1} kB/s up\n",
+            down as f64 / secs.max(1.0) / 1000.0,
+            up as f64 / secs.max(1.0) / 1000.0
+        );
         let (mean, max, n) = self.net.reliable_delay();
         out += &format!(
             "- reliable messages (shots, throws, the use key's actions…): {n} acknowledged, \
