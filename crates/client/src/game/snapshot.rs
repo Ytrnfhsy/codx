@@ -2,10 +2,40 @@
 
 use super::*;
 
+/// The interpolation delay a frame later: towards the most the last few seconds' snapshots
+/// needed (`need`) and a little more, quickly up, slowly (20 ms a second) down, within
+/// `MIN_INTERP`..`MAX_INTERP`; as it was without any yet.
+pub(super) fn next_interp(cur: f32, need: Option<f32>, dt: f32) -> f32 {
+    let Some(need) = need else { return cur };
+    let target = (need + 0.01).clamp(MIN_INTERP, MAX_INTERP);
+    if target > cur {
+        cur + (target - cur) * (dt * 6.0).min(1.0)
+    } else {
+        (cur - dt * 0.02).max(target)
+    }
+}
+
 impl GameClient {
     /// Server time we render remote players at.
     pub fn render_time(&self) -> f64 {
-        self.now + self.clock_offset - INTERP_DELAY as f64
+        self.now + self.clock_offset - self.interp as f64
+    }
+
+    /// Follows how the snapshots come: as far in the past as the newest one has lately
+    /// had to be waited for, and a little more (`MIN_INTERP`..`MAX_INTERP`). Up quickly
+    /// (players would otherwise stop where the last snapshot left them), down slowly.
+    fn adapt_interp(&mut self, dt: f32) {
+        let now = self.now;
+        while self
+            .interp_need
+            .front()
+            .is_some_and(|(t, _)| *t < now - 3.0)
+        {
+            self.interp_need.pop_front();
+        }
+        let need = self.interp_need.iter().map(|(_, n)| *n).reduce(f32::max);
+        self.interp = next_interp(self.interp, need, dt);
+        self.netstat.interp.push(self.interp);
     }
 
     pub(super) fn on_snapshot(&mut self, s: Snapshot, audio: &mut Option<&Audio>) {
@@ -22,6 +52,13 @@ impl GameClient {
             self.netstat.stale_shots += shots.len() as u64;
             self.play_shots(shots, *audio);
             return;
+        }
+        // how far the shown time had run past the newest snapshot by the time this one
+        // came: what the delay has to cover
+        if self.have_clock {
+            let newest = self.latest_tick as f64 * TICK_DT as f64;
+            let need = (self.now + self.clock_offset - newest) as f32;
+            self.interp_need.push_back((self.now, need));
         }
         self.latest_tick = s.tick;
         if let Some(t) = self.netstat.last_snapshot {
@@ -464,6 +501,7 @@ impl GameClient {
     }
 
     pub(super) fn update_remotes(&mut self, dt: f32, audio: Option<&Audio>) {
+        self.adapt_interp(dt);
         let rt = self.render_time();
         let walk_speed = self.tuning.movement.walk_speed;
         let now = self.now;

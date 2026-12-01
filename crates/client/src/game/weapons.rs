@@ -311,6 +311,7 @@ impl GameClient {
             origin: eye.to_array(),
             dirs: dirs.iter().map(|d| d.to_array()).collect(),
             draw,
+            seen: self.render_time() / TICK_DT as f64,
         });
 
         // local visuals: the bullet's arc through the world, and remote players on it

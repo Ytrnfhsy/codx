@@ -175,6 +175,7 @@ fn join_move_and_shoot_over_udp() {
                 stance: 0,
                 flags: flags::ON_GROUND,
                 slot: 0,
+                interp_ms: 100,
             }));
             if can_move && !walking && !fired {
                 let eye = body.pos + glam::vec3(0.0, STAND_EYE, 0.0);
@@ -183,6 +184,7 @@ fn join_move_and_shoot_over_udp() {
                     origin: eye.to_array(),
                     dirs: vec![look_dir(*yaw, 0.0).to_array()],
                     draw: 1.0,
+                    seen: f64::NAN,
                 });
                 fired = true;
             }

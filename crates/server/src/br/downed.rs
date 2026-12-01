@@ -35,16 +35,23 @@ impl Game {
                 continue;
             }
             // a squadmate holding the use key on them (`interact`)
-            let mates: Vec<u8> = self
+            // (each measured to where their own client shows the crawling one)
+            let mates: Vec<(u8, Vec3)> = self
                 .players
                 .iter()
                 .flatten()
                 .filter(|o| o.squad == squad && o.id != id)
-                .map(|o| o.id)
+                .map(|o| {
+                    let at = self
+                        .p(id)
+                        .map_or(pos, |v| v.rewound(self.time - o.rewind()).0);
+                    (o.id, at)
+                })
                 .collect();
-            let reviver = mates
-                .into_iter()
-                .find(|&o| self.holding(o, toon_shared::interact::Kind::Revive, id as u16, pos));
+            let reviver = mates.into_iter().find_map(|(o, at)| {
+                self.holding(o, toon_shared::interact::Kind::Revive, id as u16, at)
+                    .then_some(o)
+            });
             let now = self.time;
             let (bleed, revive_time, revive_hp) = (
                 self.cfg.br.bleed_time.max(1.0),

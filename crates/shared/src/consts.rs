@@ -3,10 +3,16 @@
 /// Server simulation rate.
 pub const TICK_RATE: u32 = 30;
 pub const TICK_DT: f32 = 1.0 / TICK_RATE as f32;
-/// Remote players are rendered this far in the past (seconds).
+/// Remote players are rendered this far in the past (seconds) to begin with: the client
+/// then follows how its snapshots come (`MIN_INTERP`..`MAX_INTERP`) and tells the server
+/// (`InputState::interp_ms`), whose lag compensation rewinds by it.
 pub const INTERP_DELAY: f32 = 0.1;
-/// Max amount of time the server rewinds for lag compensation.
-pub const MAX_REWIND: f32 = 0.35;
+pub const MIN_INTERP: f32 = 0.05;
+/// …and no more than this, whatever a client says.
+pub const MAX_INTERP: f32 = 0.25;
+/// Max amount of time the server rewinds for lag compensation (a ping of 250 ms and the
+/// most interpolation a client may ask for).
+pub const MAX_REWIND: f32 = 0.5;
 
 pub const DEFAULT_PORT: u16 = 27015;
 /// The public server list (`toon-server --master` serves it on this TCP port).
@@ -14,7 +20,7 @@ pub const MASTER_PORT: u16 = 27900;
 /// Where game servers announce themselves and the game finds them (a URL, or "host:port"
 /// for plain HTTP).
 pub const MASTER_DEFAULT: &str = "https://master.pagani.com.ua";
-pub const PROTOCOL_VERSION: u16 = 53;
+pub const PROTOCOL_VERSION: u16 = 54;
 /// Version of the game build: the release tag (`TW_VERSION`, set by CI for `v*` tags,
 /// without the `v`); for builds made by hand the nearest `v*` git tag (see build.rs), or
 /// the crate version without git.

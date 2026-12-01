@@ -59,6 +59,10 @@ pub enum C2S {
         dirs: Vec<V3>,
         /// How far a bow was drawn (0..1; 1 for every other gun).
         draw: f32,
+        /// The moment the client showed the world at when it fired, in server ticks
+        /// (fractional): the server's lag compensation rewinds to it (no further back
+        /// than the ping and the client's interpolation, and a little, allow).
+        seen: f64,
     },
     Reload,
     Switch(u8),
@@ -329,6 +333,9 @@ pub struct InputState {
     pub stance: u8,
     pub flags: u8,
     pub slot: u8,
+    /// How far in the past the client shows other players now (ms): the server rewinds
+    /// its hit checks by this (up to `MAX_INTERP`) on top of half the ping.
+    pub interp_ms: u16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

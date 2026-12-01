@@ -67,6 +67,7 @@ fn random_msg(rng: &mut Rng, life: u16, seq: &mut u32) -> C2S {
                 stance: rng.below(256) as u8,
                 flags: rng.below(256) as u8,
                 slot: rng.below(256) as u8,
+                interp_ms: rng.below(65536) as u16,
             })
         }
         6 => C2S::Fire {
@@ -74,6 +75,12 @@ fn random_msg(rng: &mut Rng, life: u16, seq: &mut u32) -> C2S {
             origin: wild_v3(rng),
             dirs: (0..rng.below(300)).map(|_| wild_v3(rng)).collect(),
             draw: 1.0,
+            // (any moment, any nonsense: rewound within the player's lag at most)
+            seen: match rng.below(3) {
+                0 => wild_f32(rng) as f64,
+                1 => f64::MAX,
+                _ => rng.range(-1.0e6, 1.0e6) as f64,
+            },
         },
         7 => C2S::Reload,
         8 => C2S::Switch(rng.below(256) as u8),

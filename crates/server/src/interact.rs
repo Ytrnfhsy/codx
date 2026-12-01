@@ -126,7 +126,8 @@ impl Game {
                 if me.squad == 0 || v.squad != me.squad {
                     return Err(Refusal::Unavailable);
                 }
-                Ok(v.body.pos)
+                // (they crawl: where the reviver's client showed them)
+                Ok(v.rewound(self.time - me.rewind()).0)
             }
             Kind::BombSite { defuse } if self.mode == Mode::Sab => {
                 let site = match thing {

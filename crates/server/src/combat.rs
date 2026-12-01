@@ -98,6 +98,10 @@ pub const DOWNED_SHIELD_FRONT: f32 = 0.15;
 pub const DOWNED_SHIELD_REST: f32 = 0.5;
 const DOWNED_SHIELD_COS: f32 = 0.42;
 
+/// How much further back than its ping and interpolation explain a shot's moment may be
+/// (s): the lag's spread, and a lost datagram sent again.
+pub const SEEN_MARGIN: f64 = 0.15;
+
 impl Game {
     fn combat_allowed(&self) -> bool {
         matches!(self.state, MatchState::Warmup | MatchState::Playing)
@@ -198,6 +202,22 @@ impl Game {
     /// A shot; `draw` is how far a bow was drawn (the server allows no more than the time
     /// since the last shot gave).
     pub fn fire_drawn(&mut self, id: u8, weapon: WeaponId, origin: Vec3, dirs: &[Vec3], draw: f32) {
+        self.fire_seen(id, weapon, origin, dirs, draw, None);
+    }
+
+    /// A shot from a client that showed the world at tick `seen` (fractional) when it
+    /// fired: hit checks rewind to then, within what its ping and interpolation explain
+    /// and a margin for the spread of the lag and a lost datagram sent again
+    /// (`SEEN_MARGIN`), `MAX_REWIND` at most. Without it, by the ping and the interpolation.
+    pub fn fire_seen(
+        &mut self,
+        id: u8,
+        weapon: WeaponId,
+        origin: Vec3,
+        dirs: &[Vec3],
+        draw: f32,
+        seen: Option<f64>,
+    ) {
         if !self.combat_allowed() {
             return;
         }
@@ -280,11 +300,10 @@ impl Game {
         };
         let max_angle =
             (def.hip_spread.max(def.ads_spread) * 2.0 + def.move_spread + 12.0).to_radians();
-        // (a bot sees the world as it is now: nothing to rewind)
-        let rewind = if p.is_bot() {
-            0.0
-        } else {
-            (p.ping * 0.5 + INTERP_DELAY).clamp(0.0, MAX_REWIND) as f64
+        let rewind = match seen.filter(|t| t.is_finite() && !p.is_bot()) {
+            Some(t) => ((self.tick as f64 - t) * TICK_DT as f64)
+                .clamp(0.0, (p.rewind() + SEEN_MARGIN).min(MAX_REWIND as f64)),
+            None => p.rewind(),
         };
         let team = p.team;
         let t = time - rewind;

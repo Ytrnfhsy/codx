@@ -52,9 +52,17 @@ impl Game {
                 origin,
                 dirs,
                 draw,
+                seen,
             } => {
                 let dirs: Vec<Vec3> = dirs.iter().map(|d| Vec3::from_array(*d)).collect();
-                self.fire_drawn(id, weapon, Vec3::from_array(origin), &dirs, draw);
+                self.fire_seen(
+                    id,
+                    weapon,
+                    Vec3::from_array(origin),
+                    &dirs,
+                    draw,
+                    Some(seen),
+                );
             }
             C2S::Reload => self.start_reload(id),
             C2S::Switch(slot) => self.switch_weapon(id, slot),

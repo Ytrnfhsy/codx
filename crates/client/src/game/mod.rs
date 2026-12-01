@@ -241,6 +241,8 @@ pub struct NetStat {
     pub stale_shots: u64,
     /// Shot effects shown.
     pub shots: u64,
+    /// The interpolation delay, frame by frame (s).
+    pub interp: Vec<f32>,
     /// Seconds between snapshots as they came.
     pub gaps: Vec<f32>,
     pub last_snapshot: Option<f64>,
@@ -273,6 +275,22 @@ impl NetStat {
                 self.stale, self.shots, self.stale_shots
             ),
             format!("our position put back by the server: {} times", self.corrections),
+            {
+                let mut v = self.interp.clone();
+                v.sort_by(f32::total_cmp);
+                let q = |k: f32| {
+                    v.get(((v.len() as f32 * k) as usize).min(v.len().saturating_sub(1)))
+                        .copied()
+                        .unwrap_or(0.0)
+                        * 1000.0
+                };
+                format!(
+                    "interpolation delay: median {:.0} ms, from {:.0} to {:.0} ms",
+                    q(0.5),
+                    q(0.0),
+                    q(1.0)
+                )
+            },
         ]
     }
 }
@@ -347,6 +365,10 @@ pub struct GameClient {
     pub scoreboard: Vec<ScoreRow>,
     latest_tick: u32,
     clock_offset: f64,
+    /// How far in the past other players are shown (s, `adapt_interp`), and what the
+    /// last few seconds of snapshots needed (when, how much).
+    pub interp: f32,
+    interp_need: VecDeque<(f64, f32)>,
     have_clock: bool,
     pub remotes: HashMap<u8, Remote>,
     pub team: Team,
@@ -734,6 +756,8 @@ impl GameClient {
             scoreboard: Vec::new(),
             latest_tick: 0,
             clock_offset: 0.0,
+            interp: INTERP_DELAY,
+            interp_need: VecDeque::new(),
             have_clock: false,
             remotes: HashMap::new(),
             team: Team::Spectator,
@@ -1266,7 +1290,32 @@ fn smooth(x: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use super::snapshot::next_interp;
     use super::SeenShots;
+
+    /// The delay follows what the snapshots need: up within a fraction of a second, down
+    /// slowly, never out of bounds.
+    #[test]
+    fn the_interpolation_delay_follows_the_snapshots() {
+        let mut d = 0.1;
+        // a good network: down to the least, slowly (20 ms a second)
+        for _ in 0..60 {
+            d = next_interp(d, Some(0.035), 1.0 / 60.0);
+        }
+        assert!((d - 0.08).abs() < 0.002, "{d}");
+        for _ in 0..600 {
+            d = next_interp(d, Some(0.035), 1.0 / 60.0);
+        }
+        assert!((d - 0.05).abs() < 1e-4, "{d}");
+        // a gap of 150 ms: covered within half a second
+        for _ in 0..30 {
+            d = next_interp(d, Some(0.15), 1.0 / 60.0);
+        }
+        assert!(d > 0.15, "{d}");
+        // whatever comes, within bounds; nothing yet: as it was
+        assert_eq!(next_interp(0.2, Some(5.0), 10.0), 0.25);
+        assert_eq!(next_interp(0.07, None, 1.0), 0.07);
+    }
 
     /// A shot comes twice (and a late snapshot may bring it a third time): shown once;
     /// unnumbered ones (an older server) every time.

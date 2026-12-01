@@ -89,6 +89,7 @@ fn shoot(g: &mut Game, a: u8, eye: Vec3, at: Vec3) {
             origin: eye.to_array(),
             dirs: vec![d.to_array()],
             draw: 1.0,
+            seen: f64::NAN,
         },
     );
 }

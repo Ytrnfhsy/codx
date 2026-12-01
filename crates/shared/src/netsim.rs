@@ -456,6 +456,7 @@ mod tests {
                 stance: 0,
                 flags: 0,
                 slot: 0,
+                interp_ms: 100,
             }));
             let d = client.build_packet(t);
             link.send(t, d);

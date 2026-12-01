@@ -105,6 +105,7 @@ fn land_after(uptime: f64) {
                     stance: b.stance.to_u8(),
                     flags: if b.on_ground { flags::ON_GROUND } else { 0 },
                     slot: 0,
+                    interp_ms: 100,
                 }),
             );
         }
