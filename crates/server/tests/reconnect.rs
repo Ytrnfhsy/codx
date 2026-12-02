@@ -240,3 +240,54 @@ fn a_battle_royale_player_who_does_not_come_back_is_out() {
     assert!(!present(&g), "gone after a minute");
     assert!(g.br_alive() < before, "and out of the round");
 }
+
+/// A game come back is a new process: its inputs count from 1 again, its clock is another
+/// and its ping is not the old one's. What belongs to the connection starts again (the
+/// player's own things stay): its first input moves the player.
+#[test]
+fn coming_back_starts_the_connection_again() {
+    let mut g = tdm();
+    let me = join(&mut g, 5731, SECRET);
+    g.handle(me, C2S::JoinTeam(Some(Team::Allies)));
+    g.handle(me, C2S::SetLoadout(DEFAULT_CLASSES[0].1));
+    run(&mut g, 2.0);
+    let input = |seq: u32, life: u16, pos: glam::Vec3, yaw: f32, at: f64| {
+        C2S::Input(toon_shared::protocol::InputState {
+            seq,
+            life,
+            pos: pos.to_array(),
+            vel: [0.0; 3],
+            yaw,
+            pitch: 0.0,
+            stance: 0,
+            flags: toon_shared::protocol::flags::ON_GROUND,
+            slot: 0,
+            interp_ms: 100,
+            at,
+        })
+    };
+    // the old game, long at it
+    {
+        let p = g.pm(me).unwrap();
+        p.last_seq = 90_000;
+        p.ping = 0.3;
+        p.up_loss = 0.2;
+        p.clock_off = Some(-5.0);
+        p.kills = 3;
+    }
+    g.drop_player(me);
+    back(&mut g, me, 5732).unwrap();
+    run(&mut g, 5.0);
+    let p = g.p(me).unwrap();
+    assert!(p.alive);
+    assert_eq!((p.last_seq, p.up_loss, p.clock_off), (0, 0.0, None));
+    assert!(p.ping < 0.1, "the old ping: {}", p.ping);
+    assert_eq!(p.kills, 3, "the game's own things stay");
+    // its first input counts (where it looks; the walking: tests/return_play.rs)
+    let (life, at) = (p.life, p.body.pos);
+    g.handle(me, input(1, life, at, 1.25, 7.0));
+    let p = g.p(me).unwrap();
+    assert_eq!(p.last_seq, 1, "input 1 was not taken");
+    assert!((p.yaw - 1.25).abs() < 1e-4, "input 1 was not taken");
+    assert!(p.clock_off.is_some(), "its clock not learnt");
+}

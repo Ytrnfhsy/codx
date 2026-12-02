@@ -226,6 +226,26 @@ impl Player {
         self.br_refresh_reserve();
     }
 
+    /// A new connection (a game come back, maybe a new process): everything that belongs
+    /// to the connection starts again as for anyone coming in (input numbers, the clock,
+    /// ping and interpolation, loss, administration); what the player has in the game
+    /// stays.
+    pub fn new_connection(&mut self, addr: SocketAddr, nonce: u64) {
+        let fresh = Player::new(self.id, String::new(), Some(addr), 0.0);
+        self.addr = Some(addr);
+        self.last_seq = fresh.last_seq;
+        self.ping = fresh.ping;
+        self.interp = fresh.interp;
+        self.up_loss = fresh.up_loss;
+        self.clock_off = fresh.clock_off;
+        self.missed = fresh.missed;
+        self.lying = fresh.lying;
+        self.rcon = fresh.rcon;
+        self.rcon_fails = fresh.rcon_fails;
+        self.rcon_seq = fresh.rcon_seq;
+        self.nonce = nonce;
+    }
+
     pub fn new(id: u8, name: String, addr: Option<SocketAddr>, now: f64) -> Player {
         let l = DEFAULT_CLASSES[0].1;
         Player {
