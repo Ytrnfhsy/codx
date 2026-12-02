@@ -790,6 +790,10 @@ pub struct GameSettings {
     pub bomb_timer: f32,
     /// The bots' difficulty, 0..1 (the scoreboard names it).
     pub bot_skill: f32,
+    /// How long (s) the server keeps the place of a player whose connection dropped, in
+    /// this mode (in a battle royale only for one alive in a running round; 0: not at all),
+    /// on top of the half minute it waits for a silent connection.
+    pub reconnect: f32,
 }
 
 /// Server → client.

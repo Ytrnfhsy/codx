@@ -65,6 +65,31 @@ impl Default for HostSettings {
     }
 }
 
+/// A match we are in, as last heard from: where, when (Unix seconds) and how long after
+/// the server would keep our place (s, on top of the half minute it waits for a silent
+/// connection).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LastMatch {
+    pub addr: String,
+    pub seen: u64,
+    pub hold: f32,
+}
+
+impl LastMatch {
+    /// Seconds left to go back at Unix time `now` (None: too late).
+    pub fn left(&self, now: u64) -> Option<u64> {
+        let until = self.seen + crate::game::NET_GIVE_UP as u64 + self.hold.max(0.0) as u64;
+        (self.hold > 0.0 && now < until).then(|| until - now)
+    }
+}
+
+/// Unix time, in seconds.
+pub fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -93,6 +118,10 @@ pub struct Settings {
     /// Our secret for the main lobby on the public list (others see only an id made of
     /// it, and game servers never see it).
     pub party_token: String,
+    /// The match we are in (or were in when the game closed): the main menu offers to go
+    /// back while the server still keeps our place.
+    #[serde(default)]
+    pub last_match: Option<LastMatch>,
     /// The mode picked in the main lobby ("br", "tdm", "sab").
     pub play_mode: String,
     pub name: String,
@@ -187,6 +216,7 @@ impl Settings {
             video_checked: false,
             auto_preset: false,
             player_key: 0,
+            last_match: None,
             player_secret: String::new(),
             party_token: String::new(),
             play_mode: "br".into(),
@@ -505,6 +535,21 @@ fn one() -> u8 {
 
 #[cfg(test)]
 mod override_tests {
+    /// The main menu offers to go back while the server would still keep our place.
+    #[test]
+    fn a_last_match_is_offered_while_the_place_is_kept() {
+        let m = LastMatch {
+            addr: "1.2.3.4:27960".into(),
+            seen: 1000,
+            hold: 120.0,
+        };
+        assert_eq!(m.left(1000), Some(150));
+        assert_eq!(m.left(1149), Some(1));
+        assert_eq!(m.left(1150), None);
+        let dead = LastMatch { hold: 0.0, ..m };
+        assert_eq!(dead.left(1000), None, "nothing kept");
+    }
+
     use super::*;
 
     #[test]

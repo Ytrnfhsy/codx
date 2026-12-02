@@ -5,6 +5,8 @@ mod interact;
 pub use interact::kind_of;
 mod modes;
 mod net;
+#[cfg(test)]
+pub use net::playing_elsewhere;
 mod ping;
 mod replay;
 mod snapshot;
@@ -193,9 +195,26 @@ pub struct Welcome {
 
 /// Silence from the server after which we stop and wait for it.
 pub const NET_LOST_AFTER: f32 = 1.5;
-/// Silence after which we give up and go back to the menu (the server drops a silent
-/// player after as long).
+/// Silence after which the server lets a silent connection go (then keeps the player's
+/// place for `GameSettings::reconnect` more, where it keeps one).
 pub const NET_GIVE_UP: f32 = 30.0;
+/// Silence after which we try a new connection (the server lets a new one with our
+/// secret take the place of one silent for 3 s).
+pub const REJOIN_AFTER: f32 = 3.5;
+/// The longest wait between two tries (s); the first is 1 s, each next twice as long.
+pub const REJOIN_MAX_WAIT: f64 = 8.0;
+
+/// Coming back on a new connection while the server is silent.
+#[derive(Default)]
+pub struct Rejoin {
+    /// The try that is waiting for the server's answer.
+    pub pending: Option<NetClient>,
+    /// When to try next (`clock::now`), and how long to wait after that.
+    pub next_try: f64,
+    pub wait: f64,
+    /// Tries so far (since the silence began).
+    pub tries: u32,
+}
 /// The map marker goes away once we get this close to it (metres).
 const MARKER_REACHED: f32 = 15.0;
 
@@ -507,6 +526,7 @@ pub struct GameClient {
     pub frame_mesh: ToonMesh,
     pub fx_mesh: MeshBuilder,
     pub leave: Option<String>,
+    pub rejoin: Rejoin,
     pub rng: Rng,
     pub now: f64,
     pub prev_state: MatchState,
@@ -860,6 +880,7 @@ impl GameClient {
             frame_mesh: ToonMesh::new(),
             fx_mesh: MeshBuilder::new(),
             leave: None,
+            rejoin: Rejoin::default(),
             // (screenshots on the fixed clock: the same bullet holes every run)
             rng: if crate::clock::is_fixed() {
                 Rng::new(1)

@@ -93,9 +93,7 @@ impl GameClient {
 
         if self.net_lost() {
             let (w, h) = (screen_width(), screen_height());
-            let left = (crate::game::NET_GIVE_UP - self.net_silence())
-                .max(0.0)
-                .ceil();
+            let left = (self.give_up_after() - self.net_silence()).max(0.0).ceil();
             draw_rectangle(0.0, h * 0.6, w, 74.0, Color::new(0.0, 0.0, 0.0, 0.6));
             ui.centered(
                 t(
@@ -107,14 +105,18 @@ impl GameClient {
                 28,
                 BAD,
             );
-            let more = format!(
-                "{} {left:.0} {}",
-                t(
-                    "Чекаємо на з'єднання… ще",
-                    "Waiting for the connection… another"
-                ),
-                t("с, потім — головне меню", "s, then the main menu")
-            );
+            let more = if self.rejoin.tries == 0 {
+                tr!(
+                    "Чекаємо на з'єднання… ще {left:.0} с, потім — головне меню",
+                    "Waiting for the connection… another {left:.0} s, then the main menu"
+                )
+            } else {
+                tr!(
+                    "Перепідключаємося (спроба {}) — місце в матчі тримається ще {left:.0} с",
+                    "Reconnecting (try {}) — your place in the match is kept another {left:.0} s",
+                    self.rejoin.tries
+                )
+            };
             ui.centered(&more, w / 2.0, h * 0.6 + 58.0, 16, TEXT);
         }
         if self.scoped() && self.alive {

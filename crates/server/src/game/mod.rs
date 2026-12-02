@@ -475,6 +475,10 @@ impl Game {
             defuse_time: self.cfg.sab.defuse_time,
             bomb_timer: self.cfg.sab.bomb_timer,
             bot_skill: self.cfg.bot_skill,
+            reconnect: match self.mode {
+                Mode::Br => self.cfg.reconnect.br,
+                Mode::Tdm | Mode::Sab => self.cfg.reconnect.team,
+            },
         }
     }
     /// Applies new tuning live and pushes it to every client.

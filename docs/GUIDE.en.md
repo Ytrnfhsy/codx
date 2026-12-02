@@ -814,6 +814,13 @@ principle be overheard and used to join under your records. So do not use it any
 game and do not post your `settings.json`; to get a new one, delete the `player_secret` line (the
 records on servers stay under the old one).
 
+**If the connection drops.** The game tries to connect again by itself, 1, 2, 4, 8, 8... s
+apart, and says how much longer the server keeps your place (the half minute it waits for a
+silent connection plus `reconnect` from its settings). Back in time, you go on as you were: the
+same team and score, in a battle royale the same spot and gear. If the game closed (crashed, a
+power cut), the main menu has a **Back to the match** button while the place is kept. A server
+of your own (Host a server) closes with the game, so there is nothing to go back to.
+
 ### Docker
 
 ```sh

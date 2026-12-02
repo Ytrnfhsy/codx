@@ -247,15 +247,7 @@ impl GameClient {
             .retain(|(_, r)| r.age < crate::ragdoll::LIFETIME);
         self.blows.retain(|_, b| now - b.1 < 3.0);
         self.explosions.retain(|e| now - e.1 < 2.0);
-        if self.net_silence() > NET_GIVE_UP {
-            self.leave = Some(
-                toon_shared::lang::t(
-                    "З'єднання з сервером втрачено",
-                    "Lost connection to the server",
-                )
-                .into(),
-            );
-        }
+        self.try_rejoin();
     }
 
     /// The big map's marker: put down and taken away with the mouse, gone once reached.
