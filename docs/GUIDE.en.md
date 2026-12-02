@@ -496,7 +496,7 @@ clipboard, and a held `Backspace` keeps deleting.
 | Crouch / lie down | `C` / `Ctrl` (or `Z`) |
 | Fire / aim down sights (ADS) | `LMB` / `RMB` |
 | Reload | `R` |
-| Primary / secondary weapon | `1` / `2` / mouse wheel |
+| Primary / secondary weapon | `1` / `2` / mouse wheel (the wheel only when not aiming: through a variable scope it turns the magnification, through any other sight it does nothing) |
 | Grenade (hold to "cook") | `G` |
 | Smoke grenade (one per life) | hold and let go of `Q` |
 | Knife | `V` |
@@ -902,7 +902,9 @@ Three ways, all with the same commands:
    in the chat, their stats (kills, deaths, headshots, the longest kill, streaks, multi kills,
    knife / grenade / killstreak kills, what they killed with and what killed them, matches and
    wins, battle royale records), "Kick" and "Ban by IP" buttons. Kept in `data/players.json`.
-3. **From the game**: in the chat, `/rcon login <password>`, then `/rcon <command>`. The password
+3. **From the game**: in the chat, `/rcon login <password>`, then `/rcon <command>`; or on one
+   line, `/rcon login test; bots passive on; give gun awm`: the login first, the other commands
+   once logged in (so a password cannot hold a `;`). The password
    is not sent over the network: each command is signed with it (SHA-256 with the connection's
    one-time number and a counter), so an intercepted command can be neither replayed nor changed.
 
@@ -931,7 +933,8 @@ Three ways, all with the same commands:
 | `land` | onto dry ground below you (straight out of the plane) |
 | `bring mate [metres]`, `down mate` | `mate` is your first squadmate; negative metres: behind |
 
-Several commands at once, with `;`: `/rcon bots passive on; land; give gun scarh; give sight 3`.
+Several commands at once, with `;`: `/rcon bots passive on; land; give gun scarh; give sight 3`;
+the login can come first on the same line: `/rcon login test; bots passive on; give gun awm`.
 | `boom <x> <y> <z> [radius]` or `boom <player> [distance] [radius]` | an explosion at a point or in front of a player, to try how things break |
 | `set <key> <value>` | `scorelimit`, `timelimit`, `sabtime`, `rounds`, `bombtimer`, `planttime`, `defusetime`, `ff`, `autobalance`, `maxplayers`, `brmaxplayers`, `password`, `name`, `motd`, `botskill`, `spawnprotect`, `postmatch`, `bleedtime`, `revivetime`, `revivehp` |
 | `save` | save the current settings into the config |
