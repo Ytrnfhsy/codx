@@ -447,6 +447,8 @@ pub struct GameClient {
     pub scope_turn: [f32; 2],
     /// The last enemy the scope rested on: how far, and when.
     pub range_lock: Option<(f32, f64)>,
+    /// The distance the scope's holdover mark shows now (following `hold_range` smoothly).
+    pub hold_shown: Option<f32>,
     pub sway: Vec2,
     step_acc: f32,
     pub breath: f32,
@@ -814,6 +816,7 @@ impl GameClient {
             hud_hp: 0.0,
             scope_turn: [0.0; 2],
             range_lock: None,
+            hold_shown: None,
             sway: Vec2::ZERO,
             step_acc: 0.0,
             breath: 4.0,

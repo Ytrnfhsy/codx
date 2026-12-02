@@ -151,6 +151,13 @@ impl GameClient {
         }
     }
 
+    /// The holdover's distance is one kept from an enemy (not what the crosshair rests on
+    /// now).
+    pub fn hold_locked(&self) -> bool {
+        self.range_lock.is_some_and(|(_, t)| self.now - t < 2.0)
+            && self.scope_target().is_none_or(|t| !t.1)
+    }
+
     /// What the sight on the gun in hand magnifies right now.
     pub fn sight_zoom_now(&self) -> f32 {
         let l = self.sight();
@@ -206,13 +213,8 @@ impl GameClient {
         ) * k
     }
 
-    /// The scope's rangefinder: how far off is what the crosshair rests on (a player or
-    /// the world), up to 2 km.
-    pub fn scope_range(&self) -> Option<f32> {
-        self.scope_target().map(|r| r.0)
-    }
-
-    /// What the crosshair rests on: how far, and whether it is a player.
+    /// The scope's rangefinder: what the crosshair rests on (a player or the world, up to
+    /// 2 km): how far, and whether it is a player.
     pub fn scope_target(&self) -> Option<(f32, bool)> {
         const MAX: f32 = 2000.0;
         let eye = self.eye();

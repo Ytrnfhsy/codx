@@ -1,4 +1,4 @@
-//! Looking through a scope: the mask, the reticle and the holdover ladder.
+//! Looking through a scope: the mask, the reticle and the holdover mark.
 
 use super::*;
 
@@ -36,15 +36,16 @@ impl GameClient {
         draw_line(cx, cy - r, cx, cy + r, 2.0 * s, black);
         draw_line(cx - r, cy, cx - 30.0 * s, cy, 5.0 * s, black);
         draw_line(cx + 30.0 * s, cy, cx + r, cy, 5.0 * s, black);
-        // (the thick post starts low: the holdover ladder sits on the thin line above it)
+        // (the thick post starts low: the holdover mark moves along the thin line above it)
         draw_line(cx, cy + r * 0.62, cx, cy + r, 5.0 * s, black);
         draw_circle(cx, cy, 2.0 * s, BAD);
     }
 
-    /// The scope's holdover: a ladder under the centre, one mark per hundred metres (where
-    /// to put the target for the bullet to drop onto it, worked out from the gun's real
-    /// ballistics and this zoom), hundreds written by every other one; a yellow mark at
-    /// the hold for the range found, and the same in words.
+    /// The scope's holdover: one yellow mark on the cross's upright at the hold for the
+    /// distance the rangefinder found (the gun's real ballistics at this zoom), moving
+    /// there smoothly (`hold_shown`), and that distance by it in small yellow figures; a
+    /// held distance (an enemy's, kept 2 s) makes the mark thicker, with a lock by it.
+    /// Nothing found: no mark, "— m".
     pub(super) fn draw_holdover(&self, ui: &Ui, fovy: f32) {
         let (w, h) = (screen_width(), screen_height());
         let (cx, cy) = (w / 2.0, h / 2.0);
@@ -52,131 +53,73 @@ impl GameClient {
         let v = toon_shared::ballistics::Ballistics::of(self.weapon());
         // pixels per radian at the centre of this view
         let px = (h * 0.5) / (fovy * 0.5).tan();
-        let drop_px = |m: f32| -> f32 { (v.drop_at(m) / m).atan() * px };
-        let ink = Color::new(0.04, 0.04, 0.06, 0.95);
         // every size from the screen's height (720 p as the base), never below readable
         let s = (h / 720.0).max(0.8);
         let size = (14.0 * s).max(12.0) as u16;
-        let most = v.max_range.min(1500.0);
-        let rungs = ladder(&drop_px, most, r * 0.8, s, size as f32);
-        if rungs.is_empty() {
-            // the bullet hardly drops at this magnification: say so instead of a ladder
-            // squeezed into a line
-            let note = tr!("до {:.0} м — у центр", "to {:.0} m — dead centre", most);
-            let tw = ui.width(&note, size, true);
-            ui.shadowed(&note, cx - tw / 2.0, cy + r * 0.3, size, TEXT);
-        }
-        for g in &rungs {
-            let y = cy + g.dy;
-            let hw = if g.label { 16.0 * s } else { 8.0 * s };
-            draw_line(
-                cx - hw,
-                y,
-                cx + hw,
-                y,
-                if g.label { 2.2 * s } else { 1.6 * s },
-                ink,
-            );
-            if g.label {
-                // the numbers left and right by turns: they do not crowd one another
-                let hundreds = (g.metres / 100.0).round() as i32;
-                let t = format!("{hundreds}");
-                let tw = ui.width(&t, size, true);
-                let x = if g.left {
-                    cx - hw - 7.0 * s - tw
-                } else {
-                    cx + hw + 7.0 * s
-                };
-                ui.bold(&t, x, y + size as f32 * 0.38, size, ink);
-            }
-        }
-        // the hold for the range found
-        let Some(d) = self.hold_range() else { return };
-        let y = cy + if d > 100.0 { drop_px(d) } else { 0.0 };
-        let flat = drop_px(d) < 2.0 * s;
         let gold = Color::new(1.0, 0.79, 0.29, 1.0);
-        draw_triangle(
-            vec2(cx + 20.0 * s, y),
-            vec2(cx + 31.0 * s, y - 6.0 * s),
-            vec2(cx + 31.0 * s, y + 6.0 * s),
-            gold,
-        );
-        let n = d / 100.0;
-        let hold = if d <= 120.0 || flat {
-            t("у центр", "dead centre").to_string()
-        } else if (n - n.round()).abs() < 0.2 {
-            tr!("на риску {:.0}", "on mark {:.0}", n.round())
-        } else {
-            tr!(
-                "між {:.0} і {:.0}",
-                "between {:.0} and {:.0}",
-                n.floor(),
-                n.floor() + 1.0
-            )
+        let Some(d) = self.hold_shown else {
+            let t = format!("— {}", t("м", "m"));
+            ui.shadowed(&t, cx + 14.0 * s, cy - 8.0 * s, size, gold);
+            return;
         };
-        let (text, sz) = (format!("{d:.0} {} · {}", t("м", "m"), hold), s);
-        ui.centered(
-            &text,
-            cx,
-            cy + r - 40.0 * sz,
-            (20.0 * sz).max(16.0) as u16,
-            gold,
+        let dy = hold_dy(&|m| (v.drop_at(m) / m).atan() * px, d, r * 0.9, s);
+        let y = cy + dy;
+        let locked = self.hold_locked();
+        let hw = (h * 0.026).max(12.0);
+        let th = (h / 720.0 * if locked { 2.6 } else { 1.6 }).max(1.2);
+        let edge = (h / 720.0).max(1.0);
+        // a dark outline first: seen on the sky and on snow and sand alike
+        draw_rectangle(
+            cx - hw - edge,
+            y - th / 2.0 - edge,
+            2.0 * (hw + edge),
+            th + 2.0 * edge,
+            Color::new(0.02, 0.02, 0.03, 0.9),
         );
-    }
-}
-
-/// One mark of the holdover ladder: how far, how far below the centre (px), whether it is
-/// numbered and on which side.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Rung {
-    pub metres: f32,
-    pub dy: f32,
-    pub label: bool,
-    pub left: bool,
-}
-
-/// The holdover ladder for a gun and magnification (`drop_px`: how far below the centre
-/// the hold for a distance is, px) down to `limit` px: a mark every 100 m while marks
-/// stand at least 7 px (× `s`) apart, else every 200, 400 or 800 m; numbers on every other
-/// mark, or fewer while numbers `size` px tall would touch. Nothing when the whole ladder
-/// would fit in 12 px (× `s`): the bullet hardly drops, aim at the centre.
-pub(super) fn ladder(
-    drop_px: &dyn Fn(f32) -> f32,
-    most: f32,
-    limit: f32,
-    s: f32,
-    size: f32,
-) -> Vec<Rung> {
-    if drop_px(most) < 12.0 * s {
-        return Vec::new();
-    }
-    let gap = |n: f32| drop_px(100.0 + 100.0 * n) - drop_px(100.0);
-    let mut step = 1.0;
-    while step < 8.0 && gap(step) < 7.0 * s {
-        step *= 2.0;
-    }
-    let mut label = 2.0 * step;
-    while label < 16.0 && gap(label) < size * 1.25 {
-        label *= 2.0;
-    }
-    let mut out = Vec::new();
-    let mut m = 100.0 * step;
-    while m <= most {
-        let dy = drop_px(m);
-        if dy > limit {
-            break;
+        draw_rectangle(cx - hw, y - th / 2.0, 2.0 * hw, th, gold);
+        let label = format!("{d:.0} {}", t("м", "m"));
+        let mut x = cx + hw + 7.0 * s;
+        if locked {
+            draw_lock(x + 4.0 * s, y, s, gold);
+            x += 13.0 * s;
         }
-        let k = (m / 100.0).round();
-        let numbered = (k % label).abs() < 0.5;
-        out.push(Rung {
-            metres: m,
-            dy,
-            label: numbered,
-            left: numbered && ((k / label).round() as i32) % 2 == 1,
-        });
-        m += 100.0 * step;
+        ui.shadowed(&label, x, y + size as f32 * 0.36, size, gold);
     }
-    out
+}
+
+/// How far below the centre (px) the hold for `d` metres is (`drop_px`: that for any
+/// distance), never above the centre and no further down than `limit` (the view's edge);
+/// within 100 m, or a hold of under 3 px (× `s`), is the centre itself (close by, the
+/// little there is is the sight standing over the barrel).
+pub(super) fn hold_dy(drop_px: &dyn Fn(f32) -> f32, d: f32, limit: f32, s: f32) -> f32 {
+    if !d.is_finite() || d <= 100.0 {
+        return 0.0;
+    }
+    let dy = drop_px(d).clamp(0.0, limit);
+    if dy < 3.0 * s {
+        0.0
+    } else {
+        dy
+    }
+}
+
+/// The distance the mark shows a frame later: towards what the rangefinder says over
+/// about 0.1 s, at once where nothing was shown, none where nothing is found.
+pub fn smooth_hold(shown: Option<f32>, found: Option<f32>, dt: f32) -> Option<f32> {
+    let found = found?;
+    Some(match shown {
+        Some(s) if s.is_finite() => s + (found - s) * (1.0 - (-dt / 0.1).exp()),
+        _ => found,
+    })
+}
+
+/// A small padlock centred at (x, y).
+fn draw_lock(x: f32, y: f32, s: f32, c: Color) {
+    let ink = Color::new(0.02, 0.02, 0.03, 0.9);
+    draw_circle_lines(x, y - 2.5 * s, 3.0 * s, 2.6 * s, ink);
+    draw_circle_lines(x, y - 2.5 * s, 3.0 * s, 1.4 * s, c);
+    draw_rectangle(x - 4.6 * s, y - 1.6 * s, 9.2 * s, 7.2 * s, ink);
+    draw_rectangle(x - 3.8 * s, y - 0.8 * s, 7.6 * s, 5.6 * s, c);
 }
 
 #[cfg(test)]
@@ -186,10 +129,11 @@ mod tests {
     use toon_shared::weapons::WeaponId;
 
     /// Every gun, through every magnification it can have (each sight's least and most,
-    /// its own scope), on a 720 p and a 1080 p screen: marks never closer than 7 px × s,
-    /// numbers never touching, all within the limit.
+    /// its own scope), on a 720 p and a 1080 p screen: the mark goes down as the distance
+    /// grows, never above the centre nor out of the view, and sits on the centre close by
+    /// (up to 100 m).
     #[test]
-    fn the_ladder_stays_readable_on_every_scope() {
+    fn the_mark_goes_down_with_the_distance_on_every_scope() {
         let mut zooms = vec![];
         for l in 0..=4u8 {
             let (a, b) = toon_shared::inventory::sight_zoom_range(l);
@@ -197,7 +141,6 @@ mod tests {
         }
         for h in [720.0f32, 1080.0] {
             let s = (h / 720.0).max(0.8);
-            let size = (14.0 * s).max(12.0);
             for w in WeaponId::all() {
                 let v = Ballistics::of(w);
                 let (lo, hi) = w.zoom_range();
@@ -207,25 +150,37 @@ mod tests {
                     let fy = 2.0 * ((fy * 0.5).tan() / zoom.max(1.0)).atan();
                     let px = (h * 0.5) / (fy * 0.5).tan();
                     let drop = |m: f32| (v.drop_at(m) / m).atan() * px;
-                    let limit = h * 0.46 * 0.8;
-                    let rungs = ladder(&drop, v.max_range.min(1500.0), limit, s, size);
-                    for pair in rungs.windows(2) {
-                        let gap = pair[1].dy - pair[0].dy;
-                        assert!(
-                            gap >= 7.0 * s - 0.01 || pair[1].metres / 100.0 >= 8.0,
-                            "{w:?} ×{zoom} at {h}: marks {gap:.1} px apart"
-                        );
+                    let limit = h * 0.46 * 0.9;
+                    let mut last = 0.0;
+                    for m in (50..=1500).step_by(50) {
+                        let dy = hold_dy(&drop, m as f32, limit, s);
+                        assert!((0.0..=limit).contains(&dy), "{w:?} ×{zoom}: {dy}");
+                        assert!(dy >= last - 0.01, "{w:?} ×{zoom}: up again at {m} m");
+                        last = dy;
                     }
-                    let numbered: Vec<&Rung> = rungs.iter().filter(|r| r.label).collect();
-                    for pair in numbered.windows(2) {
-                        assert!(
-                            pair[1].dy - pair[0].dy >= size * 1.25 - 0.01,
-                            "{w:?} ×{zoom} at {h}: numbers touch"
-                        );
+                    for m in [10.0, 50.0, 100.0] {
+                        let near = hold_dy(&drop, m, limit, s);
+                        assert!(near == 0.0, "{w:?} ×{zoom}: {near} px off centre at {m} m");
                     }
-                    assert!(rungs.iter().all(|r| r.dy <= limit));
                 }
             }
         }
+    }
+
+    /// The mark moves smoothly: no jump when the range changes, there within about
+    /// 0.3 s, and gone the moment nothing is found.
+    #[test]
+    fn the_mark_moves_smoothly() {
+        let dt = 1.0 / 60.0;
+        let mut shown = smooth_hold(None, Some(300.0), dt);
+        assert_eq!(shown, Some(300.0), "the first range: at once");
+        shown = smooth_hold(shown, Some(500.0), dt);
+        let first = shown.unwrap();
+        assert!(first > 300.0 && first < 340.0, "a jump: {first}");
+        for _ in 0..18 {
+            shown = smooth_hold(shown, Some(500.0), dt);
+        }
+        assert!((shown.unwrap() - 500.0).abs() < 10.0, "{shown:?}");
+        assert_eq!(smooth_hold(shown, None, dt), None);
     }
 }

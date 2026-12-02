@@ -1134,6 +1134,12 @@ impl GameClient {
     fn update_timers(&mut self, dt: f32) {
         let now = self.now;
         // ---- misc timers
+        let found = if self.scoped() {
+            self.hold_range()
+        } else {
+            None
+        };
+        self.hold_shown = crate::hud::smooth_hold(self.hold_shown, found, dt);
         self.shake = (self.shake - dt * 2.5).max(0.0);
         self.cam_smooth *= (-dt * 14.0).exp();
         if self.cam_smooth.length() < 0.001 {
