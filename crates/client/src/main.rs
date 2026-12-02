@@ -1398,10 +1398,11 @@ fn draw_game_hud(
     if let Some((rect, team, weapon)) = g.mvp_preview.filter(|_| g.summary_active()) {
         render::draw_soldier_preview(mats, 0, team, weapon, rect, clock::now() as f32);
     }
-    if let Some(hud::HudAction::Leave) = action {
+    if let Some(a @ (hud::HudAction::Leave | hud::HudAction::PlayAgain)) = action {
         forget_match(settings);
         g.disconnect();
         menu.page = menu::Page::Lobby;
+        menu.play_again = a == hud::HudAction::PlayAgain;
         next = Some(Screen::Menu);
     }
     if let Some(why) = g.leave.take() {

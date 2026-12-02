@@ -37,8 +37,11 @@ use toon_shared::tr;
 use toon_shared::weapons::{Cause, Killstreak, WeaponId};
 use toon_shared::{look_dir, wrap_angle, yaw_of, Mode, Team};
 
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum HudAction {
     Leave,
+    /// (Battle royale, out of the round) leave and look for a new match at once.
+    PlayAgain,
 }
 
 fn fmt_time(t: f32) -> String {
@@ -237,6 +240,9 @@ impl GameClient {
             let _p = prof::scope("  hud: squad, knocked out");
             self.draw_squad_panel(ui);
             self.draw_br_out(ui);
+        }
+        if self.can_play_again() && self.chat_input.is_none() && is_key_pressed(KeyCode::Enter) {
+            return Some(HudAction::PlayAgain);
         }
         if self.alive && self.body.swimming(&self.world) {
             let (w, h) = (screen_width(), screen_height());

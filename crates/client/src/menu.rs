@@ -43,6 +43,8 @@ pub struct Parting {
 pub struct MenuState {
     /// Shown over the menu until it is closed.
     pub parting: Option<Parting>,
+    /// Back from a battle royale round to look for a new one at once ("Play again").
+    pub play_again: bool,
     pub page: Page,
     pub browser: Browser,
     pub error: Option<String>,
@@ -81,6 +83,7 @@ impl MenuState {
     pub fn new(updates: bool) -> MenuState {
         MenuState {
             parting: None,
+            play_again: false,
             page: Page::Lobby,
             browser: Browser::new(),
             error: None,

@@ -57,7 +57,9 @@ Modes:
   "Leave"; a big "READY" at the bottom (the match starts as soon as everybody is ready, with no
   countdown). Drag your character with the mouse to turn it round, the wheel brings it closer.
   In the middle of a match the `Esc` menu has "Back to the lobby": you are out of the round (your
-  things stay in a box) and wait in the lobby for the next match. Players who picked no squad fill the incomplete ones in
+  things stay in a box) and wait in the lobby for the next match. Once out (or when the round is
+  over), `Enter` or "Play again" in the `Esc` menu goes back to the main lobby and looks for a
+  new match at once (a squad's leader looks, the others get ready). Players who picked no squad fill the incomplete ones in
   the order they joined, then bots. Squadmates do not hurt each other, see each other's
   markers, their marks on the map, the squad panel on the left with their health and
   each other on the minimap, and team chat (`Y`) reaches the squad only. A deadly hit while

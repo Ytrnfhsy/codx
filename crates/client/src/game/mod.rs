@@ -1110,6 +1110,13 @@ impl GameClient {
 
     /// Battle royale: we are out of the round and fly around watching (a few seconds
     /// after dying, once the death cam has had its moment).
+    /// (Battle royale) out of the round, or the round over: "Play again" is offered.
+    pub fn can_play_again(&self) -> bool {
+        self.mode == Mode::Br
+            && self.team.is_playing()
+            && (self.br_out() || self.match_end.is_some() && self.killcam.is_none())
+    }
+
     pub fn br_out(&self) -> bool {
         self.mode == Mode::Br
             && self.state == MatchState::Playing

@@ -10,7 +10,8 @@ impl GameClient {
             return None;
         }
         let killer = self.death_info.is_some() && s.place != 1;
-        Some(screen_height() * 0.12 + 100.0 + if killer { 28.0 } else { 0.0 })
+        let again = if self.can_play_again() { 44.0 } else { 0.0 };
+        Some(screen_height() * 0.12 + 100.0 + if killer { 28.0 } else { 0.0 } + again)
     }
 
     /// Out of the battle royale: whom we watch, and how the round went.
@@ -99,6 +100,21 @@ impl GameClient {
             s.best.max(1)
         );
         ui.centered(&total, w / 2.0, y + 82.0, 14, MUTED);
+        if self.can_play_again() {
+            let again = t(
+                "Enter — грати знову (новий матч)",
+                "Enter — play again (a new match)",
+            );
+            let aw = ui.width(again, 17, true) + 32.0;
+            soft_rect(
+                (w - aw) / 2.0,
+                y + 108.0,
+                aw,
+                34.0,
+                Color::new(0.1, 0.35, 0.15, 0.75),
+            );
+            ui.centered(again, w / 2.0, y + 131.0, 17, GOOD);
+        }
     }
 
     /// Battle royale: players left, kills, the zone clock, health and armour.

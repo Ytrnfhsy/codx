@@ -355,6 +355,23 @@ pub fn main_lobby(ui: &mut Ui, st: &mut MenuState, s: &mut Settings) -> Option<M
         st.followed = Some(0);
     }
 
+    // «Play again» from a battle royale round: the search starts by itself (the leader's;
+    // the others are ready)
+    if std::mem::take(&mut st.play_again) && st.searching.is_none() {
+        if leading {
+            s.play_mode = "br".into();
+            s.save();
+            st.nothing_found = None;
+            st.error = None;
+            st.browser.refresh(&s.servers_to_ask(), &s.master);
+            st.searching = Some((Instant::now(), "br".into()));
+            if let Some(p) = &st.party {
+                p.send(json!({"op": "mode", "mode": "br"}));
+            }
+        } else if let Some(p) = &st.party {
+            p.send(json!({"op": "ready", "ready": true}));
+        }
+    }
     // «Play» (the leader) or «Ready» (the others)
     let (bw, bh) = (340.0, 62.0);
     let (bx, by) = ((w - bw) / 2.0, h - 132.0);
