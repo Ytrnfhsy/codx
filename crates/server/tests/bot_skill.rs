@@ -332,7 +332,7 @@ fn juke_accuracy(skill: f32, seed: u64, dist: f32, period: f32) -> (u32, u32) {
 }
 
 fn juke(skill: f32, dist: f32, period: f32) -> (f32, u32, u32) {
-    let (f, h) = (0..10)
+    let (f, h) = (0..40)
         .map(|s| juke_accuracy(skill, 70 + s, dist, period))
         .fold((0, 0), |a, x| (a.0 + x.0, a.1 + x.1));
     (h as f32 / f.max(1) as f32, f, h)
@@ -340,16 +340,21 @@ fn juke(skill: f32, dist: f32, period: f32) -> (f32, u32, u32) {
 
 #[test]
 fn juking_makes_bots_miss() {
-    let mut last = 0.0;
+    let mut rate = Vec::new();
     for skill in [0.1f32, 0.4, 0.7, 1.0] {
         let jukes = juke(skill, 20.0, 0.45).0;
         let still = juke(skill, 20.0, 0.0).0;
         println!("skill {skill}: juking {jukes:.3}, standing {still:.3}");
         // turning sharply is worth it at every level, most against the weaker bots
         assert!(jukes < still * 0.6, "skill {skill}: {jukes} vs {still}");
-        assert!(jukes >= last - 0.02, "better bots read jukes better");
-        last = jukes;
+        rate.push(jukes);
     }
+    // better bots read jukes better: easy < normal < hard and the veteran (those two
+    // alike: the veteran fires longer bursts, more of them into a turn)
+    assert!(
+        rate[0] < rate[1] && rate[1] < rate[2].min(rate[3]),
+        "{rate:?}"
+    );
     // a normal bot hits somebody turning sharply only now and then (under half of what it
     // hits standing still)
     assert!(juke(0.4, 20.0, 0.45).0 < 0.15);
