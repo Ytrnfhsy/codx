@@ -53,6 +53,27 @@ impl Default for TdmConfig {
     }
 }
 
+/// How long a player whose connection dropped (not one who left) keeps their place (s;
+/// 0: not at all): coming back with the same secret within it, they go on as they were.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReconnectConfig {
+    /// The battle royale: they stand where they were (and can be shot) meanwhile.
+    pub br: f32,
+    /// Team deathmatch and sabotage: they are off the field, their place in the team and
+    /// their score kept.
+    pub team: f32,
+}
+
+impl Default for ReconnectConfig {
+    fn default() -> Self {
+        ReconnectConfig {
+            br: 60.0,
+            team: 120.0,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BrConfig {
@@ -132,6 +153,8 @@ pub struct ServerConfig {
     pub sab: SabConfig,
     /// The battle royale has its own player limit and bots (it wants many more).
     pub br: BrConfig,
+    /// A dropped player's place, kept for their return.
+    pub reconnect: ReconnectConfig,
     pub friendly_fire: bool,
     pub auto_balance: bool,
     /// Fill the server with bots up to this many players.
@@ -225,6 +248,7 @@ impl Default for ServerConfig {
             tdm: TdmConfig::default(),
             sab: SabConfig::default(),
             br: BrConfig::default(),
+            reconnect: ReconnectConfig::default(),
             friendly_fire: false,
             auto_balance: true,
             postmatch_time: 20.0,
@@ -296,6 +320,13 @@ impl ServerConfig {
             .clamp(1.0, toon_shared::consts::MAX_HEALTH);
         self.bot_skill = self.bot_skill.clamp(0.0, 1.0);
         self.spawn_protection = self.spawn_protection.clamp(0.0, 30.0);
+        for v in [&mut self.reconnect.br, &mut self.reconnect.team] {
+            *v = if v.is_finite() {
+                v.clamp(0.0, 600.0)
+            } else {
+                60.0
+            };
+        }
         self.max_rewind = if self.max_rewind.is_finite() {
             self.max_rewind
                 .clamp(0.0, toon_shared::consts::REWIND_LIMIT)

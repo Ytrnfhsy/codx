@@ -69,10 +69,23 @@ impl BrStats {
         }
     }
 
+    /// The record kept under `old` is kept under `new` from now on (when there is none
+    /// under `new` yet: an installation moving to its secret).
+    pub fn rekey(&mut self, old: &str, new: &str) {
+        if old == new || self.by_name.contains_key(new) {
+            return;
+        }
+        if let Some(r) = self.by_name.remove(old) {
+            self.by_name.insert(new.to_string(), r);
+            self.save();
+        }
+    }
+
     /// A record kept under the name alone (before installations had numbers) goes into the
     /// record of the installation now playing under that name.
     fn claim_old(&mut self, key: &str, name: &str) {
-        if !key.starts_with('#') || name.starts_with('#') || key == name {
+        let keyed = |k: &str| k.starts_with('#') || k.starts_with('@');
+        if !keyed(key) || keyed(name) || key == name {
             return;
         }
         let Some(old) = self.by_name.remove(name) else {

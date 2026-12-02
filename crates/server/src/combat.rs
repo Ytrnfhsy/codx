@@ -103,8 +103,70 @@ const DOWNED_SHIELD_COS: f32 = 0.42;
 /// within: a stamp cannot reach for where a target was a moment longer (behind cover by
 /// now) than the lag accounts for.
 pub const SEEN_WINDOW: f64 = 0.05;
+/// How much later than it was fired a shot may count as having come (s): two resends of a
+/// lost datagram, and their spread.
+pub const LATE_MAX: f64 = 0.3;
+/// How much each input moves what we take our clock less the client's to be.
+const CLOCK_FOLLOW: f64 = 0.05;
+/// An input this far (s) from it: their clock was set again; start over from it.
+const CLOCK_JUMP: f64 = 1.0;
+/// A datagram found missing this long after a shot's moment (s) can have been the one
+/// that held it: the next one has to come first (and the server sees it at its tick).
+const MISSED_NEAR: f64 = 0.15;
 
 impl Game {
+    /// An input the client stamped `at` on its clock came now: how its clock goes with
+    /// ours is the mean of such lately, the time on the way as it usually is included (the
+    /// quickest would leave a shot that came late by the usual spread of the way up more
+    /// than its loss made it).
+    pub fn clock_sample(&mut self, id: u8, at: f64) {
+        let now = self.time;
+        let Some(p) = self.pm(id).filter(|_| at.is_finite()) else {
+            return;
+        };
+        let sample = now - at;
+        p.clock_off = Some(match p.clock_off {
+            Some(o) if (sample - o).abs() < CLOCK_JUMP => o + (sample - o) * CLOCK_FOLLOW,
+            _ => sample,
+        });
+    }
+
+    /// A datagram from `id` was found missing just now (a later one came first).
+    pub fn datagram_missed(&mut self, id: u8) {
+        let now = self.time;
+        if let Some(p) = self.pm(id) {
+            p.missed.push_back(now);
+            while p.missed.front().is_some_and(|t| *t < now - 1.0) {
+                p.missed.pop_front();
+            }
+        }
+    }
+
+    /// How much later than it could have, a shot fired at `at` on the client's clock came
+    /// (s, `LATE_MAX` at most). Only when a datagram of theirs went missing about then:
+    /// otherwise it came as quickly as it could, and a client could claim any shot of its
+    /// own was late to reach further back.
+    pub fn shot_late(&self, id: u8, at: f64) -> f64 {
+        let Some((p, off)) = self
+            .p(id)
+            .and_then(|p| Some((p, p.clock_off?)))
+            .filter(|_| at.is_finite())
+        else {
+            return 0.0;
+        };
+        // when it would have come, as quickly as the others
+        let due = at + off;
+        let late = self.time - due;
+        let lost = p
+            .missed
+            .iter()
+            .any(|&t| t >= due - TICK_DT as f64 && t <= due + MISSED_NEAR);
+        if lost {
+            late.clamp(0.0, LATE_MAX)
+        } else {
+            0.0
+        }
+    }
     fn combat_allowed(&self) -> bool {
         matches!(self.state, MatchState::Warmup | MatchState::Playing)
     }
@@ -208,9 +270,9 @@ impl Game {
     }
 
     /// A shot from a client that showed the world at tick `seen` (fractional) when it
-    /// fired: hit checks rewind to then, within `SEEN_WINDOW` of what its ping and
-    /// interpolation explain, the server's `max_rewind` at most. Without it, by the ping
-    /// and the interpolation.
+    /// fired, and came `late` (s, `shot_late`): hit checks rewind to then, within
+    /// `SEEN_WINDOW` of what its ping and interpolation explain (and the lateness), the
+    /// server's `max_rewind` at most. Without it, by the ping and the interpolation.
     pub fn fire_seen(
         &mut self,
         id: u8,
@@ -218,7 +280,7 @@ impl Game {
         origin: Vec3,
         dirs: &[Vec3],
         draw: f32,
-        seen: Option<f64>,
+        seen: Option<(f64, f64)>,
     ) {
         if !self.combat_allowed() {
             return;
@@ -312,9 +374,12 @@ impl Game {
             (def.hip_spread.max(def.ads_spread) * 2.0 + def.move_spread + 12.0).to_radians();
         let max = self.cfg.max_rewind;
         let lag = bot_target_lag.unwrap_or_else(|| p.rewind(max));
-        let rewind = match seen.filter(|t| t.is_finite() && !p.is_bot()) {
-            Some(t) => ((self.tick as f64 - t) * TICK_DT as f64)
-                .clamp((lag - SEEN_WINDOW).max(0.0), lag + SEEN_WINDOW)
+        let rewind = match seen.filter(|(t, l)| t.is_finite() && l.is_finite() && !p.is_bot()) {
+            Some((t, late)) => ((self.tick as f64 - t) * TICK_DT as f64)
+                .clamp(
+                    (lag + late - SEEN_WINDOW).max(0.0),
+                    lag + late + SEEN_WINDOW,
+                )
                 .min(max as f64),
             None => lag,
         };

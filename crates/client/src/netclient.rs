@@ -16,6 +16,8 @@ pub struct NetClient {
     started: Instant,
     /// (Testing, `--net-lag` and the rest) the network made bad on purpose, both ways.
     pub link: Option<Link>,
+    /// The name and password we came with (to come again on a new connection).
+    hello: (String, String),
 }
 
 /// (Testing) how bad to make the network: set from the command line before connecting.
@@ -36,7 +38,9 @@ pub fn resolve(addr: &str) -> Result<SocketAddr, String> {
         .ok_or_else(|| toon_shared::tr!("Не вдалося знайти «{a}»", "Could not find \"{a}\""))
 }
 
-/// This installation's own number (from the settings), sent when connecting.
+/// This installation's secret (from the settings), sent when connecting.
+pub static PLAYER_SECRET: std::sync::OnceLock<[u8; 16]> = std::sync::OnceLock::new();
+/// This installation's old number (from the settings; 0: none), sent when connecting.
 pub static PLAYER_KEY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// The squad we come with from the main lobby (0 = on our own): told to the server.
 pub static PARTY_TAG: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -64,6 +68,7 @@ impl NetClient {
                 .get()
                 .filter(|i| i.active())
                 .map(|i| Link::new(*i, true, 1)),
+            hello: (name.to_string(), password.to_string()),
         };
         c.chan.send_reliable(&C2S::Lang(toon_shared::lang::get()));
         c.chan.send_reliable(&C2S::Hello {
@@ -72,9 +77,16 @@ impl NetClient {
             version: PROTOCOL_VERSION,
             game: GAME_VERSION.to_string(),
             key: PLAYER_KEY.load(std::sync::atomic::Ordering::Relaxed),
+            secret: PLAYER_SECRET.get().copied().unwrap_or([0; 16]),
         });
         c.flush();
         Ok(c)
+    }
+
+    /// The same server again on a new connection (a new socket: the old one's network may
+    /// be gone), as the same player.
+    pub fn again(&self) -> Result<NetClient, String> {
+        NetClient::connect(&self.server.to_string(), &self.hello.0, &self.hello.1)
     }
 
     pub fn send(&mut self, m: C2S) {
@@ -109,6 +121,12 @@ impl NetClient {
                 let _ = self.sock.send_to(&d, self.server);
             }
         }
+    }
+
+    /// The share of the server's datagrams lost on the way here since the last call (None:
+    /// too few due yet to tell).
+    pub fn down_loss(&mut self) -> Option<f32> {
+        self.chan.loss.take(15)
     }
 
     /// Bytes sent and received since connecting, and over how many seconds.
@@ -330,5 +348,88 @@ impl Browser {
                 from: Some(from),
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use toon_shared::Team;
+
+    fn talk(net: &mut NetClient, secs: f32) -> Vec<S2C> {
+        let mut got = Vec::new();
+        let t = Instant::now();
+        while t.elapsed().as_secs_f32() < secs {
+            net.flush();
+            got.extend(net.poll());
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        got
+    }
+
+    fn welcomed(got: &[S2C]) -> Option<u8> {
+        got.iter().find_map(|m| match m {
+            S2C::Welcome { id, .. } => Some(*id),
+            _ => None,
+        })
+    }
+
+    /// A game whose server went silent comes again on a new connection (`again`) as the
+    /// same player; while one plays, another with the secret is told so, in words the game
+    /// knows to try again on.
+    #[test]
+    fn a_new_connection_comes_back_as_the_same_player() {
+        let _ = PLAYER_SECRET.set([0x51; 16]);
+        let port = 28050 + (std::process::id() % 40) as u16;
+        let cfg = toon_server::config::ServerConfig {
+            ready_check: false,
+            port,
+            http_enabled: false,
+            bots: 2,
+            min_players: 1,
+            data_dir: std::env::temp_dir()
+                .join("tw-client-rejoin")
+                .to_string_lossy()
+                .into(),
+            ..Default::default()
+        };
+        let mut server = toon_server::start(cfg, None).expect("server starts");
+        let addr = format!("127.0.0.1:{port}");
+        let mut first = NetClient::connect(&addr, "Повернення", "").unwrap();
+        first.send(C2S::JoinTeam(Some(Team::Axis)));
+        let got = talk(&mut first, 1.5);
+        let id = welcomed(&got).expect("welcomed");
+        let kept = got
+            .iter()
+            .find_map(|m| match m {
+                S2C::Welcome { settings, .. } => Some(settings.reconnect),
+                _ => None,
+            })
+            .unwrap();
+        assert!(kept > 0.0, "the server says it keeps a place");
+        // the network went away for a while
+        std::thread::sleep(Duration::from_millis(3500));
+        let mut second = first.again().unwrap();
+        let got = talk(&mut second, 1.5);
+        assert_eq!(welcomed(&got), Some(id), "the same player");
+        assert!(got.iter().any(|m| matches!(m, S2C::TeamSet(Team::Axis))));
+        // a third while the second plays
+        let mut third = second.again().unwrap();
+        let mut why = None;
+        let t = Instant::now();
+        while why.is_none() && t.elapsed() < Duration::from_secs(2) {
+            second.flush();
+            let _ = second.poll();
+            third.flush();
+            why = third.poll().into_iter().find_map(|m| match m {
+                S2C::Reject(r) => Some(r),
+                _ => None,
+            });
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        let why = why.expect("turned away");
+        assert!(crate::game::playing_elsewhere(&why), "{why}");
+        server.shutdown();
     }
 }

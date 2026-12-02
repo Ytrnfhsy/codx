@@ -9,6 +9,7 @@ impl GameClient {
         self.sync_settings(settings);
         self.watch_allies(audio);
         self.now = crate::clock::now();
+        self.netq.frame(self.now, dt);
         // while a replay plays, the live game is silent
         self.hud_hp = if self.me.hp < self.hud_hp {
             (self.hud_hp - dt * 45.0).max(self.me.hp)
@@ -188,6 +189,22 @@ impl GameClient {
         for m in self.net.poll() {
             self.handle_msg(m, &mut audio_opt);
         }
+        // the network's figures: the share lost on the way down taken each second
+        if self.now >= self.netq.next_take {
+            self.netq.next_take = self.now + 1.0;
+            if let Some(l) = self.net.down_loss() {
+                self.netq.down_loss(self.now, l);
+            }
+        }
+        let ping = self
+            .scoreboard
+            .iter()
+            .find(|r| r.id == self.my_id)
+            .map_or(0.0, |r| r.ping as f32 / 1000.0);
+        // (a made-up clock, `--fixed-clock`, says nothing of how snapshots come)
+        if !crate::clock::is_fixed() {
+            self.net_now = self.netq.figures(self.now, ping, self.interp);
+        }
         if let Some(a) = audio {
             a.tick();
         }
@@ -247,15 +264,7 @@ impl GameClient {
             .retain(|(_, r)| r.age < crate::ragdoll::LIFETIME);
         self.blows.retain(|_, b| now - b.1 < 3.0);
         self.explosions.retain(|e| now - e.1 < 2.0);
-        if self.net_silence() > NET_GIVE_UP {
-            self.leave = Some(
-                toon_shared::lang::t(
-                    "З'єднання з сервером втрачено",
-                    "Lost connection to the server",
-                )
-                .into(),
-            );
-        }
+        self.try_rejoin();
     }
 
     /// The big map's marker: put down and taken away with the mouse, gone once reached.
@@ -1129,6 +1138,7 @@ impl GameClient {
                 flags: f,
                 slot: self.slot,
                 interp_ms: (self.interp * 1000.0).round() as u16,
+                at: crate::clock::now(),
             }));
             self.net.flush();
         }

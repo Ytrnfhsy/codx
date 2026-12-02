@@ -330,7 +330,7 @@ impl Link {
                     }
                     Some(S2C::Melee { .. }) => tally.count("melee swings", 1, lost),
                     Some(S2C::Scoreboard(_)) => tally.count("scoreboards", 1, lost),
-                    Some(S2C::Ping(_)) => tally.count("pings", 1, lost),
+                    Some(S2C::Ping { .. }) => tally.count("pings", 1, lost),
                     _ => tally.count("other", 1, lost),
                 }
             }
@@ -457,6 +457,7 @@ mod tests {
                 flags: 0,
                 slot: 0,
                 interp_ms: 100,
+                at: f64::NAN,
             }));
             let d = client.build_packet(t);
             link.send(t, d);

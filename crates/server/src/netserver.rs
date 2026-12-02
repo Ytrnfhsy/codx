@@ -16,11 +16,15 @@ use toon_shared::consts::*;
 use toon_shared::net::Channel;
 use toon_shared::netsim::{Impair, Link};
 use toon_shared::prof;
-use toon_shared::protocol::{C2S, S2C};
+use toon_shared::protocol::{Farewell, C2S, S2C};
 
 /// (Testing, `--net-lag` and the rest) the network to every client made bad on purpose,
 /// both ways: set before the server starts.
 pub static IMPAIR: std::sync::OnceLock<Impair> = std::sync::OnceLock::new();
+
+/// A player silent this long gives their place up to a new connection with their secret
+/// (their game crashed, or lost its way).
+const TAKEOVER: f64 = 3.0;
 
 /// A silent client is dropped after this long (its game waits as long for us).
 const TIMEOUT: f64 = 30.0;
@@ -199,6 +203,9 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
     let impair = IMPAIR.get().copied().filter(Impair::active);
     let mut links: HashMap<SocketAddr, Link> = HashMap::new();
     let mut next_net_report = 30.0;
+    // when each player was last heard from, and players taken over by a new connection
+    let mut heard: HashMap<u8, f64> = HashMap::new();
+    let mut taken_over: Vec<(u8, SocketAddr)> = Vec::new();
 
     while !stop.load(Ordering::Relaxed) {
         let now = start.elapsed().as_secs_f64();
@@ -276,6 +283,13 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
                 continue;
             };
             conn.last_recv = now;
+            if let Some(id) = conn.id {
+                heard.insert(id, now);
+                // (a lost datagram may have held a shot: `Game::shot_late`)
+                if conn.chan.loss.take_missed() > 0 {
+                    game.datagram_missed(id);
+                }
+            }
             for m in msgs {
                 match (conn.id, m) {
                     (
@@ -286,22 +300,64 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
                             version,
                             game: client_game,
                             key,
+                            secret,
                         },
                     ) => {
                         if conn.closing.is_some() {
                             continue;
                         }
-                        match game.connect_as(
-                            addr,
-                            &name,
-                            &password,
-                            version,
-                            &client_game,
-                            conn.lang,
-                        ) {
+                        let ident = crate::game::identity(secret).unwrap_or_default();
+                        // somebody here as this identity already: a game that crashed or
+                        // lost its way (silent a while) gives its place up to this one;
+                        // a live one (another window, another computer) keeps it
+                        if let Some(live) = game.present_as(&ident) {
+                            if now - heard.get(&live).copied().unwrap_or(0.0) > TAKEOVER {
+                                taken_over.push((live, addr));
+                                game.drop_player(live);
+                            } else {
+                                let reason = toon_shared::lang::with(conn.lang, || {
+                                    toon_shared::lang::t(
+                                        "Ти вже в грі на цьому сервері (з іншого вікна чи комп'ютера)",
+                                        "You are already playing on this server (from another window or computer)",
+                                    )
+                                    .to_string()
+                                });
+                                conn.chan.send_reliable(&S2C::Reject(reason));
+                                conn.closing = Some(now + 1.0);
+                                continue;
+                            }
+                        }
+                        // coming back to a place kept for them
+                        let back = game.held_for(&ident).map(|id| {
+                            (
+                                id,
+                                game.reattach(
+                                    id,
+                                    addr,
+                                    &password,
+                                    version,
+                                    &client_game,
+                                    conn.lang,
+                                ),
+                            )
+                        });
+                        let joined = match back {
+                            Some((id, r)) => r.map(|_| id),
+                            None => game
+                                .connect_as(
+                                    addr,
+                                    &name,
+                                    &password,
+                                    version,
+                                    &client_game,
+                                    conn.lang,
+                                )
+                                .inspect(|&id| game.set_identity(id, key, secret)),
+                        };
+                        match joined {
                             Ok(id) => {
                                 conn.id = Some(id);
-                                game.set_key(id, key);
+                                heard.insert(id, now);
                             }
                             Err(reason) => {
                                 println!("[net] відмова {addr}: {reason}");
@@ -318,13 +374,7 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
                         // properly. Unreliably: its reliable stream is long past
                         // where this fresh channel starts
                         if conn.closing.is_none() {
-                            let text = toon_shared::lang::with(conn.lang, || {
-                                toon_shared::lang::t(
-                                    "З'єднання з сервером обірвалося — підключись знову",
-                                    "The connection to the server was lost — join again",
-                                )
-                            });
-                            conn.chan.send_unreliable(&S2C::Reject(text.into()));
+                            conn.chan.send_unreliable(&S2C::Bye(Farewell::Lost));
                             conn.closing = Some(now + 1.0);
                         }
                     }
@@ -385,9 +435,14 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
         game.tick(TICK_DT);
 
         // ---- kicks
-        for (id, reason) in std::mem::take(&mut game.kicked) {
+        for (id, bye) in std::mem::take(&mut game.kicked) {
+            let reason = match &bye {
+                Farewell::Banned(r) => format!("заблоковано адміністратором: {r}"),
+                Farewell::Kicked(r) => format!("вигнано адміністратором: {r}"),
+                _ => String::new(),
+            };
             if let Some(c) = conns.values_mut().find(|c| c.id == Some(id)) {
-                c.chan.send_reliable(&S2C::Reject(reason.clone()));
+                c.chan.send_reliable(&S2C::Bye(bye));
                 c.id = None;
                 c.closing = Some(now + 0.6);
             }
@@ -415,6 +470,15 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
             }
         }
         drop(route);
+        // what share of each one's datagrams went missing on the way here (told with
+        // the pings)
+        for c in conns.values_mut() {
+            if let (Some(id), Some(loss)) = (c.id, c.chan.loss.take(30)) {
+                if let Some(p) = game.pm(id) {
+                    p.up_loss = loss;
+                }
+            }
+        }
         let snapshots = prof::scope("net: snapshots");
         game.number_shots();
         for c in conns.values_mut() {
@@ -477,6 +541,16 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
         }
         prof::frame_end();
 
+        // connections whose player came back on another: no longer theirs
+        for (id, new) in taken_over.drain(..) {
+            for (a, c) in conns.iter_mut() {
+                if c.id == Some(id) && *a != new {
+                    c.id = None;
+                    c.closing = Some(now);
+                }
+            }
+        }
+
         // ---- timeouts / closing
         let mut dead = Vec::new();
         for (addr, c) in conns.iter() {
@@ -488,7 +562,12 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
             links.remove(&addr);
             if let Some(c) = conns.remove(&addr) {
                 if let Some(id) = c.id {
-                    game.remove_player(id, Some("втрачено з'єднання"));
+                    // silent too long: their place is kept a while; sent away: gone
+                    if c.closing.is_some() {
+                        game.remove_player(id, Some("втрачено з'єднання"));
+                    } else {
+                        game.drop_player(id);
+                    }
                 }
             }
         }
@@ -505,10 +584,7 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
 
     // shutting down: tell everyone
     for c in conns.values_mut() {
-        let text = toon_shared::lang::with(c.lang, || {
-            toon_shared::lang::t("Сервер вимкнено", "The server shut down")
-        });
-        c.chan.send_reliable(&S2C::Reject(text.into()));
+        c.chan.send_reliable(&S2C::Bye(Farewell::Shutdown));
     }
     for _ in 0..3 {
         for (addr, c) in conns.iter_mut() {

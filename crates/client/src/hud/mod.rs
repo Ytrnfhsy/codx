@@ -8,6 +8,7 @@ mod crosshair;
 mod killfeed;
 mod markers;
 mod minimap;
+mod netsign;
 mod scope;
 pub use scope::smooth_hold;
 mod scoreboard;
@@ -36,8 +37,11 @@ use toon_shared::tr;
 use toon_shared::weapons::{Cause, Killstreak, WeaponId};
 use toon_shared::{look_dir, wrap_angle, yaw_of, Mode, Team};
 
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum HudAction {
     Leave,
+    /// (Battle royale, out of the round) leave and look for a new match at once.
+    PlayAgain,
 }
 
 fn fmt_time(t: f32) -> String {
@@ -91,11 +95,9 @@ impl GameClient {
             return self.draw_overlay(ui, settings);
         }
 
-        if self.net_lost() {
+        if self.net_lost() || self.rejoin.forced {
             let (w, h) = (screen_width(), screen_height());
-            let left = (crate::game::NET_GIVE_UP - self.net_silence())
-                .max(0.0)
-                .ceil();
+            let left = self.rejoin_left().ceil();
             draw_rectangle(0.0, h * 0.6, w, 74.0, Color::new(0.0, 0.0, 0.0, 0.6));
             ui.centered(
                 t(
@@ -107,14 +109,18 @@ impl GameClient {
                 28,
                 BAD,
             );
-            let more = format!(
-                "{} {left:.0} {}",
-                t(
-                    "Чекаємо на з'єднання… ще",
-                    "Waiting for the connection… another"
-                ),
-                t("с, потім — головне меню", "s, then the main menu")
-            );
+            let more = if self.rejoin.tries == 0 {
+                tr!(
+                    "Чекаємо на з'єднання… ще {left:.0} с, потім — головне меню",
+                    "Waiting for the connection… another {left:.0} s, then the main menu"
+                )
+            } else {
+                tr!(
+                    "Перепідключаємося (спроба {}) — місце в матчі тримається ще {left:.0} с",
+                    "Reconnecting (try {}) — your place in the match is kept another {left:.0} s",
+                    self.rejoin.tries
+                )
+            };
             ui.centered(&more, w / 2.0, h * 0.6 + 58.0, 16, TEXT);
         }
         if self.scoped() && self.alive {
@@ -234,6 +240,9 @@ impl GameClient {
             let _p = prof::scope("  hud: squad, knocked out");
             self.draw_squad_panel(ui);
             self.draw_br_out(ui);
+        }
+        if self.can_play_again() && self.chat_input.is_none() && is_key_pressed(KeyCode::Enter) {
+            return Some(HudAction::PlayAgain);
         }
         if self.alive && self.body.swimming(&self.world) {
             let (w, h) = (screen_width(), screen_height());
@@ -724,6 +733,11 @@ impl GameClient {
                 BAD
             };
             ui.shadowed(&ping_s, bx + 10.0 + fw, 27.0, 16, ping_c);
+        }
+        // a bad network (not a lost one: that has its own words)
+        if self.net_now.bad() && !self.net_lost() {
+            let y = if settings.show_fps { 42.0 } else { 6.0 };
+            self.draw_net_sign(ui, w / 2.0, y);
         }
 
         // match end / scoreboard

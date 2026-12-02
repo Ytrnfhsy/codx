@@ -57,7 +57,9 @@ Modes:
   "Leave"; a big "READY" at the bottom (the match starts as soon as everybody is ready, with no
   countdown). Drag your character with the mouse to turn it round, the wheel brings it closer.
   In the middle of a match the `Esc` menu has "Back to the lobby": you are out of the round (your
-  things stay in a box) and wait in the lobby for the next match. Players who picked no squad fill the incomplete ones in
+  things stay in a box) and wait in the lobby for the next match. Once out (or when the round is
+  over), `Enter` or "Play again" in the `Esc` menu goes back to the main lobby and looks for a
+  new match at once (a squad's leader looks, the others get ready). Players who picked no squad fill the incomplete ones in
   the order they joined, then bots. Squadmates do not hurt each other, see each other's
   markers, their marks on the map, the squad panel on the left with their health and
   each other on the minimap, and team chat (`Y`) reaches the squad only. A deadly hit while
@@ -766,6 +768,7 @@ An example: [`server.example.json`](../server.example.json). The main fields:
 | `bots`, `bot_skill` | fill with bots up to N players; difficulty 0..1 (0.1 easy, 0.4 normal, 0.7 hard, 1 veteran) |
 | `spawn_protection` | seconds of invulnerability after respawning (0 = off) |
 | `max_rewind` | how many seconds lag compensation rewinds hits at most (0.4 by default; 0-1). A trade-off: more, and players with a high ping need not lead a moving target, but those they shoot die "behind cover already" more often; less, the other way round. 0.4 s covers a ping of ~250 ms and ~150 ms of interpolation |
+| `reconnect` | how many seconds to keep the place of a player whose connection dropped (not one who left): `{"br": 60, "team": 120}` (0-600; 0: keep nothing). In TDM and Sabotage the player leaves the field while their team, scoreboard row and score wait for them (they drop the bomb); in a battle royale, only while the round runs and they are alive, they stand where they were and can be shot. Back with the same player key (see "What records are kept under"), they go on as they were; not in time, in a team mode they are removed, in a battle royale they are out. If a game with that key is still on the server, a new connection is turned away ("already in the game"); if it has been silent over 3 s, the new one takes its place |
 | `postmatch_time` | seconds between matches: the final killcam, the results and the best moments (5–90, 20 by default) |
 | `min_players` | how many players a match needs to start (until then, warm-up) |
 | `ready_check`, `ready_timeout` | wait for everybody's "Ready", but not for ever: once somebody is ready the rest get `ready_timeout` seconds (30), and with nobody ready twice as long (0: wait for everyone); the battle royale lobby has no countdown and waits until everybody is ready |
@@ -801,6 +804,32 @@ The leaderboards (top 10: kills, wins, longest kill, K/D after 5 matches, damage
 shown in the game (Esc → "Leaderboards", with your own place) and on the server's public page
 (`http://<server>:<port>/`, JSON at `/api/top`). A new longest-kill record and a new leader are
 announced in the chat with a ★.
+
+**What records are kept under.** Each installation of the game makes itself a secret once,
+128 random bits from the system's secure source (`player_secret` in `settings.json`), and sends
+it to the server on joining. The server keeps and shows it nowhere: the records,
+`players.json`, the admin panel and the log see only `@` and the start of its SHA-256, which the
+secret cannot be got back from. Older installations still send their old 64-bit number: the
+server moves what it kept under it to the new identity once. **The secret goes in the join
+message as plain text over UDP**: on somebody else's network (an open Wi-Fi) it could in
+principle be overheard and used to join under your records. So do not use it anywhere but the
+game and do not post your `settings.json`; to get a new one, delete the `player_secret` line (the
+records on servers stay under the old one).
+
+**If the connection drops.** The game tries to connect again by itself, 1, 2, 4, 8, 8... s
+apart, and says how much longer the server keeps your place (the half minute it waits for a
+silent connection plus `reconnect` from its settings). Back in time, you go on as you were: the
+same team and score, in a battle royale the same spot and gear. If the game closed (crashed, a
+power cut), the main menu has a **Back to the match** button while the place is kept. A server
+of your own (Host a server) closes with the game, so there is nothing to go back to. When a game ends not by your choice, the menu says why (the connection was lost, an admin
+kicked you, with the reason, banned you or shut the server down) and, where it makes sense,
+offers to join again.
+
+**Network quality.** Under the scoreboard (Tab): your network over the last 5 s: ping, the share
+of packets lost from the server (↓) and to it (↑, counted by the server and told with its
+ping), jitter (how unevenly snapshots come) and how far behind other players are shown. When
+something is past its mark (a ping over 150 ms, over 2% lost either way, or jitter over 30 ms),
+a red "Bad network" sign at the top says what is worst.
 
 ### Docker
 
@@ -1067,9 +1096,11 @@ crates/
   showed (in ticks), and players' positions are rewound to it, within ±50 ms of what the
   client's ping and interpolation delay explain (the lag's spread), and `max_rewind` at most
   (0.4 s by default; a 30-tick-a-second history). A stamp moved further back, to reach a target
-  that has run into cover since, is moved back into that window. The price: a shot whose
-  datagram was lost and went again (+120 ms) is rewound to the window's edge and may miss a
-  running target. Picking up a knocked-down player
+  that has run into cover since, is moved back into that window. A shot whose datagram was
+  lost and went again (+120 ms) also carries the client's clock: if the server did miss a
+  datagram of the player's then, the window moves by that lateness (0.3 s at most, and
+  within `max_rewind`). With no datagram missing the lateness is not believed, so a stamp
+  cannot be moved back that way. Picking up a knocked-down player
   is measured the same way, to where the client shows them.
 * Network: UDP, its own light reliable channel (ack + resend) for events and unreliable snapshots
   at 30 Hz; other players are interpolated with a delay that follows the network: as long as

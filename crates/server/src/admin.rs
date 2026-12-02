@@ -4,7 +4,7 @@ use crate::game::Game;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use toon_shared::map::MapId;
-use toon_shared::protocol::S2C;
+use toon_shared::protocol::{Farewell, S2C};
 use toon_shared::tr;
 use toon_shared::tuning::{
     BotLevel, FieldInfo, GrenadeTuning, MoveTuning, StreakTuning, Tuning, WeaponStats,
@@ -600,14 +600,11 @@ pub fn exec_as(g: &mut Game, caller: Option<u8>, line: &str) -> String {
             } else {
                 g.kicked.push((
                     id,
-                    format!(
-                        "{} адміністратором: {reason}",
-                        if cmd == "ban" {
-                            "Заблоковано"
-                        } else {
-                            "Вигнано"
-                        }
-                    ),
+                    if cmd == "ban" {
+                        Farewell::Banned(reason.clone())
+                    } else {
+                        Farewell::Kicked(reason.clone())
+                    },
                 ));
             }
             let msg = format!(
@@ -691,8 +688,7 @@ pub fn exec_as(g: &mut Game, caller: Option<u8>, line: &str) -> String {
                 .map(|p| p.id)
                 .collect();
             for id in here {
-                g.kicked
-                    .push((id, format!("Заблоковано адміністратором: {reason}")));
+                g.kicked.push((id, Farewell::Banned(reason.clone())));
             }
             let msg = format!("{ip} ({name}) заблоковано: {reason}");
             g.logf(msg.clone());

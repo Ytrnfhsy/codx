@@ -3,17 +3,44 @@
 use super::*;
 
 impl Game {
-    /// A real player's installation number, as its client gave it.
-    pub fn set_key(&mut self, id: u8, key: u64) {
+    /// Who a real player is, from what their client gave: records are kept under the
+    /// SHA-256 of its secret (`identity`); those kept under its old 64-bit number (`legacy`,
+    /// from before secrets) move there the first time.
+    pub fn set_identity(&mut self, id: u8, legacy: u64, secret: [u8; 16]) {
+        let ident = identity(secret)
+            .or_else(|| (legacy != 0).then(|| format!("#{legacy:016x}")))
+            .unwrap_or_default();
         if let Some(p) = self.pm(id) {
-            p.key = key;
+            p.ident = ident.clone();
         }
-        // (the visit starts here: the key is what it is kept under)
+        if legacy != 0 && ident.starts_with('@') {
+            let old = format!("#{legacy:016x}");
+            self.registry.rekey(&old, &ident);
+            self.br_stats.rekey(&old, &ident);
+        }
+        // (the visit starts here: the identity is what it is kept under)
         if let Some(p) = self.p(id).filter(|p| !p.is_bot()) {
             let (k, name, ip) = (p.stats_key(), p.name.clone(), p.ip.clone());
             self.registry.join(&k, &name, &ip);
         }
     }
+}
+
+/// What records are kept under for a secret: "@" and the first 16 bytes of its SHA-256,
+/// in hex (None: no secret). One way: nobody can get the secret back from it.
+pub fn identity(secret: [u8; 16]) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    if secret == [0; 16] {
+        return None;
+    }
+    let h = Sha256::digest(secret);
+    Some(format!(
+        "@{}",
+        h[..16]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    ))
 }
 
 impl Game {
@@ -78,14 +105,15 @@ impl Game {
         Ok(id)
     }
 
-    fn admit(
-        &mut self,
+    /// What every entry is checked for, a return too: the same protocol (and game, where
+    /// the server asks for it), no ban, the password.
+    fn entry_checks(
+        &self,
         addr: SocketAddr,
-        name: &str,
         password: &str,
         version: u16,
         game: &str,
-    ) -> Result<u8, String> {
+    ) -> Result<(), String> {
         if version != PROTOCOL_VERSION || (self.cfg.require_same_version && game != GAME_VERSION) {
             if crate::update::newer(game, GAME_VERSION) {
                 return Err(tr!(
@@ -111,6 +139,19 @@ impl Game {
         if !self.cfg.password.is_empty() && password != self.cfg.password {
             return Err(t("Невірний пароль сервера", "Wrong server password").into());
         }
+        Ok(())
+    }
+
+    fn admit(
+        &mut self,
+        addr: SocketAddr,
+        name: &str,
+        password: &str,
+        version: u16,
+        game: &str,
+    ) -> Result<u8, String> {
+        self.entry_checks(addr, password, version, game)?;
+        let ip = addr.ip().to_string();
         if self.humans() >= self.max_players() {
             return Err(t("Сервер заповнений", "The server is full").into());
         }
@@ -165,6 +206,123 @@ impl Game {
             text: tr!("{name} приєднався до гри", "{name} joined the game"),
             team_only: false,
         });
+    }
+
+    /// A real player's connection dropped (they did not leave): their place is kept
+    /// (`ReconnectConfig`) where there is one to keep: in a team mode they go off the field,
+    /// their team and score kept; in a battle royale round they stand where they were. Else
+    /// they are removed.
+    pub fn drop_player(&mut self, id: u8) {
+        let Some(p) = self.p(id) else { return };
+        let hold = match self.mode {
+            Mode::Br if self.br.running && p.alive => self.cfg.reconnect.br,
+            Mode::Br => 0.0,
+            Mode::Tdm | Mode::Sab => self.cfg.reconnect.team,
+        };
+        if p.is_bot() || p.ident.is_empty() || hold <= 0.0 || p.away_until.is_some() {
+            self.remove_player(id, Some("втрачено з'єднання"));
+            return;
+        }
+        let name = p.name.clone();
+        if self.mode != Mode::Br {
+            self.drop_bomb_if_carrier(id);
+            if let Some(p) = self.pm(id) {
+                p.alive = false;
+                p.hold = None;
+            }
+        }
+        let until = self.time + hold as f64;
+        if let Some(p) = self.pm(id) {
+            p.away_until = Some(until);
+            p.addr = None;
+            p.lying.clear();
+        }
+        self.logf(format!(
+            "~ {name}: втрачено з'єднання, місце тримається {hold:.0} с"
+        ));
+        self.say(Dest::All, || S2C::Chat {
+            from: String::new(),
+            team: Team::Spectator,
+            text: tr!(
+                "{name} втратив зв'язок — чекаємо {hold:.0} с",
+                "{name} lost the connection — waiting {hold:.0} s"
+            ),
+            team_only: false,
+        });
+    }
+
+    /// The held player (a dropped connection, still within its time) whose records go
+    /// under `ident`.
+    pub fn held_for(&self, ident: &str) -> Option<u8> {
+        self.players
+            .iter()
+            .flatten()
+            .find(|p| p.away_until.is_some() && !ident.is_empty() && p.ident == ident)
+            .map(|p| p.id)
+    }
+
+    /// A player with this identity who is here now, connected (not held).
+    pub fn present_as(&self, ident: &str) -> Option<u8> {
+        self.players
+            .iter()
+            .flatten()
+            .find(|p| {
+                !p.is_bot() && p.away_until.is_none() && !ident.is_empty() && p.ident == ident
+            })
+            .map(|p| p.id)
+    }
+
+    /// A held player comes back on a new connection, through the same checks as anyone
+    /// coming in: they go on as they were (in a battle royale round where they stand, with
+    /// what they carry; in a team mode back to their team and score, spawning as usual).
+    pub fn reattach(
+        &mut self,
+        id: u8,
+        addr: SocketAddr,
+        password: &str,
+        version: u16,
+        game: &str,
+        lang: Lang,
+    ) -> Result<(), String> {
+        toon_shared::lang::with(lang, || self.entry_checks(addr, password, version, game))?;
+        let Some(p) = self.pm(id) else {
+            return Err("gone".into());
+        };
+        p.away_until = None;
+        p.lang = lang;
+        p.new_connection(addr, random_u64());
+        p.respawn_at = 0.0;
+        let (name, team, alive) = (p.name.clone(), p.team, p.alive);
+        let spawned = S2C::Spawned {
+            pos: p.body.pos.to_array(),
+            yaw: p.yaw,
+            life: p.life,
+            loadout: p.loadout,
+        };
+        self.logf(format!("+ {name} повернувся (#{id})"));
+        self.welcome(id);
+        self.send(id, S2C::TeamSet(team));
+        if alive {
+            self.send(id, spawned);
+        }
+        Ok(())
+    }
+
+    /// Held players whose time ran out leave for good (in a battle royale round: out).
+    pub fn expire_held(&mut self) {
+        let gone: Vec<u8> = self
+            .players
+            .iter()
+            .flatten()
+            .filter(|p| p.away_until.is_some_and(|t| self.time >= t))
+            .map(|p| p.id)
+            .collect();
+        for id in gone {
+            if let Some(p) = self.pm(id) {
+                p.away_until = None;
+            }
+            self.remove_player(id, Some("не повернувся"));
+        }
     }
 
     pub fn remove_player(&mut self, id: u8, reason: Option<&str>) {

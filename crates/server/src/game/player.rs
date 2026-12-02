@@ -52,6 +52,13 @@ pub struct Player {
     pub respawn_at: f64,
     pub life: u16,
     pub ping: f32,
+    /// How the client's clock goes with ours: our time less theirs as their inputs come
+    /// (`Game::clock_sample`).
+    pub clock_off: Option<f64>,
+    /// When we found a datagram from them missing (our time), the last second.
+    pub missed: VecDeque<f64>,
+    /// The share of their datagrams that went missing on the way here lately (0..1).
+    pub up_loss: f32,
     /// How far in the past their client shows other players (s, `MAX_INTERP` at most).
     pub interp: f32,
     /// Pressed «Ready» (the match waits for everybody).
@@ -97,8 +104,11 @@ pub struct Player {
     /// This connection's number for admin command proofs, and the last command's count.
     pub nonce: u64,
     pub rcon_seq: u32,
-    /// The installation's own number (0: none): records are kept under it.
-    pub key: u64,
+    /// What this installation's records are kept under: "@" and the start of the
+    /// SHA-256 of its secret (`identity`), empty for none. The secret itself is never kept.
+    pub ident: String,
+    /// Their connection dropped: their place is kept until then (`Game::drop_player`).
+    pub away_until: Option<f64>,
     pub progress: f32,
     pub joined_at: f64,
     pub chat_budget: f32,
@@ -216,6 +226,26 @@ impl Player {
         self.br_refresh_reserve();
     }
 
+    /// A new connection (a game come back, maybe a new process): everything that belongs
+    /// to the connection starts again as for anyone coming in (input numbers, the clock,
+    /// ping and interpolation, loss, administration); what the player has in the game
+    /// stays.
+    pub fn new_connection(&mut self, addr: SocketAddr, nonce: u64) {
+        let fresh = Player::new(self.id, String::new(), Some(addr), 0.0);
+        self.addr = Some(addr);
+        self.last_seq = fresh.last_seq;
+        self.ping = fresh.ping;
+        self.interp = fresh.interp;
+        self.up_loss = fresh.up_loss;
+        self.clock_off = fresh.clock_off;
+        self.missed = fresh.missed;
+        self.lying = fresh.lying;
+        self.rcon = fresh.rcon;
+        self.rcon_fails = fresh.rcon_fails;
+        self.rcon_seq = fresh.rcon_seq;
+        self.nonce = nonce;
+    }
+
     pub fn new(id: u8, name: String, addr: Option<SocketAddr>, now: f64) -> Player {
         let l = DEFAULT_CLASSES[0].1;
         Player {
@@ -274,6 +304,9 @@ impl Player {
             respawn_at: 0.0,
             life: 0,
             ping: 0.05,
+            up_loss: 0.0,
+            clock_off: None,
+            missed: Default::default(),
             interp: INTERP_DELAY,
             ready: false,
             party: 0,
@@ -302,7 +335,8 @@ impl Player {
             rcon_fails: 0,
             nonce: random_u64(),
             rcon_seq: 0,
-            key: 0,
+            ident: String::new(),
+            away_until: None,
             progress: 0.0,
             joined_at: now,
             chat_budget: CHAT_BUDGET_MAX,
@@ -396,10 +430,10 @@ impl Player {
     /// What this player's records are kept under: the installation's number, or the name
     /// for those without one.
     pub fn stats_key(&self) -> String {
-        if self.key != 0 {
-            format!("#{:016x}", self.key)
-        } else {
+        if self.ident.is_empty() {
             self.name.clone()
+        } else {
+            self.ident.clone()
         }
     }
 }

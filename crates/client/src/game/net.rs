@@ -14,11 +14,138 @@ impl GameClient {
         self.net_silence() > NET_LOST_AFTER
     }
 
+    /// How long (s of silence) we may still come back as ourselves: the half minute the
+    /// server waits for a silent connection and the time it then keeps our place (in a
+    /// battle royale only while we are alive in the round).
+    pub fn give_up_after(&self) -> f32 {
+        let kept = self.mode != Mode::Br || (self.alive && self.state == MatchState::Playing);
+        NET_GIVE_UP
+            + if kept {
+                self.gs.reconnect.max(0.0)
+            } else {
+                0.0
+            }
+    }
+
+    /// Seconds left to come back as ourselves while a new connection is being tried.
+    pub fn rejoin_left(&self) -> f32 {
+        self.rejoin
+            .until
+            .map_or(self.give_up_after() - self.net_silence(), |u| {
+                (u - crate::clock::now()) as f32
+            })
+            .max(0.0)
+    }
+
+    /// The server said it no longer has us: come back on a new connection at once while it
+    /// keeps our place, or go.
+    fn lost_by_server(&mut self) {
+        if self.rejoin.until.is_some() {
+            return;
+        }
+        let kept = self.give_up_after() - NET_GIVE_UP;
+        if kept <= 0.0 {
+            self.leave = Some(Leave::Bye(Farewell::Lost));
+            return;
+        }
+        self.rejoin.until = Some(crate::clock::now() + kept as f64);
+        self.rejoin.forced = true;
+    }
+
+    /// The server silent (or it said it lost us): tries a new connection now and then (1,
+    /// 2, 4, 8, 8... s apart); the first that is let in takes the old one's place. Past
+    /// the time our place is kept we go back to the menu.
+    pub fn try_rejoin(&mut self) {
+        let silence = self.net_silence();
+        let now = crate::clock::now();
+        if !self.rejoin.forced {
+            if silence < REJOIN_AFTER {
+                // (it came back by itself)
+                self.rejoin = Rejoin::default();
+                return;
+            }
+            if self.rejoin.until.is_none() {
+                self.rejoin.until = Some(now - silence as f64 + self.give_up_after() as f64);
+            }
+        }
+        if self.rejoin.until.is_some_and(|u| now > u) {
+            self.leave = Some(Leave::Bye(Farewell::Lost));
+            return;
+        }
+        if let Some(net) = &mut self.rejoin.pending {
+            net.maybe_flush(0.1);
+            let msgs = net.poll();
+            if let Some(at) = msgs.iter().position(|m| matches!(m, S2C::Welcome { .. })) {
+                let net = self.rejoin.pending.take().expect("pending");
+                self.rejoined(net, msgs.into_iter().skip(at).collect());
+                return;
+            }
+            for m in &msgs {
+                if let S2C::Reject(why) = m {
+                    // (the server still hears the old connection: try again later;
+                    // anything else, the server will not have us)
+                    if !playing_elsewhere(why) {
+                        self.leave = Some(Leave::Refused(why.clone()));
+                    }
+                    self.rejoin.pending = None;
+                }
+            }
+        }
+        if now >= self.rejoin.next_try {
+            self.rejoin.pending = self.net.again().ok();
+            self.rejoin.tries += 1;
+            let wait = if self.rejoin.wait > 0.0 {
+                self.rejoin.wait
+            } else {
+                1.0
+            };
+            self.rejoin.next_try = now + wait;
+            self.rejoin.wait = (wait * 2.0).min(REJOIN_MAX_WAIT);
+        }
+    }
+
+    /// A new connection was let in: it is ours from now on. As the same player (the
+    /// server kept our place) we go on as we were; otherwise as anyone who just came in.
+    fn rejoined(&mut self, net: NetClient, msgs: Vec<S2C>) {
+        self.net = net;
+        self.rejoin = Rejoin::default();
+        let mut rest = msgs.into_iter();
+        if let Some(S2C::Welcome {
+            id,
+            map,
+            mode,
+            settings,
+            nonce,
+            ..
+        }) = rest.next()
+        {
+            if id != self.my_id || map != self.map.id || mode != self.mode {
+                self.load_map(map, mode, settings);
+                self.alive = false;
+            } else {
+                self.gs = settings;
+            }
+            self.my_id = id;
+            self.rcon_nonce = nonce;
+            self.rcon_seq = 0;
+        }
+        self.center_msg(
+            toon_shared::lang::t("Зв'язок відновлено", "Connection restored").to_string(),
+            2.0,
+            crate::ui::GOOD,
+        );
+        for m in rest {
+            self.handle_msg(m, &mut None);
+        }
+    }
+
     pub fn handle_msg(&mut self, m: S2C, audio: &mut Option<&Audio>) {
         let now = crate::clock::now();
         match m {
             S2C::Welcome { .. } => {}
-            S2C::Reject(reason) => self.leave = Some(reason),
+            S2C::Reject(reason) => self.leave = Some(Leave::Refused(reason)),
+            S2C::Bye(Farewell::Lost) => self.lost_by_server(),
+            S2C::Bye(bye) => self.leave = Some(Leave::Bye(bye)),
             S2C::MapChange {
                 map,
                 mode,
@@ -465,7 +592,10 @@ impl GameClient {
                     self.push_chat(format!("[rcon] {l}"), crate::ui::ACCENT);
                 }
             }
-            S2C::Ping(ms) => self.net.send_unreliable(C2S::Pong(ms)),
+            S2C::Ping { ms, up_loss } => {
+                self.net.send_unreliable(C2S::Pong(ms));
+                self.netq.up_loss(now, up_loss);
+            }
             S2C::Settings(gs) => self.gs = gs,
             S2C::Tuning(mut t) => {
                 t.finalize();
@@ -605,6 +735,12 @@ pub fn split_login(rest: &str) -> Option<(String, Option<String>)> {
         pass.trim().to_string(),
         then.filter(|t| !t.is_empty()).map(str::to_string),
     ))
+}
+
+/// The server's answer to a second game with our secret while it still hears the first
+/// ("already playing"): not a refusal for good.
+pub fn playing_elsewhere(why: &str) -> bool {
+    why.contains("вже в грі") || why.contains("already playing")
 }
 
 #[cfg(test)]

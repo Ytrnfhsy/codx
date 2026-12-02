@@ -355,9 +355,40 @@ pub fn main_lobby(ui: &mut Ui, st: &mut MenuState, s: &mut Settings) -> Option<M
         st.followed = Some(0);
     }
 
+    // «Play again» from a battle royale round: the search starts by itself (the leader's;
+    // the others are ready)
+    if std::mem::take(&mut st.play_again) && st.searching.is_none() {
+        if leading {
+            s.play_mode = "br".into();
+            s.save();
+            st.nothing_found = None;
+            st.error = None;
+            st.browser.refresh(&s.servers_to_ask(), &s.master);
+            st.searching = Some((Instant::now(), "br".into()));
+            if let Some(p) = &st.party {
+                p.send(json!({"op": "mode", "mode": "br"}));
+            }
+        } else if let Some(p) = &st.party {
+            p.send(json!({"op": "ready", "ready": true}));
+        }
+    }
     // «Play» (the leader) or «Ready» (the others)
     let (bw, bh) = (340.0, 62.0);
     let (bx, by) = ((w - bw) / 2.0, h - 132.0);
+    // the game closed in a match whose server still keeps our place: back into it
+    let back = s
+        .last_match
+        .as_ref()
+        .and_then(|m| Some((m.addr.clone(), m.left(crate::settings::unix_now())?)));
+    if let (Some((addr, left)), None) = (back, &st.searching) {
+        let label = tr!(
+            "Повернутися в матч (ще {left} с)",
+            "Back to the match ({left} s left)"
+        );
+        if ui.button_colored(&label, bx, by - 58.0, bw, 46.0, ACCENT) {
+            return Some(MenuAction::Connect { address: addr });
+        }
+    }
     if let Some((since, m)) = st.searching.clone() {
         st.browser.poll();
         let age = since.elapsed().as_secs_f32();

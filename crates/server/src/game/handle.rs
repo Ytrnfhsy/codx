@@ -46,22 +46,27 @@ impl Game {
                     self.spawn_player(id, false);
                 }
             }
-            C2S::Input(inp) => self.on_input(id, inp),
+            C2S::Input(inp) => {
+                self.clock_sample(id, inp.at);
+                self.on_input(id, inp)
+            }
             C2S::Fire {
                 weapon,
                 origin,
                 dirs,
                 draw,
                 seen,
+                at,
             } => {
                 let dirs: Vec<Vec3> = dirs.iter().map(|d| Vec3::from_array(*d)).collect();
+                let late = self.shot_late(id, at);
                 self.fire_seen(
                     id,
                     weapon,
                     Vec3::from_array(origin),
                     &dirs,
                     draw,
-                    Some(seen),
+                    Some((seen, late)),
                 );
             }
             C2S::Reload => self.start_reload(id),

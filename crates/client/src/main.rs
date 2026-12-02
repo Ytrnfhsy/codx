@@ -1351,6 +1351,7 @@ fn draw_game_hud(
     view: &render::View,
     tags: &[render::NameTag],
 ) -> Flow {
+    let hosting = app.server.is_some();
     let App {
         args,
         fonts,
@@ -1362,6 +1363,9 @@ fn draw_game_hud(
         ..
     } = app;
     let fps = *fps;
+    if !hosting {
+        remember_match(settings, g);
+    }
     let FrameInput {
         backspace,
         enter,
@@ -1394,15 +1398,57 @@ fn draw_game_hud(
     if let Some((rect, team, weapon)) = g.mvp_preview.filter(|_| g.summary_active()) {
         render::draw_soldier_preview(mats, 0, team, weapon, rect, clock::now() as f32);
     }
-    if let Some(hud::HudAction::Leave) = action {
+    if let Some(a @ (hud::HudAction::Leave | hud::HudAction::PlayAgain)) = action {
+        forget_match(settings);
         g.disconnect();
         menu.page = menu::Page::Lobby;
+        menu.play_again = a == hud::HudAction::PlayAgain;
         next = Some(Screen::Menu);
     }
-    if let Some(reason) = g.leave.take() {
-        menu.error = Some(reason);
+    if let Some(why) = g.leave.take() {
+        forget_match(settings);
+        match why {
+            game::Leave::Refused(text) => menu.error = Some(text),
+            game::Leave::Bye(bye) => {
+                menu.error = None;
+                menu.parting = Some(menu::Parting {
+                    bye,
+                    addr: g.net.server.to_string(),
+                });
+            }
+        }
         menu.page = menu::Page::Lobby;
         next = Some(Screen::Menu);
     }
     next.map_or(Flow::Stay, Flow::Go)
+}
+
+/// While we are in a match (on somebody else's server: our own goes down with the game),
+/// every 10 s: where, and how long the server would keep our place if the game closed.
+fn remember_match(settings: &mut Settings, g: &GameClient) {
+    let now = settings::unix_now();
+    if g.net_lost() || settings.read_only {
+        return;
+    }
+    let hold = g.give_up_after() - game::NET_GIVE_UP;
+    let m = (hold > 0.0).then(|| settings::LastMatch {
+        addr: g.net.server.to_string(),
+        seen: now,
+        hold,
+    });
+    let stale = match (&settings.last_match, &m) {
+        (Some(a), Some(b)) => a.addr != b.addr || a.hold != b.hold || now >= a.seen + 10,
+        (a, b) => a.is_some() != b.is_some(),
+    };
+    if stale {
+        settings.last_match = m;
+        settings.save();
+    }
+}
+
+/// We left the match (or it would not have us): nothing to go back to.
+fn forget_match(settings: &mut Settings) {
+    if settings.last_match.take().is_some() {
+        settings.save();
+    }
 }

@@ -168,6 +168,7 @@ impl Human {
                 flags: fl,
                 slot: 0,
                 interp_ms: 100,
+                at: f64::NAN,
             }),
         );
     }

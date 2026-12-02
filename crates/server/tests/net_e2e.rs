@@ -82,6 +82,7 @@ fn join_move_and_shoot_over_udp() {
         version: PROTOCOL_VERSION,
         game: GAME_VERSION.to_string(),
         key: 0,
+        secret: [7; 16],
     });
     c.chan.send_reliable(&C2S::JoinTeam(Some(Team::Allies)));
     c.chan.send_reliable(&C2S::SetLoadout(DEFAULT_CLASSES[0].1));
@@ -136,7 +137,7 @@ fn join_move_and_shoot_over_udp() {
                     t.finalize();
                     tuning = Some(*t);
                 }
-                S2C::Ping(ms) => c.chan.send_unreliable(&C2S::Pong(ms)),
+                S2C::Ping { ms, .. } => c.chan.send_unreliable(&C2S::Pong(ms)),
                 S2C::Reject(r) => panic!("rejected: {r}"),
                 _ => {}
             }
@@ -176,6 +177,7 @@ fn join_move_and_shoot_over_udp() {
                 flags: flags::ON_GROUND,
                 slot: 0,
                 interp_ms: 100,
+                at: f64::NAN,
             }));
             if can_move && !walking && !fired {
                 let eye = body.pos + glam::vec3(0.0, STAND_EYE, 0.0);
@@ -185,6 +187,7 @@ fn join_move_and_shoot_over_udp() {
                     dirs: vec![look_dir(*yaw, 0.0).to_array()],
                     draw: 1.0,
                     seen: f64::NAN,
+                    at: f64::NAN,
                 });
                 fired = true;
             }

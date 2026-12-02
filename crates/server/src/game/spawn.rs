@@ -7,7 +7,7 @@ impl Game {
 
     pub fn can_spawn(&self, id: u8) -> bool {
         let Some(p) = self.p(id) else { return false };
-        if p.alive || !p.team.is_playing() || !p.has_loadout {
+        if p.alive || !p.team.is_playing() || !p.has_loadout || p.away_until.is_some() {
             return false;
         }
         match self.state {

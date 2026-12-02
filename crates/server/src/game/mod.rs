@@ -1,6 +1,7 @@
 //! Authoritative game state: players, match flow, spawning, input validation and snapshots.
 
 mod player;
+pub use connect::identity;
 pub use player::Player;
 mod connect;
 mod handle;
@@ -242,7 +243,7 @@ pub struct Game {
     /// On the public server list (shared with the announcing thread).
     pub public: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Players to disconnect (id, reason) — handled by the network layer.
-    pub kicked: Vec<(u8, String)>,
+    pub kicked: Vec<(u8, Farewell)>,
     /// (Benchmarks) bots count as players who watch: what they may see and the loot near
     /// them are worked out for them too, as for a server full of people.
     pub everyone_watches: bool,
@@ -474,6 +475,10 @@ impl Game {
             defuse_time: self.cfg.sab.defuse_time,
             bomb_timer: self.cfg.sab.bomb_timer,
             bot_skill: self.cfg.bot_skill,
+            reconnect: match self.mode {
+                Mode::Br => self.cfg.reconnect.br,
+                Mode::Tdm | Mode::Sab => self.cfg.reconnect.team,
+            },
         }
     }
     /// Applies new tuning live and pushes it to every client.

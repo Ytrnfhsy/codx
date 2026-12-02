@@ -264,7 +264,8 @@ impl GameClient {
                 soft_rect(0.0, 0.0, w, h, Color::new(0.0, 0.0, 0.0, 0.5));
                 let pw = 420.0;
                 let (x, y) = ((w - pw) / 2.0, h * 0.22);
-                ui.panel(x, y, pw, 384.0);
+                let again = self.can_play_again();
+                ui.panel(x, y, pw, if again { 440.0 } else { 384.0 });
                 ui.bold(t("Пауза", "Pause"), x + 24.0, y + 44.0, 28, ACCENT);
                 ui.text(
                     t(
@@ -385,6 +386,19 @@ impl GameClient {
                     BAD,
                 ) {
                     return Some(HudAction::Leave);
+                }
+                // out of the round: a new match elsewhere, now
+                if again
+                    && ui.button_colored(
+                        t("Грати знову — новий матч", "Play again — a new match"),
+                        x + 24.0,
+                        y + 370.0,
+                        bw,
+                        46.0,
+                        GOOD,
+                    )
+                {
+                    return Some(HudAction::PlayAgain);
                 }
                 None
             }

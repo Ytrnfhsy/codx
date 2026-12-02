@@ -9,6 +9,7 @@ impl Game {
         let _tick = prof::scope("tick");
         self.time += dt as f64;
         self.tick = self.tick.wrapping_add(1);
+        self.expire_held();
         self.registry.tick(self.time);
         self.path_budget = PATHS_PER_TICK;
         {
@@ -57,7 +58,7 @@ impl Game {
             p.item_budget = (p.item_budget + dt * ITEM_PER_SEC).min(ITEM_BUDGET_MAX);
             p.use_budget = (p.use_budget + dt * USE_PER_SEC).min(USE_BUDGET_MAX);
             if !p.alive {
-                if p.team.is_playing() && p.has_loadout {
+                if p.team.is_playing() && p.has_loadout && p.away_until.is_none() {
                     let wait = if p.is_bot() { 0.0 } else { 3.0 };
                     if time >= p.respawn_at + wait {
                         auto_spawn.push(p.id);
@@ -138,7 +139,18 @@ impl Game {
             let rows = self.scoreboard();
             self.outbox.push((Dest::All, S2C::Scoreboard(rows), false));
             let ms = (self.time * 1000.0) as u32;
-            self.outbox.push((Dest::All, S2C::Ping(ms), false));
+            let humans: Vec<(u8, f32)> = self
+                .players
+                .iter()
+                .flatten()
+                .filter(|p| !p.is_bot())
+                .map(|p| (p.id, p.up_loss))
+                .collect();
+            for (id, loss) in humans {
+                let up_loss = (loss * 1000.0).round() as u16;
+                self.outbox
+                    .push((Dest::One(id), S2C::Ping { ms, up_loss }, false));
+            }
         }
     }
 

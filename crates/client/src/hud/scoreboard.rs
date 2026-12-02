@@ -89,6 +89,7 @@ impl GameClient {
         let x0 = (w - pw) / 2.0;
         let rows_per = self.scoreboard.len().max(4) as f32;
         ui.panel(x0, top, pw, 90.0 + rows_per * 24.0);
+        self.draw_net_line(ui, w / 2.0, top + 90.0 + rows_per * 24.0 + 8.0);
         ui.bold(&self.server_name, x0 + 16.0, top + 30.0, 20, ACCENT);
         ui.text(
             &format!(
@@ -204,6 +205,7 @@ impl GameClient {
         let x0 = (w - pw) / 2.0;
         let ph = 96.0 + per_col as f32 * row_h;
         ui.panel(x0, top, pw, ph);
+        self.draw_net_line(ui, w / 2.0, top + ph + 8.0);
         ui.bold(&self.server_name, x0 + 16.0, top + 30.0, 20, ACCENT);
         let alive = rows.iter().filter(|r| r.place == 0).count();
         ui.text(

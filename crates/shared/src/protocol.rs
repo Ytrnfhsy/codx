@@ -43,9 +43,13 @@ pub enum C2S {
         version: u16,
         /// `GAME_VERSION` of the client build.
         game: String,
-        /// A number this installation made up for itself once: the server keeps the
-        /// player's records under it (a name alone could be anybody's). 0 = none.
+        /// The old 64-bit number of an installation from before `secret` (0 = none): only
+        /// for the server to move the records it kept under it to the secret's.
         key: u64,
+        /// This installation's own secret, 128 random bits made once: the server keeps
+        /// the player's records (and a dropped player's place) under its SHA-256 and
+        /// nowhere keeps or shows the secret itself. All zero: none.
+        secret: [u8; 16],
     },
     JoinTeam(Option<Team>),
     /// Selects a class; spawns immediately if allowed.
@@ -63,6 +67,9 @@ pub enum C2S {
         /// (fractional): the server's lag compensation rewinds to it (no further back
         /// than the ping and the client's interpolation, and a little, allow).
         seen: f64,
+        /// The client's own clock when it fired (as `InputState::at`): a shot that came
+        /// late because its datagram was lost is rewound as far as when it was fired.
+        at: f64,
     },
     Reload,
     Switch(u8),
@@ -336,6 +343,9 @@ pub struct InputState {
     /// How far in the past the client shows other players now (ms): the server rewinds
     /// its hit checks by this (up to `MAX_INTERP`) on top of half the ping.
     pub interp_ms: u16,
+    /// The client's own clock when it sent this (s, from whenever it likes): the server
+    /// learns from the quickest how the two clocks go together.
+    pub at: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -786,6 +796,10 @@ pub struct GameSettings {
     pub bomb_timer: f32,
     /// The bots' difficulty, 0..1 (the scoreboard names it).
     pub bot_skill: f32,
+    /// How long (s) the server keeps the place of a player whose connection dropped, in
+    /// this mode (in a battle royale only for one alive in a running round; 0: not at all),
+    /// on top of the half minute it waits for a silent connection.
+    pub reconnect: f32,
 }
 
 /// Server → client.
@@ -917,8 +931,13 @@ pub enum S2C {
     RconReply(String),
     /// Server gameplay tuning (sent after `Welcome` and whenever an admin changes it).
     Tuning(Box<crate::tuning::Tuning>),
-    /// Latency probe; the client answers with `C2S::Pong`.
-    Ping(u32),
+    /// Latency probe; the client answers with `C2S::Pong(ms)`. With it, the share of
+    /// this client's datagrams the server missed lately (per mille: the loss on the way up,
+    /// which only the server sees).
+    Ping {
+        ms: u32,
+        up_loss: u16,
+    },
     /// The answer to `C2S::Interact`: done (`refused` None) or why not.
     InteractResult {
         kind: crate::interact::Kind,
@@ -927,6 +946,22 @@ pub enum S2C {
     },
     /// The match's settings changed mid-match (an admin's `set`).
     Settings(GameSettings),
+    /// The server lets us go in the middle of a game, and why (a refusal to come in is
+    /// `Reject`, which older games read too).
+    Bye(Farewell),
+}
+
+/// Why a game ended for a player who was in it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Farewell {
+    /// The connection was lost: the server no longer has us.
+    Lost,
+    /// An admin sent us away, saying why.
+    Kicked(String),
+    /// An admin barred us from the server, saying why.
+    Banned(String),
+    /// The server was shut down.
+    Shutdown,
 }
 
 /// What proves an admin command comes from somebody who knows the password.
