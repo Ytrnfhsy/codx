@@ -925,8 +925,13 @@ pub enum S2C {
     RconReply(String),
     /// Server gameplay tuning (sent after `Welcome` and whenever an admin changes it).
     Tuning(Box<crate::tuning::Tuning>),
-    /// Latency probe; the client answers with `C2S::Pong`.
-    Ping(u32),
+    /// Latency probe; the client answers with `C2S::Pong(ms)`. With it, the share of
+    /// this client's datagrams the server missed lately (per mille: the loss on the way up,
+    /// which only the server sees).
+    Ping {
+        ms: u32,
+        up_loss: u16,
+    },
     /// The answer to `C2S::Interact`: done (`refused` None) or why not.
     InteractResult {
         kind: crate::interact::Kind,

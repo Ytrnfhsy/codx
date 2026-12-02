@@ -139,7 +139,18 @@ impl Game {
             let rows = self.scoreboard();
             self.outbox.push((Dest::All, S2C::Scoreboard(rows), false));
             let ms = (self.time * 1000.0) as u32;
-            self.outbox.push((Dest::All, S2C::Ping(ms), false));
+            let humans: Vec<(u8, f32)> = self
+                .players
+                .iter()
+                .flatten()
+                .filter(|p| !p.is_bot())
+                .map(|p| (p.id, p.up_loss))
+                .collect();
+            for (id, loss) in humans {
+                let up_loss = (loss * 1000.0).round() as u16;
+                self.outbox
+                    .push((Dest::One(id), S2C::Ping { ms, up_loss }, false));
+            }
         }
     }
 

@@ -137,7 +137,7 @@ fn join_move_and_shoot_over_udp() {
                     t.finalize();
                     tuning = Some(*t);
                 }
-                S2C::Ping(ms) => c.chan.send_unreliable(&C2S::Pong(ms)),
+                S2C::Ping { ms, .. } => c.chan.send_unreliable(&C2S::Pong(ms)),
                 S2C::Reject(r) => panic!("rejected: {r}"),
                 _ => {}
             }

@@ -51,6 +51,8 @@ const MAX_AHEAD: u32 = 1024;
 
 #[derive(Serialize, Deserialize, Default)]
 struct Packet {
+    /// The datagram's number (the other side counts what went missing: `Loss`).
+    seq: u32,
     ack: u32,
     rel: Vec<(u32, Vec<u8>)>,
     unrel: Vec<Vec<u8>>,
@@ -124,6 +126,48 @@ pub struct Channel {
     /// The time of the last `build_packet` (what acknowledgements are measured against).
     last_now: f64,
     pub rel_stats: RelStats,
+    /// Numbers for the datagrams we send.
+    next_seq: u32,
+    /// The datagrams that got here, and those that went missing on the way.
+    pub loss: Loss,
+}
+
+/// What share of the other side's datagrams went missing on the way here, over a while:
+/// counted from their numbers (one that comes late counts as got).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Loss {
+    /// The highest number heard, and how many got here, all along.
+    hi: Option<u32>,
+    got: u64,
+    /// The same when the last share was taken.
+    from: Option<(u32, u64)>,
+}
+
+impl Loss {
+    fn heard(&mut self, seq: u32) {
+        self.got += 1;
+        match self.hi {
+            Some(h) if !seq_lt(h, seq) => {}
+            _ => self.hi = Some(seq),
+        }
+    }
+
+    /// The share missing since the last call (0..1), once at least `min` datagrams were
+    /// due (else None, and the count goes on).
+    pub fn take(&mut self, min: u32) -> Option<f32> {
+        let hi = self.hi?;
+        let Some((h0, g0)) = self.from else {
+            self.from = Some((hi, self.got));
+            return None;
+        };
+        let due = hi.wrapping_sub(h0);
+        if due < min.max(1) {
+            return None;
+        }
+        let got = (self.got - g0) as f32;
+        self.from = Some((hi, self.got));
+        Some((1.0 - got / due as f32).clamp(0.0, 1.0))
+    }
 }
 
 impl Channel {
@@ -167,9 +211,11 @@ impl Channel {
     /// Builds the next datagram. Always returns a packet (acks must flow even when idle).
     pub fn build_packet(&mut self, now: f64) -> Vec<u8> {
         let mut p = Packet {
+            seq: self.next_seq,
             ack: self.expected,
             ..Default::default()
         };
+        self.next_seq = self.next_seq.wrapping_add(1);
         self.last_now = now;
         let mut budget = RELIABLE_BUDGET;
         for m in self.out.iter_mut() {
@@ -225,7 +271,9 @@ impl Channel {
             }
         }
         self.spill.clear();
-        for q in &more {
+        for q in &mut more {
+            q.seq = self.next_seq;
+            self.next_seq = self.next_seq.wrapping_add(1);
             let b = encode(q);
             self.bytes_sent += b.len() as u64;
             self.spill.push(b);
@@ -239,6 +287,7 @@ impl Channel {
     pub fn receive<T: DeserializeOwned>(&mut self, data: &[u8]) -> Option<Vec<T>> {
         let p: Packet = decode(data)?;
         self.bytes_recv += data.len() as u64;
+        self.loss.heard(p.seq);
         // drop acknowledged messages
         while let Some(front) = self.out.front() {
             if seq_lt(front.id, p.ack) {
@@ -329,6 +378,41 @@ fn seq_lt(a: u32, b: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One datagram in ten lost (big messages' pieces too) reads as 10%, one coming late
+    /// as got; under `min` due nothing is told yet.
+    #[test]
+    fn the_share_of_lost_datagrams_is_counted() {
+        let (mut a, mut b) = (Channel::new(), Channel::new());
+        let mut t = 0.0;
+        let mut late = None;
+        for k in 0..1001 {
+            t += 0.02;
+            if k % 50 == 7 {
+                a.send_unreliable(&vec![7u8; 3000]);
+            }
+            let first = a.build_packet(t);
+            for (n, d) in std::iter::once(first).chain(a.spill.clone()).enumerate() {
+                if k % 10 == 3 && n == 0 {
+                    continue;
+                }
+                if k == 500 && n == 0 {
+                    late = Some(d);
+                    continue;
+                }
+                b.receive::<Vec<u8>>(&d).unwrap();
+            }
+            if k == 505 {
+                b.receive::<Vec<u8>>(&late.take().unwrap()).unwrap();
+            }
+            if k == 0 {
+                assert_eq!(b.loss.take(50), None, "the start");
+            }
+        }
+        let share = b.loss.take(50).unwrap();
+        assert!((share - 0.1).abs() < 0.01, "{share}");
+        assert_eq!(b.loss.take(50), None, "nothing new due");
+    }
 
     #[test]
     fn reliable_survives_loss_and_reorder() {

@@ -8,6 +8,7 @@ mod crosshair;
 mod killfeed;
 mod markers;
 mod minimap;
+mod netsign;
 mod scope;
 pub use scope::smooth_hold;
 mod scoreboard;
@@ -726,6 +727,11 @@ impl GameClient {
                 BAD
             };
             ui.shadowed(&ping_s, bx + 10.0 + fw, 27.0, 16, ping_c);
+        }
+        // a bad network (not a lost one: that has its own words)
+        if self.net_now.bad() && !self.net_lost() {
+            let y = if settings.show_fps { 42.0 } else { 6.0 };
+            self.draw_net_sign(ui, w / 2.0, y);
         }
 
         // match end / scoreboard

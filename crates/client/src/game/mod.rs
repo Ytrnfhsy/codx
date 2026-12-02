@@ -5,6 +5,7 @@ mod interact;
 pub use interact::kind_of;
 mod modes;
 mod net;
+pub mod netq;
 #[cfg(test)]
 pub use net::playing_elsewhere;
 mod ping;
@@ -527,6 +528,9 @@ pub struct GameClient {
     pub fx_mesh: MeshBuilder,
     pub leave: Option<String>,
     pub rejoin: Rejoin,
+    /// How good the network is lately (`netq`), and its figures this frame.
+    pub netq: netq::NetQuality,
+    pub net_now: netq::NetFigures,
     pub rng: Rng,
     pub now: f64,
     pub prev_state: MatchState,
@@ -881,6 +885,8 @@ impl GameClient {
             fx_mesh: MeshBuilder::new(),
             leave: None,
             rejoin: Rejoin::default(),
+            netq: Default::default(),
+            net_now: Default::default(),
             // (screenshots on the fixed clock: the same bullet holes every run)
             rng: if crate::clock::is_fixed() {
                 Rng::new(1)

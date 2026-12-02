@@ -52,6 +52,8 @@ pub struct Player {
     pub respawn_at: f64,
     pub life: u16,
     pub ping: f32,
+    /// The share of their datagrams that went missing on the way here lately (0..1).
+    pub up_loss: f32,
     /// How far in the past their client shows other players (s, `MAX_INTERP` at most).
     pub interp: f32,
     /// Pressed «Ready» (the match waits for everybody).
@@ -277,6 +279,7 @@ impl Player {
             respawn_at: 0.0,
             life: 0,
             ping: 0.05,
+            up_loss: 0.0,
             interp: INTERP_DELAY,
             ready: false,
             party: 0,

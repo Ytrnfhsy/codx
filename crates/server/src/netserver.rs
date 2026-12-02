@@ -467,6 +467,15 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
             }
         }
         drop(route);
+        // what share of each one's datagrams went missing on the way here (told with
+        // the pings)
+        for c in conns.values_mut() {
+            if let (Some(id), Some(loss)) = (c.id, c.chan.loss.take(30)) {
+                if let Some(p) = game.pm(id) {
+                    p.up_loss = loss;
+                }
+            }
+        }
         let snapshots = prof::scope("net: snapshots");
         game.number_shots();
         for c in conns.values_mut() {

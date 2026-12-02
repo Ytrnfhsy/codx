@@ -565,7 +565,10 @@ impl GameClient {
                     self.push_chat(format!("[rcon] {l}"), crate::ui::ACCENT);
                 }
             }
-            S2C::Ping(ms) => self.net.send_unreliable(C2S::Pong(ms)),
+            S2C::Ping { ms, up_loss } => {
+                self.net.send_unreliable(C2S::Pong(ms));
+                self.netq.up_loss(now, up_loss);
+            }
             S2C::Settings(gs) => self.gs = gs,
             S2C::Tuning(mut t) => {
                 t.finalize();

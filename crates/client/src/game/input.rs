@@ -188,6 +188,19 @@ impl GameClient {
         for m in self.net.poll() {
             self.handle_msg(m, &mut audio_opt);
         }
+        // the network's figures: the share lost on the way down taken each second
+        if self.now >= self.netq.next_take {
+            self.netq.next_take = self.now + 1.0;
+            if let Some(l) = self.net.down_loss() {
+                self.netq.down_loss(self.now, l);
+            }
+        }
+        let ping = self
+            .scoreboard
+            .iter()
+            .find(|r| r.id == self.my_id)
+            .map_or(0.0, |r| r.ping as f32 / 1000.0);
+        self.net_now = self.netq.figures(self.now, ping, self.interp);
         if let Some(a) = audio {
             a.tick();
         }

@@ -123,6 +123,12 @@ impl NetClient {
         }
     }
 
+    /// The share of the server's datagrams lost on the way here since the last call (None:
+    /// too few due yet to tell).
+    pub fn down_loss(&mut self) -> Option<f32> {
+        self.chan.loss.take(15)
+    }
+
     /// Bytes sent and received since connecting, and over how many seconds.
     pub fn traffic(&self) -> (u64, u64, f64) {
         (

@@ -213,8 +213,11 @@ fn duel(net: Net, interp: f64, back: f64, seed: u64) -> (usize, u32, usize) {
         p.shot_budget = 3.0;
         g.tick(TICK_DT);
         tick += 1;
-        for (_, msg, _) in g.outbox.drain(..) {
-            if let S2C::Ping(ms) = msg {
+        for (dest, msg, _) in g.outbox.drain(..) {
+            if let (toon_server::game::Dest::One(to), S2C::Ping { ms, .. }) = (dest, msg) {
+                if to != a {
+                    continue;
+                }
                 if let Some(l) = net.one_way(&mut rng) {
                     down_pings.push((g.time + l, ms));
                 }
