@@ -670,7 +670,12 @@ impl GameClient {
                 self.range_lock = Some((d, now));
             }
         }
-        if can_act && wheel.abs() > 0.1 && variable && self.ads_t > 0.5 {
+        let wheel_does = if can_act && wheel.abs() > 0.1 {
+            wheel_use(self.ads_t, variable)
+        } else {
+            WheelUse::Nothing
+        };
+        if wheel_does == WheelUse::Zoom {
             // aiming through a variable scope: the wheel turns its magnification
             // (five steps from the weakest to the strongest)
             let k = &mut self.scope_turn[self.slot as usize & 1];
@@ -684,7 +689,7 @@ impl GameClient {
             if let Some(a) = audio {
                 a.play(Sfx::Click, 0.35);
             }
-        } else if can_act && wheel.abs() > 0.1 {
+        } else if wheel_does == WheelUse::Switch {
             let s = 1 - self.slot;
             self.switch_to(s);
         }
@@ -1283,5 +1288,48 @@ impl GameClient {
             );
             a.drone(drone.map(|p| (p, ear)));
         }
+    }
+}
+
+/// What the mouse wheel does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WheelUse {
+    /// Turns a variable scope's magnification.
+    Zoom,
+    /// Swaps the gun in hand.
+    Switch,
+    Nothing,
+}
+
+/// The wheel's job (`ads`: how far the sights are up, 0..1; `variable`: the scope can be
+/// turned): aiming through a variable scope it turns it, aiming through any other sight
+/// (or while the sights come up) it does nothing, not aiming it swaps the gun. (The number
+/// keys swap guns as ever.)
+pub fn wheel_use(ads: f32, variable: bool) -> WheelUse {
+    if ads <= 0.0 {
+        WheelUse::Switch
+    } else if variable && ads > 0.5 {
+        WheelUse::Zoom
+    } else {
+        WheelUse::Nothing
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_wheel_zooms_a_variable_scope_and_swaps_guns_only_when_not_aiming() {
+        // not aiming: whatever the sight, it swaps the gun
+        assert_eq!(wheel_use(0.0, true), WheelUse::Switch);
+        assert_eq!(wheel_use(0.0, false), WheelUse::Switch);
+        // aiming through a 2-4x or 3-8x: the magnification
+        assert_eq!(wheel_use(1.0, true), WheelUse::Zoom);
+        // aiming through a red dot, the iron sights, a fixed 2x or sniper scope: nothing
+        assert_eq!(wheel_use(1.0, false), WheelUse::Nothing);
+        // the sights coming up: nothing yet (no gun swapped half way into the scope)
+        assert_eq!(wheel_use(0.3, true), WheelUse::Nothing);
+        assert_eq!(wheel_use(0.3, false), WheelUse::Nothing);
     }
 }
