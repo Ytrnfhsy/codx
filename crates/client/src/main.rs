@@ -1134,6 +1134,9 @@ fn automate(app: &mut App, g: &mut GameClient) {
     g.hold_fire = g.alive
         && (args.hold_fire && held > 5.0
             || args.tap_fire && alive_at.is_some() && (0.3..1.5).contains(&since_alive));
+    if let Some(m) = args.lock_range {
+        g.range_lock = Some((m, g.now));
+    }
     if args.auto_play {
         auto_play(g, since_alive);
     } else if args.open_scoreboard {

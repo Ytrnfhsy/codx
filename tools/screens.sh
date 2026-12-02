@@ -46,6 +46,8 @@ shot look_mate_view 9 --host --map island --mode br --bots 3 --squad 2 --seed 7 
 shot look_mate_wall 9 --host --map island --mode br --bots 3 --squad 2 --seed 7 --auto --br-jump --set xray_squad=true $R --exec "bots passive on; land; bring mate 25"
 shot look_mate_down_behind 16 --host --map island --mode br --bots 3 --squad 2 --seed 7 --auto --br-jump $R --exec "bots passive on; land; down mate; bring mate -6"
 shot look_mate_down_front 16 --host --map island --mode br --bots 3 --squad 2 --seed 7 --auto --br-jump --pitch -0.9 $R --exec "bots passive on; land; down mate; bring mate 4"
+shot look_sight_held 9 --host --map depot --mode tdm --bots 0 --seed 7 --auto --gun awm --ads --pitch 0.6 --lock-range 450
+shot look_sight_nothing 9 --host --map depot --mode tdm --bots 0 --seed 7 --auto --gun awm --ads --pitch 0.6
 for s in 2 3 4; do
     shot look_sight_$s 14 --host --map island --mode br --bots 1 --seed 7 --auto --br-jump --ads $R --exec "bots passive on; land; give gun scarh; give sight $s"
 done

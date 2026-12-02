@@ -66,6 +66,8 @@ pub(crate) struct Args {
     pub(crate) auto_play: bool,
     /// (screenshots) hold the scoreboard key
     pub(crate) open_scoreboard: bool,
+    /// (screenshots) the scope's holdover keeps this range, as if an enemy's (metres)
+    pub(crate) lock_range: Option<f32>,
     /// (smoke tests) an admin command sent once alive (needs --rcon)
     pub(crate) exec: Option<String>,
     /// (smoke tests) keep looking at this point
@@ -152,6 +154,10 @@ fn parse(v: Vec<String>) -> Args {
             "--open-inventory" => a.open_inventory = true,
             "--open-menu" => a.open_menu = true,
             "--open-scoreboard" => a.open_scoreboard = true,
+            "--lock-range" => {
+                a.lock_range = next.and_then(|s| s.parse().ok());
+                i += 1;
+            }
             "--br-jump" => a.br_jump = true,
             "--fixed-clock" => a.fixed_clock = true,
             "--profile" => {
