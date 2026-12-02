@@ -493,8 +493,8 @@ impl GameClient {
         }
         if let Some(rest) = t.strip_prefix("/rcon") {
             let rest = rest.trim();
-            if let Some(p) = rest.strip_prefix("login") {
-                self.rcon_pass = p.trim().to_string();
+            if let Some((pass, then)) = split_login(rest) {
+                self.rcon_pass = pass;
                 self.push_chat(
                     toon_shared::lang::t(
                         "[rcon] пароль збережено — тепер: /rcon <команда>",
@@ -503,6 +503,10 @@ impl GameClient {
                     .into(),
                     crate::ui::ACCENT,
                 );
+                // (the commands after it on the same line go now, logged in)
+                if let Some(cmd) = then {
+                    self.send_chat(format!("/rcon {cmd}"), team_only);
+                }
             } else if self.rcon_pass.is_empty() {
                 self.push_chat(
                     toon_shared::lang::t(
@@ -583,5 +587,39 @@ impl GameClient {
 
     pub fn disconnect(&mut self) {
         self.net.disconnect();
+    }
+}
+
+/// `/rcon login <password>; <commands…>`: the password (up to the first `;`) and the
+/// commands after it, if any, to send once logged in. None: not a login.
+pub fn split_login(rest: &str) -> Option<(String, Option<String>)> {
+    let p = rest.trim().strip_prefix("login")?;
+    if !(p.is_empty() || p.starts_with(char::is_whitespace) || p.starts_with(';')) {
+        return None;
+    }
+    let (pass, then) = match p.split_once(';') {
+        Some((a, b)) => (a, Some(b.trim())),
+        None => (p, None),
+    };
+    Some((
+        pass.trim().to_string(),
+        then.filter(|t| !t.is_empty()).map(str::to_string),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_login;
+
+    #[test]
+    fn a_login_can_come_first_on_a_line_of_commands() {
+        assert_eq!(split_login("login test"), Some(("test".into(), None)));
+        assert_eq!(
+            split_login("login test; bots passive on; give gun awm"),
+            Some(("test".into(), Some("bots passive on; give gun awm".into())))
+        );
+        assert_eq!(split_login("login test;"), Some(("test".into(), None)));
+        assert_eq!(split_login("bots passive on"), None);
+        assert_eq!(split_login("loginx"), None);
     }
 }
