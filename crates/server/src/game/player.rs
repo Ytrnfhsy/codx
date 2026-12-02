@@ -100,6 +100,8 @@ pub struct Player {
     /// What this installation's records are kept under: "@" and the start of the
     /// SHA-256 of its secret (`identity`), empty for none. The secret itself is never kept.
     pub ident: String,
+    /// Their connection dropped: their place is kept until then (`Game::drop_player`).
+    pub away_until: Option<f64>,
     pub progress: f32,
     pub joined_at: f64,
     pub chat_budget: f32,
@@ -304,6 +306,7 @@ impl Player {
             nonce: random_u64(),
             rcon_seq: 0,
             ident: String::new(),
+            away_until: None,
             progress: 0.0,
             joined_at: now,
             chat_budget: CHAT_BUDGET_MAX,
