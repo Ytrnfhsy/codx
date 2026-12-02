@@ -67,6 +67,9 @@ pub enum C2S {
         /// (fractional): the server's lag compensation rewinds to it (no further back
         /// than the ping and the client's interpolation, and a little, allow).
         seen: f64,
+        /// The client's own clock when it fired (as `InputState::at`): a shot that came
+        /// late because its datagram was lost is rewound as far as when it was fired.
+        at: f64,
     },
     Reload,
     Switch(u8),
@@ -340,6 +343,9 @@ pub struct InputState {
     /// How far in the past the client shows other players now (ms): the server rewinds
     /// its hit checks by this (up to `MAX_INTERP`) on top of half the ping.
     pub interp_ms: u16,
+    /// The client's own clock when it sent this (s, from whenever it likes): the server
+    /// learns from the quickest how the two clocks go together.
+    pub at: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -34,12 +34,23 @@ impl Net {
 
 const SHOTS: usize = 40;
 
-/// Plays it out: (shots fired, hits counted, shots whose datagram was lost and that went
-/// again later). `back`: a cheat aims this much further in the past than it shows, and
-/// says so in the shot.
-fn duel(net: Net, interp: f64, back: f64, seed: u64) -> (usize, u32, usize) {
+/// How a duel went: shots fired, hits counted, shots whose datagram was lost and that
+/// went again later, shots that came when what they saw lay further back than the
+/// server's `max_rewind`.
+#[derive(Debug, PartialEq)]
+struct Duel {
+    fired: usize,
+    hits: u32,
+    resent: usize,
+    beyond: usize,
+}
+
+/// Plays it out on a server that rewinds `cap` seconds at most. `back`: a cheat aims this
+/// much further in the past than it shows, and says so in the shot.
+fn duel(net: Net, interp: f64, back: f64, seed: u64, cap: f32) -> Duel {
     let cfg = ServerConfig {
         ready_check: false,
+        max_rewind: cap,
         bots: 0,
         data_dir: std::env::temp_dir()
             .join("tw-lag-comp")
@@ -88,9 +99,17 @@ fn duel(net: Net, interp: f64, back: f64, seed: u64) -> (usize, u32, usize) {
     let mut offset: Option<f64> = None;
     let mut seen: VecDeque<(f64, Vec3)> = VecDeque::new();
     let mut outgoing: Vec<C2S> = Vec::new();
+    // shots whose datagram was lost: they go again in the first datagram after this
+    let mut resend: Vec<(f64, C2S)> = Vec::new();
+    // a datagram went missing: the server finds out when the next one comes
+    let mut gap = false;
+    let mut notices: Vec<f64> = Vec::new();
+    // the client's own clock starts from somewhere else
+    let clock = |c: f64| c + 1000.0;
     let mut seq = 0u32;
     let mut fired = 0;
     let mut resent = 0;
+    let mut beyond = 0;
     let t0 = g.time;
     // when tick 0 was (the snapshots' ticks and the time go together)
     let tick_zero = g.time - g.tick as f64 * TICK_DT as f64;
@@ -146,6 +165,7 @@ fn duel(net: Net, interp: f64, back: f64, seed: u64) -> (usize, u32, usize) {
                         draw: 1.0,
                         // (in ticks, as the game numbers its snapshots)
                         seen: (rt - tick_zero) / TICK_DT as f64,
+                        at: clock(c),
                     });
                     fired += 1;
                     next_shot = c + 0.6;
@@ -166,20 +186,36 @@ fn duel(net: Net, interp: f64, back: f64, seed: u64) -> (usize, u32, usize) {
                     flags: 0,
                     slot: 0,
                     interp_ms: (interp * 1000.0) as u16,
+                    at: clock(c),
                 }));
-                for m in outgoing.drain(..) {
-                    // (shots go reliably: a lost one goes again a resend later)
-                    let reliable = matches!(m, C2S::Fire { .. });
-                    let mut extra = 0.0;
-                    loop {
-                        match net.one_way(&mut rng) {
-                            Some(l) => {
-                                resent += (extra > 0.0) as usize;
-                                up.push((c + extra + l, m));
-                                break;
+                // one datagram: what is due again, what is new; lost or not as a whole
+                let mut datagram: Vec<(bool, C2S)> = Vec::new();
+                resend.retain(|(due, m)| {
+                    if *due <= c {
+                        datagram.push((true, m.clone()));
+                        false
+                    } else {
+                        true
+                    }
+                });
+                datagram.extend(outgoing.drain(..).map(|m| (false, m)));
+                match net.one_way(&mut rng) {
+                    Some(l) => {
+                        if std::mem::take(&mut gap) {
+                            notices.push(c + l);
+                        }
+                        for (again, m) in datagram {
+                            resent += (again && matches!(m, C2S::Fire { .. })) as usize;
+                            up.push((c + l, m));
+                        }
+                    }
+                    None => {
+                        gap = true;
+                        // (shots go reliably: a lost one goes again a resend later)
+                        for (_, m) in datagram {
+                            if matches!(m, C2S::Fire { .. }) {
+                                resend.push((c + 0.12, m));
                             }
-                            None if reliable => extra += 0.12,
-                            None => break,
                         }
                     }
                 }
@@ -187,9 +223,20 @@ fn duel(net: Net, interp: f64, back: f64, seed: u64) -> (usize, u32, usize) {
         }
         // the server's tick: what has arrived, then the world moves on
         let now = g.time;
+        notices.retain(|t| {
+            if *t <= now {
+                g.datagram_missed(a);
+                false
+            } else {
+                true
+            }
+        });
         up.sort_by(|x, y| x.0.total_cmp(&y.0));
         while up.first().is_some_and(|m| m.0 <= now) {
             let (_, m) = up.remove(0);
+            if let C2S::Fire { seen, .. } = &m {
+                beyond += (now - (seen * TICK_DT as f64 + tick_zero) > cap as f64) as usize;
+            }
             g.handle(a, m);
         }
         for (id, pos) in [(a, shooter), (b, target_at(now + TICK_DT as f64))] {
@@ -229,12 +276,32 @@ fn duel(net: Net, interp: f64, back: f64, seed: u64) -> (usize, u32, usize) {
         }
         assert!(tick < 20_000, "the client never got to shoot");
     }
+    // what still waits to go again goes in one more datagram (it gets through); then
     // the last shots land
-    for _ in 0..30 {
+    let last = g.time + 0.12 + net.ping / 2.0;
+    if std::mem::take(&mut gap) {
+        notices.push(last);
+    }
+    for (_, m) in resend.drain(..) {
+        resent += 1;
+        up.push((last, m));
+    }
+    for _ in 0..40 {
         let now = g.time;
+        notices.retain(|t| {
+            if *t <= now {
+                g.datagram_missed(a);
+                false
+            } else {
+                true
+            }
+        });
         up.sort_by(|x, y| x.0.total_cmp(&y.0));
         while up.first().is_some_and(|m| m.0 <= now) {
             let (_, m) = up.remove(0);
+            if let C2S::Fire { seen, .. } = &m {
+                beyond += (now - (seen * TICK_DT as f64 + tick_zero) > cap as f64) as usize;
+            }
             g.handle(a, m);
         }
         let p = g.pm(b).unwrap();
@@ -244,68 +311,52 @@ fn duel(net: Net, interp: f64, back: f64, seed: u64) -> (usize, u32, usize) {
         g.outbox.clear();
     }
     let hits = g.p(a).unwrap().shots_hit - hit0;
-    (fired, hits, resent)
+    Duel {
+        fired,
+        hits,
+        resent,
+        beyond,
+    }
 }
+
+const CAP: f32 = 0.4;
 
 #[test]
 fn hits_count_the_same_on_a_bad_network() {
-    let none = duel(
-        Net {
-            ping: 0.0,
-            jitter: 0.0,
-            loss: 0.0,
-        },
-        0.05,
-        0.0,
-        1,
-    );
-    let wifi = duel(
-        Net {
-            ping: 0.06,
-            jitter: 0.02,
-            loss: 0.01,
-        },
-        0.08,
-        0.0,
-        2,
-    );
-    let bad = duel(
-        Net {
-            ping: 0.15,
-            jitter: 0.05,
-            loss: 0.0,
-        },
-        0.16,
-        0.0,
-        3,
-    );
+    let net = |ping: f64, jitter: f64, loss: f32| Net { ping, jitter, loss };
+    let none = duel(net(0.0, 0.0, 0.0), 0.05, 0.0, 1, CAP);
+    let wifi = duel(net(0.06, 0.02, 0.01), 0.08, 0.0, 2, CAP);
+    let bad = duel(net(0.15, 0.05, 0.0), 0.16, 0.0, 3, CAP);
+    println!("hits: none {none:?}, wifi {wifi:?}, bad {bad:?}");
+    for (name, d) in [("none", &none), ("wifi", &wifi), ("bad", &bad)] {
+        assert_eq!((d.fired, d.hits), (SHOTS, SHOTS as u32), "{name}");
+    }
+    assert_eq!(none.resent, 0);
     // with losses: a shot whose datagram was lost goes again 120 ms later, past the
-    // window a stamp is trusted in (`SEEN_WINDOW`): only those may miss
-    let lossy = duel(
-        Net {
-            ping: 0.15,
-            jitter: 0.05,
-            loss: 0.05,
-        },
-        0.16,
-        0.0,
-        3,
-    );
-    println!("hits: none {none:?}, wifi {wifi:?}, bad {bad:?}, bad with 5% lost {lossy:?}");
-    assert_eq!(none, (SHOTS, SHOTS as u32, 0), "every shot hits on no lag");
-    assert_eq!((wifi.0, wifi.1), (SHOTS, SHOTS as u32));
-    assert_eq!((bad.0, bad.1), (SHOTS, SHOTS as u32));
-    assert!(
-        lossy.1 as usize + lossy.2 >= SHOTS,
-        "misses besides the resent shots: {lossy:?}"
-    );
+    // window a stamp is trusted in (`SEEN_WINDOW`); the server saw a datagram go missing
+    // then, and the client's clock says when it was fired: it hits all the same...
+    let mut resent = 0;
+    for seed in 3..9 {
+        let d = duel(net(0.15, 0.05, 0.05), 0.16, 0.0, seed, 0.5);
+        println!("150 ± 50 ms, 5% lost, max_rewind 0.5 (seed {seed}): {d:?}");
+        assert_eq!((d.fired, d.hits), (SHOTS, SHOTS as u32), "seed {seed}");
+        resent += d.resent;
+    }
+    assert!(resent >= 3, "too few shots went again to tell: {resent}");
+    // ...as far as the server rewinds: 150 ms of ping, 160 of interpolation and 120 of
+    // the resend come to more than the 0.4 s it rewinds by default; only those miss
+    for seed in 3..9 {
+        let d = duel(net(0.15, 0.05, 0.05), 0.16, 0.0, seed, CAP);
+        println!("150 ± 50 ms, 5% lost, max_rewind 0.4 (seed {seed}): {d:?}");
+        assert!(d.hits as usize + d.beyond >= SHOTS, "seed {seed}: {d:?}");
+    }
 }
 
 /// A cheat that shoots where a target was a second ago (and stamps the shot so) gets no
 /// further back than its ping and interpolation explain: it misses a running target.
 #[test]
 fn a_shot_stamped_far_back_is_not_rewound_that_far() {
-    let (fired, hits, _) = duel(
+    let Duel { fired, hits, .. } = duel(
         Net {
             ping: 0.06,
             jitter: 0.0,
@@ -314,6 +365,7 @@ fn a_shot_stamped_far_back_is_not_rewound_that_far() {
         0.08,
         1.0,
         4,
+        CAP,
     );
     println!("hits aimed a second back: {hits} of {fired}");
     assert!((hits as usize) < fired / 3, "{hits} of {fired}");
@@ -509,6 +561,7 @@ fn backtrack_hits(shift: f64, lag: f32) -> bool {
                     dirs: vec![d.to_array()],
                     draw: 1.0,
                     seen: (at - tick_zero) / TICK_DT as f64,
+                    at: f64::NAN,
                 },
             );
             for _ in 0..5 {
@@ -541,4 +594,53 @@ fn a_stamp_moved_back_does_not_reach_behind_cover() {
             "a stamp {shift} s further back hit a target behind cover"
         );
     }
+}
+
+/// A shot that says it was fired earlier than it came (its clock stamp moved back) counts
+/// as late only when a datagram of the shooter's went missing about then; else it came
+/// as quickly as it could, and the claim would only reach further back.
+#[test]
+fn a_shot_is_late_only_when_a_datagram_was_lost_then() {
+    let cfg = ServerConfig {
+        ready_check: false,
+        bots: 0,
+        data_dir: std::env::temp_dir()
+            .join("tw-late")
+            .to_string_lossy()
+            .into(),
+        ..Default::default()
+    };
+    let mut g = Game::new(cfg);
+    g.change_map(MapId::Depot, Mode::Tdm);
+    let a = g
+        .connect(
+            "127.0.0.1:5601".parse().unwrap(),
+            "Стрілець",
+            "",
+            toon_shared::consts::PROTOCOL_VERSION,
+        )
+        .unwrap();
+    // the client's clock: 1000 s ahead of ours; its inputs take 50 ms
+    let clock = |t: f64| t + 1000.0 - 0.05;
+    for _ in 0..120 {
+        let now = g.time;
+        g.clock_sample(a, clock(now));
+        g.tick(TICK_DT);
+        g.outbox.clear();
+    }
+    // no datagram lost: a shot stamped 200 ms back is not late
+    assert_eq!(g.shot_late(a, clock(g.time - 0.2)), 0.0);
+    // one lost now; 150 ms on, a shot fired just before it comes
+    let lost = g.time;
+    g.datagram_missed(a);
+    for _ in 0..(0.15 / TICK_DT).round() as usize {
+        g.clock_sample(a, clock(g.time));
+        g.tick(TICK_DT);
+        g.outbox.clear();
+    }
+    let late = g.shot_late(a, clock(lost - 0.02));
+    assert!((late - (g.time - lost + 0.02)).abs() < 0.01, "{late}");
+    // but not one said to be from long before that loss, nor later than the cap
+    assert_eq!(g.shot_late(a, clock(lost - 0.5)), 0.0);
+    assert!(g.shot_late(a, clock(lost)) <= toon_server::combat::LATE_MAX);
 }

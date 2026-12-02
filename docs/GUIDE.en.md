@@ -1096,9 +1096,11 @@ crates/
   showed (in ticks), and players' positions are rewound to it, within ±50 ms of what the
   client's ping and interpolation delay explain (the lag's spread), and `max_rewind` at most
   (0.4 s by default; a 30-tick-a-second history). A stamp moved further back, to reach a target
-  that has run into cover since, is moved back into that window. The price: a shot whose
-  datagram was lost and went again (+120 ms) is rewound to the window's edge and may miss a
-  running target. Picking up a knocked-down player
+  that has run into cover since, is moved back into that window. A shot whose datagram was
+  lost and went again (+120 ms) also carries the client's clock: if the server did miss a
+  datagram of the player's then, the window moves by that lateness (0.3 s at most, and
+  within `max_rewind`). With no datagram missing the lateness is not believed, so a stamp
+  cannot be moved back that way. Picking up a knocked-down player
   is measured the same way, to where the client shows them.
 * Network: UDP, its own light reliable channel (ack + resend) for events and unreliable snapshots
   at 30 Hz; other players are interpolated with a delay that follows the network: as long as

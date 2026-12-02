@@ -141,6 +141,8 @@ pub struct Loss {
     got: u64,
     /// The same when the last share was taken.
     from: Option<(u32, u64)>,
+    /// Datagrams found missing (a later one came first) since `take_missed`.
+    missed: u32,
 }
 
 impl Loss {
@@ -148,8 +150,17 @@ impl Loss {
         self.got += 1;
         match self.hi {
             Some(h) if !seq_lt(h, seq) => {}
-            _ => self.hi = Some(seq),
+            Some(h) => {
+                self.missed += (seq.wrapping_sub(h) - 1).min(1000);
+                self.hi = Some(seq);
+            }
+            None => self.hi = Some(seq),
         }
+    }
+
+    /// How many datagrams were found missing since the last call (a later one came).
+    pub fn take_missed(&mut self) -> u32 {
+        std::mem::take(&mut self.missed)
     }
 
     /// The share missing since the last call (0..1), once at least `min` datagrams were

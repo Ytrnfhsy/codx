@@ -285,6 +285,10 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
             conn.last_recv = now;
             if let Some(id) = conn.id {
                 heard.insert(id, now);
+                // (a lost datagram may have held a shot: `Game::shot_late`)
+                if conn.chan.loss.take_missed() > 0 {
+                    game.datagram_missed(id);
+                }
             }
             for m in msgs {
                 match (conn.id, m) {

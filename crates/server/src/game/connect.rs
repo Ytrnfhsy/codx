@@ -297,6 +297,9 @@ impl Game {
         p.rcon_seq = 0;
         p.nonce = random_u64();
         p.respawn_at = 0.0;
+        // (another game: another clock)
+        p.clock_off = None;
+        p.missed.clear();
         let (name, team, alive) = (p.name.clone(), p.team, p.alive);
         let spawned = S2C::Spawned {
             pos: p.body.pos.to_array(),

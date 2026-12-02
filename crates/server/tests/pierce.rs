@@ -106,6 +106,7 @@ fn row_shot(weapon: WeaponId, vest: u8) -> Vec<f32> {
             dirs: vec![d.to_array()],
             draw: 1.0,
             seen: f64::NAN,
+            at: f64::NAN,
         },
     );
     for _ in 0..10 {
@@ -232,6 +233,7 @@ fn single_shot(weapon: WeaponId, draw: f32, wait: f64) -> (Vec<f32>, bool) {
             dirs: vec![d.to_array()],
             draw,
             seen: f64::NAN,
+            at: f64::NAN,
         },
     );
     let mut boom = false;

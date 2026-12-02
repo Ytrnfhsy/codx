@@ -25,6 +25,15 @@ fn wild_f32(rng: &mut Rng) -> f32 {
     }
 }
 
+fn wild_f64(rng: &mut Rng) -> f64 {
+    match rng.below(6) {
+        0 => f64::MAX,
+        1 => -f64::MAX,
+        2 => f64::NAN,
+        _ => wild_f32(rng) as f64,
+    }
+}
+
 fn wild_v3(rng: &mut Rng) -> [f32; 3] {
     [wild_f32(rng), wild_f32(rng), wild_f32(rng)]
 }
@@ -68,6 +77,7 @@ fn random_msg(rng: &mut Rng, life: u16, seq: &mut u32) -> C2S {
                 flags: rng.below(256) as u8,
                 slot: rng.below(256) as u8,
                 interp_ms: rng.below(65536) as u16,
+                at: wild_f64(rng),
             })
         }
         6 => C2S::Fire {
@@ -81,6 +91,8 @@ fn random_msg(rng: &mut Rng, life: u16, seq: &mut u32) -> C2S {
                 1 => f64::MAX,
                 _ => rng.range(-1.0e6, 1.0e6) as f64,
             },
+            // (any clock, any nonsense: a shot counts as late by `LATE_MAX` at most)
+            at: wild_f64(rng),
         },
         7 => C2S::Reload,
         8 => C2S::Switch(rng.below(256) as u8),

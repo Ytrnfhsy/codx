@@ -201,6 +201,7 @@ fn run(s: &Scene, threads: usize) {
                 flags: p.flags,
                 slot: p.slot,
                 interp_ms: 100,
+                at: f64::NAN,
             };
             let c = up[id as usize].as_mut().unwrap();
             c.send_unreliable(&C2S::Input(inp));

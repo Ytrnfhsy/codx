@@ -52,6 +52,11 @@ pub struct Player {
     pub respawn_at: f64,
     pub life: u16,
     pub ping: f32,
+    /// How the client's clock goes with ours: our time less theirs as their inputs come
+    /// (`Game::clock_sample`).
+    pub clock_off: Option<f64>,
+    /// When we found a datagram from them missing (our time), the last second.
+    pub missed: VecDeque<f64>,
     /// The share of their datagrams that went missing on the way here lately (0..1).
     pub up_loss: f32,
     /// How far in the past their client shows other players (s, `MAX_INTERP` at most).
@@ -280,6 +285,8 @@ impl Player {
             life: 0,
             ping: 0.05,
             up_loss: 0.0,
+            clock_off: None,
+            missed: Default::default(),
             interp: INTERP_DELAY,
             ready: false,
             party: 0,

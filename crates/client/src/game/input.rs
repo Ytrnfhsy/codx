@@ -1138,6 +1138,7 @@ impl GameClient {
                 flags: f,
                 slot: self.slot,
                 interp_ms: (self.interp * 1000.0).round() as u16,
+                at: crate::clock::now(),
             }));
             self.net.flush();
         }
