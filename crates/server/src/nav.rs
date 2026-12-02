@@ -566,6 +566,38 @@ impl Nav {
         out
     }
 
+    /// The nearest place on dry land a bot can walk on, within `r` metres of `p` (a
+    /// swimmer's way out: nobody shoots from the water).
+    pub fn nearest_land(&self, p: Vec3, r: f32) -> Option<Vec3> {
+        let mut best: Option<(f32, Vec3)> = None;
+        let mut d = 1.0;
+        while d <= r && best.is_none_or(|b| b.0 > d) {
+            for k in 0..24 {
+                let a = k as f32 / 24.0 * std::f32::consts::TAU;
+                let q = p + vec3(a.cos() * d, 0.0, a.sin() * d);
+                let Some((g, i, j)) = self.locate(q) else {
+                    continue;
+                };
+                let Some(col) = self.grids[g].col(i, j) else {
+                    continue;
+                };
+                for &m in col {
+                    let nd = &self.nodes[m as usize];
+                    let dist = vec3(nd.pos.x - p.x, 0.0, nd.pos.z - p.z).length();
+                    if nd.reachable
+                        && nd.pos.y > self.water
+                        && (nd.pos.y - p.y).abs() < 4.0
+                        && best.is_none_or(|b| dist < b.0)
+                    {
+                        best = Some((dist, nd.pos));
+                    }
+                }
+            }
+            d += 1.5;
+        }
+        best.map(|b| b.1)
+    }
+
     pub fn reachable_count(&self) -> usize {
         self.reachable_ids.len()
     }

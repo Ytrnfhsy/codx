@@ -251,7 +251,11 @@ names the current level: "… · Bots: normal".
 * **They only see in front of them** (a 100–130° field of view) and notice an enemy **not at
   once**: later if they are far away, at the edge of the view, crouching, lying or standing
   still; sooner if they shoot. An enemy behind their back is not seen. They **hear** shots and
-  footsteps (but not the quiet shots of a bow or a crossbow) and turn towards the sound.
+  footsteps (but not the quiet shots of a bow or a crossbow) and turn towards the sound. **A
+  threat close by is noticed whatever they are busy with** (racing for the bomb, running from
+  the zone, looting): an enemy within 10 m moving or shooting, from any side, and whoever hit
+  them, from anywhere they can be seen. One standing still and silent behind them can sneak up.
+  Nobody shoots from the water: a swimming bot that sees an enemy makes for the nearest land.
 * **They see a player as late as their network**: where the player was their ping and
   interpolation delay ago, as late as the player sees the bot. A bot's shot at a player counts
   in that same past (as a player's shot counts in the world their client showed). Bots among
