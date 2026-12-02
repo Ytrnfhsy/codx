@@ -97,8 +97,9 @@ pub struct Player {
     /// This connection's number for admin command proofs, and the last command's count.
     pub nonce: u64,
     pub rcon_seq: u32,
-    /// The installation's own number (0: none): records are kept under it.
-    pub key: u64,
+    /// What this installation's records are kept under: "@" and the start of the
+    /// SHA-256 of its secret (`identity`), empty for none. The secret itself is never kept.
+    pub ident: String,
     pub progress: f32,
     pub joined_at: f64,
     pub chat_budget: f32,
@@ -302,7 +303,7 @@ impl Player {
             rcon_fails: 0,
             nonce: random_u64(),
             rcon_seq: 0,
-            key: 0,
+            ident: String::new(),
             progress: 0.0,
             joined_at: now,
             chat_budget: CHAT_BUDGET_MAX,
@@ -396,10 +397,10 @@ impl Player {
     /// What this player's records are kept under: the installation's number, or the name
     /// for those without one.
     pub fn stats_key(&self) -> String {
-        if self.key != 0 {
-            format!("#{:016x}", self.key)
-        } else {
+        if self.ident.is_empty() {
             self.name.clone()
+        } else {
+            self.ident.clone()
         }
     }
 }

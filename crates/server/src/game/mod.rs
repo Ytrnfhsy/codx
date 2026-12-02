@@ -1,6 +1,7 @@
 //! Authoritative game state: players, match flow, spawning, input validation and snapshots.
 
 mod player;
+pub use connect::identity;
 pub use player::Player;
 mod connect;
 mod handle;

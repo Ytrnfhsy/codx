@@ -82,6 +82,7 @@ fn join_move_and_shoot_over_udp() {
         version: PROTOCOL_VERSION,
         game: GAME_VERSION.to_string(),
         key: 0,
+        secret: [7; 16],
     });
     c.chan.send_reliable(&C2S::JoinTeam(Some(Team::Allies)));
     c.chan.send_reliable(&C2S::SetLoadout(DEFAULT_CLASSES[0].1));

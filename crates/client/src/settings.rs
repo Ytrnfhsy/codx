@@ -81,9 +81,15 @@ pub struct Settings {
     /// That check lowered the preset (the video page says so).
     #[serde(default)]
     pub auto_preset: bool,
-    /// A number this installation made up once: servers keep our records under it.
+    /// The old 64-bit number of an installation from before `player_secret` (0: a newer
+    /// installation): sent only for servers to move what they kept under it.
     #[serde(default)]
     pub player_key: u64,
+    /// This installation's secret, 128 random bits from the system's secure source (32 hex
+    /// digits), made once: servers keep our records and a dropped game's place under its
+    /// SHA-256. Not to be used anywhere but the game.
+    #[serde(default)]
+    pub player_secret: String,
     /// Our secret for the main lobby on the public list (others see only an id made of
     /// it, and game servers never see it).
     pub party_token: String,
@@ -181,6 +187,7 @@ impl Settings {
             video_checked: false,
             auto_preset: false,
             player_key: 0,
+            player_secret: String::new(),
             party_token: String::new(),
             play_mode: "br".into(),
             name: format!(
@@ -250,11 +257,10 @@ impl Settings {
         // there was a file is what the process's first look found)
         static FRESH: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         s.fresh = *FRESH.get_or_init(|| text.is_none());
-        if s.player_key == 0 {
-            use std::hash::{BuildHasher, Hasher};
-            let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-            h.write_u64(1);
-            s.player_key = h.finish().max(1);
+        // (a new installation gets only the secret; an old one keeps its number to move
+        // its records over)
+        if parse_secret(&s.player_secret).is_none() {
+            s.player_secret = toon_server::party::new_token();
             s.save();
         }
         if s.party_token.len() < 16 {
@@ -262,6 +268,9 @@ impl Settings {
             s.save();
         }
         crate::netclient::PLAYER_KEY.store(s.player_key, std::sync::atomic::Ordering::Relaxed);
+        if let Some(sec) = parse_secret(&s.player_secret) {
+            let _ = crate::netclient::PLAYER_SECRET.set(sec);
+        }
         s
     }
 
@@ -529,5 +538,39 @@ mod override_tests {
         let mut j = serde_json::to_value(Settings::default()).unwrap();
         j.as_object_mut().unwrap().remove("msaa");
         assert_eq!(serde_json::from_value::<Settings>(j).unwrap().msaa, 4);
+    }
+}
+
+/// A secret written as 32 hex digits (None: not one, or all zero).
+pub fn parse_secret(hex: &str) -> Option<[u8; 16]> {
+    if hex.len() != 32 || !hex.is_ascii() {
+        return None;
+    }
+    let mut out = [0u8; 16];
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    (out != [0; 16]).then_some(out)
+}
+
+#[cfg(test)]
+mod secret_tests {
+    use super::parse_secret;
+
+    /// A new installation's secret: 128 bits from the system's secure source, written as 32
+    /// hex digits, read back the same; two are never alike; nothing else passes for one.
+    #[test]
+    fn a_new_secret_is_128_random_bits() {
+        let a = toon_server::party::new_token();
+        let b = toon_server::party::new_token();
+        assert_eq!(a.len(), 32);
+        assert_ne!(a, b);
+        let bytes = parse_secret(&a).unwrap();
+        let back: String = bytes.iter().map(|x| format!("{x:02x}")).collect();
+        assert_eq!(back, a);
+        assert_eq!(parse_secret(""), None);
+        assert_eq!(parse_secret(&"0".repeat(32)), None);
+        assert_eq!(parse_secret("zz"), None);
+        assert_eq!(parse_secret(&"g".repeat(32)), None);
     }
 }

@@ -286,6 +286,7 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
                             version,
                             game: client_game,
                             key,
+                            secret,
                         },
                     ) => {
                         if conn.closing.is_some() {
@@ -301,7 +302,7 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
                         ) {
                             Ok(id) => {
                                 conn.id = Some(id);
-                                game.set_key(id, key);
+                                game.set_identity(id, key, secret);
                             }
                             Err(reason) => {
                                 println!("[net] відмова {addr}: {reason}");

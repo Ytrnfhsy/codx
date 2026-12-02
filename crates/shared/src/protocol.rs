@@ -43,9 +43,13 @@ pub enum C2S {
         version: u16,
         /// `GAME_VERSION` of the client build.
         game: String,
-        /// A number this installation made up for itself once: the server keeps the
-        /// player's records under it (a name alone could be anybody's). 0 = none.
+        /// The old 64-bit number of an installation from before `secret` (0 = none): only
+        /// for the server to move the records it kept under it to the secret's.
         key: u64,
+        /// This installation's own secret, 128 random bits made once: the server keeps
+        /// the player's records (and a dropped player's place) under its SHA-256 and
+        /// nowhere keeps or shows the secret itself. All zero: none.
+        secret: [u8; 16],
     },
     JoinTeam(Option<Team>),
     /// Selects a class; spawns immediately if allowed.

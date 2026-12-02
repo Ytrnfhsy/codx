@@ -3,17 +3,44 @@
 use super::*;
 
 impl Game {
-    /// A real player's installation number, as its client gave it.
-    pub fn set_key(&mut self, id: u8, key: u64) {
+    /// Who a real player is, from what their client gave: records are kept under the
+    /// SHA-256 of its secret (`identity`); those kept under its old 64-bit number (`legacy`,
+    /// from before secrets) move there the first time.
+    pub fn set_identity(&mut self, id: u8, legacy: u64, secret: [u8; 16]) {
+        let ident = identity(secret)
+            .or_else(|| (legacy != 0).then(|| format!("#{legacy:016x}")))
+            .unwrap_or_default();
         if let Some(p) = self.pm(id) {
-            p.key = key;
+            p.ident = ident.clone();
         }
-        // (the visit starts here: the key is what it is kept under)
+        if legacy != 0 && ident.starts_with('@') {
+            let old = format!("#{legacy:016x}");
+            self.registry.rekey(&old, &ident);
+            self.br_stats.rekey(&old, &ident);
+        }
+        // (the visit starts here: the identity is what it is kept under)
         if let Some(p) = self.p(id).filter(|p| !p.is_bot()) {
             let (k, name, ip) = (p.stats_key(), p.name.clone(), p.ip.clone());
             self.registry.join(&k, &name, &ip);
         }
     }
+}
+
+/// What records are kept under for a secret: "@" and the first 16 bytes of its SHA-256,
+/// in hex (None: no secret). One way: nobody can get the secret back from it.
+pub fn identity(secret: [u8; 16]) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    if secret == [0; 16] {
+        return None;
+    }
+    let h = Sha256::digest(secret);
+    Some(format!(
+        "@{}",
+        h[..16]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    ))
 }
 
 impl Game {

@@ -160,6 +160,18 @@ impl Registry {
         }
     }
 
+    /// The records kept under `old` are kept under `new` from now on (when there are none
+    /// under `new` yet: an installation moving to its secret).
+    pub fn rekey(&mut self, old: &str, new: &str) {
+        if old == new || self.players.contains_key(new) {
+            return;
+        }
+        if let Some(e) = self.players.remove(old) {
+            self.players.insert(new.to_string(), e);
+            self.dirty = true;
+        }
+    }
+
     /// A real player came in.
     pub fn join(&mut self, key: &str, name: &str, ip: &str) {
         let now = unix_now();

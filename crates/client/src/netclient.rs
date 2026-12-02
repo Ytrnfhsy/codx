@@ -36,7 +36,9 @@ pub fn resolve(addr: &str) -> Result<SocketAddr, String> {
         .ok_or_else(|| toon_shared::tr!("Не вдалося знайти «{a}»", "Could not find \"{a}\""))
 }
 
-/// This installation's own number (from the settings), sent when connecting.
+/// This installation's secret (from the settings), sent when connecting.
+pub static PLAYER_SECRET: std::sync::OnceLock<[u8; 16]> = std::sync::OnceLock::new();
+/// This installation's old number (from the settings; 0: none), sent when connecting.
 pub static PLAYER_KEY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// The squad we come with from the main lobby (0 = on our own): told to the server.
 pub static PARTY_TAG: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -72,6 +74,7 @@ impl NetClient {
             version: PROTOCOL_VERSION,
             game: GAME_VERSION.to_string(),
             key: PLAYER_KEY.load(std::sync::atomic::Ordering::Relaxed),
+            secret: PLAYER_SECRET.get().copied().unwrap_or([0; 16]),
         });
         c.flush();
         Ok(c)
