@@ -243,7 +243,7 @@ pub struct Game {
     /// On the public server list (shared with the announcing thread).
     pub public: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Players to disconnect (id, reason) — handled by the network layer.
-    pub kicked: Vec<(u8, String)>,
+    pub kicked: Vec<(u8, Farewell)>,
     /// (Benchmarks) bots count as players who watch: what they may see and the loot near
     /// them are worked out for them too, as for a server full of people.
     pub everyone_watches: bool,

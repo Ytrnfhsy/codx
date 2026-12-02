@@ -16,7 +16,7 @@ use toon_shared::consts::*;
 use toon_shared::net::Channel;
 use toon_shared::netsim::{Impair, Link};
 use toon_shared::prof;
-use toon_shared::protocol::{C2S, S2C};
+use toon_shared::protocol::{Farewell, C2S, S2C};
 
 /// (Testing, `--net-lag` and the rest) the network to every client made bad on purpose,
 /// both ways: set before the server starts.
@@ -370,13 +370,7 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
                         // properly. Unreliably: its reliable stream is long past
                         // where this fresh channel starts
                         if conn.closing.is_none() {
-                            let text = toon_shared::lang::with(conn.lang, || {
-                                toon_shared::lang::t(
-                                    "З'єднання з сервером обірвалося — підключись знову",
-                                    "The connection to the server was lost — join again",
-                                )
-                            });
-                            conn.chan.send_unreliable(&S2C::Reject(text.into()));
+                            conn.chan.send_unreliable(&S2C::Bye(Farewell::Lost));
                             conn.closing = Some(now + 1.0);
                         }
                     }
@@ -437,9 +431,14 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
         game.tick(TICK_DT);
 
         // ---- kicks
-        for (id, reason) in std::mem::take(&mut game.kicked) {
+        for (id, bye) in std::mem::take(&mut game.kicked) {
+            let reason = match &bye {
+                Farewell::Banned(r) => format!("заблоковано адміністратором: {r}"),
+                Farewell::Kicked(r) => format!("вигнано адміністратором: {r}"),
+                _ => String::new(),
+            };
             if let Some(c) = conns.values_mut().find(|c| c.id == Some(id)) {
-                c.chan.send_reliable(&S2C::Reject(reason.clone()));
+                c.chan.send_reliable(&S2C::Bye(bye));
                 c.id = None;
                 c.closing = Some(now + 0.6);
             }
@@ -581,10 +580,7 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
 
     // shutting down: tell everyone
     for c in conns.values_mut() {
-        let text = toon_shared::lang::with(c.lang, || {
-            toon_shared::lang::t("Сервер вимкнено", "The server shut down")
-        });
-        c.chan.send_reliable(&S2C::Reject(text.into()));
+        c.chan.send_reliable(&S2C::Bye(Farewell::Shutdown));
     }
     for _ in 0..3 {
         for (addr, c) in conns.iter_mut() {

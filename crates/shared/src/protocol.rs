@@ -940,6 +940,22 @@ pub enum S2C {
     },
     /// The match's settings changed mid-match (an admin's `set`).
     Settings(GameSettings),
+    /// The server lets us go in the middle of a game, and why (a refusal to come in is
+    /// `Reject`, which older games read too).
+    Bye(Farewell),
+}
+
+/// Why a game ended for a player who was in it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Farewell {
+    /// The connection was lost: the server no longer has us.
+    Lost,
+    /// An admin sent us away, saying why.
+    Kicked(String),
+    /// An admin barred us from the server, saying why.
+    Banned(String),
+    /// The server was shut down.
+    Shutdown,
 }
 
 /// What proves an admin command comes from somebody who knows the password.

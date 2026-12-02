@@ -92,9 +92,9 @@ impl GameClient {
             return self.draw_overlay(ui, settings);
         }
 
-        if self.net_lost() {
+        if self.net_lost() || self.rejoin.forced {
             let (w, h) = (screen_width(), screen_height());
-            let left = (self.give_up_after() - self.net_silence()).max(0.0).ceil();
+            let left = self.rejoin_left().ceil();
             draw_rectangle(0.0, h * 0.6, w, 74.0, Color::new(0.0, 0.0, 0.0, 0.6));
             ui.centered(
                 t(

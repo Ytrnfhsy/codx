@@ -215,6 +215,19 @@ pub struct Rejoin {
     pub wait: f64,
     /// Tries so far (since the silence began).
     pub tries: u32,
+    /// Until when our place is kept (`clock::now`), once the trouble began.
+    pub until: Option<f64>,
+    /// The server said it lost us: try even though it is not silent.
+    pub forced: bool,
+}
+
+/// Why we go back to the menu from a game.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Leave {
+    /// The server let us go (or we lost it for good: `Farewell::Lost`).
+    Bye(Farewell),
+    /// A server turned a connection away (coming back, or at once), with its words.
+    Refused(String),
 }
 /// The map marker goes away once we get this close to it (metres).
 const MARKER_REACHED: f32 = 15.0;
@@ -526,7 +539,7 @@ pub struct GameClient {
     pub shake: f32,
     pub frame_mesh: ToonMesh,
     pub fx_mesh: MeshBuilder,
-    pub leave: Option<String>,
+    pub leave: Option<Leave>,
     pub rejoin: Rejoin,
     /// How good the network is lately (`netq`), and its figures this frame.
     pub netq: netq::NetQuality,

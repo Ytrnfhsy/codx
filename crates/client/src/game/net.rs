@@ -27,26 +27,51 @@ impl GameClient {
             }
     }
 
-    /// The server silent: tries a new connection now and then (1, 2, 4, 8, 8... s apart);
-    /// the first that is let in takes the old one's place. Past `give_up_after` we go back
-    /// to the menu.
+    /// Seconds left to come back as ourselves while a new connection is being tried.
+    pub fn rejoin_left(&self) -> f32 {
+        self.rejoin
+            .until
+            .map_or(self.give_up_after() - self.net_silence(), |u| {
+                (u - crate::clock::now()) as f32
+            })
+            .max(0.0)
+    }
+
+    /// The server said it no longer has us: come back on a new connection at once while it
+    /// keeps our place, or go.
+    fn lost_by_server(&mut self) {
+        if self.rejoin.until.is_some() {
+            return;
+        }
+        let kept = self.give_up_after() - NET_GIVE_UP;
+        if kept <= 0.0 {
+            self.leave = Some(Leave::Bye(Farewell::Lost));
+            return;
+        }
+        self.rejoin.until = Some(crate::clock::now() + kept as f64);
+        self.rejoin.forced = true;
+    }
+
+    /// The server silent (or it said it lost us): tries a new connection now and then (1,
+    /// 2, 4, 8, 8... s apart); the first that is let in takes the old one's place. Past
+    /// the time our place is kept we go back to the menu.
     pub fn try_rejoin(&mut self) {
         let silence = self.net_silence();
-        if silence < REJOIN_AFTER {
-            self.rejoin = Rejoin::default();
-            return;
-        }
-        if silence > self.give_up_after() {
-            self.leave = Some(
-                toon_shared::lang::t(
-                    "З'єднання з сервером втрачено",
-                    "Lost connection to the server",
-                )
-                .into(),
-            );
-            return;
-        }
         let now = crate::clock::now();
+        if !self.rejoin.forced {
+            if silence < REJOIN_AFTER {
+                // (it came back by itself)
+                self.rejoin = Rejoin::default();
+                return;
+            }
+            if self.rejoin.until.is_none() {
+                self.rejoin.until = Some(now - silence as f64 + self.give_up_after() as f64);
+            }
+        }
+        if self.rejoin.until.is_some_and(|u| now > u) {
+            self.leave = Some(Leave::Bye(Farewell::Lost));
+            return;
+        }
         if let Some(net) = &mut self.rejoin.pending {
             net.maybe_flush(0.1);
             let msgs = net.poll();
@@ -60,7 +85,7 @@ impl GameClient {
                     // (the server still hears the old connection: try again later;
                     // anything else, the server will not have us)
                     if !playing_elsewhere(why) {
-                        self.leave = Some(why.clone());
+                        self.leave = Some(Leave::Refused(why.clone()));
                     }
                     self.rejoin.pending = None;
                 }
@@ -118,7 +143,9 @@ impl GameClient {
         let now = crate::clock::now();
         match m {
             S2C::Welcome { .. } => {}
-            S2C::Reject(reason) => self.leave = Some(reason),
+            S2C::Reject(reason) => self.leave = Some(Leave::Refused(reason)),
+            S2C::Bye(Farewell::Lost) => self.lost_by_server(),
+            S2C::Bye(bye) => self.leave = Some(Leave::Bye(bye)),
             S2C::MapChange {
                 map,
                 mode,

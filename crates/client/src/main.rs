@@ -1404,9 +1404,18 @@ fn draw_game_hud(
         menu.page = menu::Page::Lobby;
         next = Some(Screen::Menu);
     }
-    if let Some(reason) = g.leave.take() {
+    if let Some(why) = g.leave.take() {
         forget_match(settings);
-        menu.error = Some(reason);
+        match why {
+            game::Leave::Refused(text) => menu.error = Some(text),
+            game::Leave::Bye(bye) => {
+                menu.error = None;
+                menu.parting = Some(menu::Parting {
+                    bye,
+                    addr: g.net.server.to_string(),
+                });
+            }
+        }
         menu.page = menu::Page::Lobby;
         next = Some(Screen::Menu);
     }

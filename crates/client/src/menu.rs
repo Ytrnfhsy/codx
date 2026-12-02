@@ -34,7 +34,15 @@ pub enum MenuAction {
     Quit,
 }
 
+/// A game that ended for us (not by our leaving): why, and the server.
+pub struct Parting {
+    pub bye: toon_shared::protocol::Farewell,
+    pub addr: String,
+}
+
 pub struct MenuState {
+    /// Shown over the menu until it is closed.
+    pub parting: Option<Parting>,
     pub page: Page,
     pub browser: Browser,
     pub error: Option<String>,
@@ -72,6 +80,7 @@ impl MenuState {
     /// `updates`: look for game updates (release builds only).
     pub fn new(updates: bool) -> MenuState {
         MenuState {
+            parting: None,
             page: Page::Lobby,
             browser: Browser::new(),
             error: None,
@@ -450,6 +459,11 @@ pub fn draw_menu(
     server_running: Option<u16>,
 ) -> Option<MenuAction> {
     let (w, h) = (screen_width(), screen_height());
+    if st.parting.is_some() {
+        let action = parting_page(ui, st);
+        menu_footer(ui, st, s);
+        return action;
+    }
     if st.page == Page::Lobby {
         let action = crate::lobby::main_lobby(ui, st, s);
         menu_footer(ui, st, s);
@@ -1105,4 +1119,112 @@ fn menu_footer(ui: &mut Ui, st: &mut MenuState, s: &mut Settings) {
         14,
         MUTED,
     );
+}
+
+/// What to say about a game that ended for us: a title, the details, whether coming back
+/// makes sense.
+pub fn parting_words(bye: &toon_shared::protocol::Farewell) -> (String, String, bool) {
+    use toon_shared::protocol::Farewell as F;
+    match bye {
+        F::Lost => (
+            t("Зв'язок із сервером втрачено", "Lost connection to the server").into(),
+            t(
+                "Сервер довго не відповідав, і місце в матчі вже не тримається. Перевір інтернет і під'єднайся знову.",
+                "The server did not answer for too long, and your place in the match is no longer kept. Check your internet and join again.",
+            )
+            .into(),
+            true,
+        ),
+        F::Kicked(why) => (
+            t("Тебе вигнано з сервера", "You were kicked from the server").into(),
+            tr!("Причина: {why}. Можна під'єднатися знову.", "Reason: {why}. You can join again."),
+            true,
+        ),
+        F::Banned(why) => (
+            t("Тебе заблоковано на цьому сервері", "You are banned from this server").into(),
+            tr!("Причина: {why}.", "Reason: {why}."),
+            false,
+        ),
+        F::Shutdown => (
+            t("Сервер вимкнено", "The server shut down").into(),
+            t(
+                "Адмін вимкнув або перезапускає сервер. Спробуй під'єднатися за хвилину.",
+                "The admin shut the server down or is restarting it. Try joining in a minute.",
+            )
+            .into(),
+            true,
+        ),
+    }
+}
+
+/// Over the menu: why the game ended, and what can be done.
+fn parting_page(ui: &mut Ui, st: &mut MenuState) -> Option<MenuAction> {
+    let (w, h) = (screen_width(), screen_height());
+    let p = st.parting.as_ref()?;
+    let (title, text, retry) = parting_words(&p.bye);
+    let addr = p.addr.clone();
+    draw_rectangle(0.0, 0.0, w, h, Color::new(0.0, 0.0, 0.0, 0.5));
+    let pw = 560.0f32.min(w - 40.0);
+    let (x, y) = ((w - pw) / 2.0, h / 2.0 - 130.0);
+    ui.panel(x, y, pw, 230.0);
+    ui.centered(&title, w / 2.0, y + 44.0, 24, BAD);
+    // the details, wrapped to the panel
+    let mut lines: Vec<String> = vec![String::new()];
+    for word in text.split(' ') {
+        let cur = lines.last_mut().expect("a line");
+        let next = if cur.is_empty() {
+            word.to_string()
+        } else {
+            format!("{cur} {word}")
+        };
+        if ui.width(&next, 16, false) > pw - 48.0 && !cur.is_empty() {
+            lines.push(word.to_string());
+        } else {
+            *cur = next;
+        }
+    }
+    for (k, l) in lines.iter().take(4).enumerate() {
+        ui.centered(l, w / 2.0, y + 80.0 + k as f32 * 22.0, 16, TEXT);
+    }
+    ui.centered(&addr, w / 2.0, y + 172.0, 13, MUTED);
+    let bw = (pw - 60.0) / 2.0;
+    let by = y + 182.0;
+    let mut action = None;
+    if retry
+        && ui.button(
+            t("Під'єднатися знову", "Join again"),
+            x + 20.0,
+            by,
+            bw,
+            40.0,
+        )
+    {
+        st.parting = None;
+        action = Some(MenuAction::Connect { address: addr });
+    }
+    if ui.button2(t("Гаразд", "OK"), x + pw - 20.0 - bw, by, bw, 40.0)
+        || is_key_pressed(KeyCode::Escape)
+    {
+        st.parting = None;
+    }
+    action
+}
+
+#[cfg(test)]
+mod parting_tests {
+    use super::parting_words;
+    use toon_shared::protocol::Farewell as F;
+
+    /// Each way a game can end has its words; coming back is offered except to the banned.
+    #[test]
+    fn every_parting_says_why_and_offers_a_way_back_where_there_is_one() {
+        toon_shared::lang::with(toon_shared::lang::Lang::Uk, || {
+            let (title, text, retry) = parting_words(&F::Kicked("досить".into()));
+            assert!(title.contains("вигнано") && text.contains("досить") && retry);
+            let (_, text, retry) = parting_words(&F::Banned("чіти".into()));
+            assert!(text.contains("чіти") && !retry);
+            assert!(parting_words(&F::Shutdown).2);
+            assert!(parting_words(&F::Lost).2);
+        });
+    }
 }

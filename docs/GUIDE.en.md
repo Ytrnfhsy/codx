@@ -819,7 +819,9 @@ apart, and says how much longer the server keeps your place (the half minute it 
 silent connection plus `reconnect` from its settings). Back in time, you go on as you were: the
 same team and score, in a battle royale the same spot and gear. If the game closed (crashed, a
 power cut), the main menu has a **Back to the match** button while the place is kept. A server
-of your own (Host a server) closes with the game, so there is nothing to go back to.
+of your own (Host a server) closes with the game, so there is nothing to go back to. When a game ends not by your choice, the menu says why (the connection was lost, an admin
+kicked you, with the reason, banned you or shut the server down) and, where it makes sense,
+offers to join again.
 
 **Network quality.** Under the scoreboard (Tab): your network over the last 5 s: ping, the share
 of packets lost from the server (↓) and to it (↑, counted by the server and told with its
