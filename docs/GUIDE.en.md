@@ -37,14 +37,14 @@ Modes:
   minimap and over the ground with its distance, and goes away by itself once you are within
   15 m of it. In the plane you see how many players have not jumped
   yet. Through a sniper or any other magnifying scope the fog draws back (up to 2.5 times
-  further), and the server sends the players in the scope's view up to 850 m away. Over the
-  right arm of the scope's cross there is a rangefinder: the distance to whatever the
-  crosshair rests on (a player or a wall, up to 2 km). Under the centre is a **holdover
-  ladder**: a mark per 100 m (numbers are hundreds of metres, left and right by turns) worked
-  out from the gun's real ballistics and the current zoom: put the mark for its range on the
-  target and the dropping bullet hits. A yellow mark sets itself at the hold for the range
-  found, and the words under it say where to hold ("412 m · between 4 and 5"); an enemy's
-  range is kept for 2 s, so lifting the barrel over him does not lose it. The sniper rifles'
+  further), and the server sends the players in the scope's view up to 850 m away. On the scope cross's
+  upright is a **yellow holdover mark**: it moves smoothly to where to hold the target for the
+  range the rangefinder finds (to whatever the crosshair rests on, a player or a wall, up to
+  2 km), worked out from the gun's real ballistics and the current zoom; put the mark on the
+  target and the dropping bullet hits. The range is written small by it ("350 m"). Close by
+  (up to 100 m) the mark is the centre; when the rangefinder finds nothing there is no mark, and
+  "— m". An enemy's range is kept for 2 s (the mark is then thicker, with a lock by it), so
+  lifting the barrel over him does not make it jump. The sniper rifles'
   optics are 8×, the Alligator's 8–12× (mouse wheel).
   **Squads** ("Create server" → "Squads": everyone on their own / duos / fours; on a server
   `brsquad <1|2|4>` or `br.squad` in the config). Before the match a player is not on the
