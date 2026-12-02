@@ -9,6 +9,7 @@ impl GameClient {
         self.sync_settings(settings);
         self.watch_allies(audio);
         self.now = crate::clock::now();
+        self.netq.frame(self.now, dt);
         // while a replay plays, the live game is silent
         self.hud_hp = if self.me.hp < self.hud_hp {
             (self.hud_hp - dt * 45.0).max(self.me.hp)
@@ -200,7 +201,10 @@ impl GameClient {
             .iter()
             .find(|r| r.id == self.my_id)
             .map_or(0.0, |r| r.ping as f32 / 1000.0);
-        self.net_now = self.netq.figures(self.now, ping, self.interp);
+        // (a made-up clock, `--fixed-clock`, says nothing of how snapshots come)
+        if !crate::clock::is_fixed() {
+            self.net_now = self.netq.figures(self.now, ping, self.interp);
+        }
         if let Some(a) = audio {
             a.tick();
         }

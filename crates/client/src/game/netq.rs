@@ -1,5 +1,5 @@
 //! How good the network is lately: ping, the share of datagrams lost each way, how
-//! unevenly the snapshots come, the interpolation delay. The scoreboard shows it in full;
+//! unevenly the snapshots take to come (jitter), the interpolation delay. The scoreboard shows it in full;
 //! the HUD shows a sign when it is bad.
 
 use std::collections::VecDeque;
@@ -35,8 +35,11 @@ pub struct NetQuality {
     /// (when, the share lost on the way down / up) as each was taken.
     down: VecDeque<(f64, f32)>,
     up: VecDeque<(f64, f32)>,
-    /// (when, seconds since the snapshot before).
-    gaps: VecDeque<(f64, f32)>,
+    /// (when, how long a snapshot took to come: from its tick to our frame, give or take
+    /// a constant: the clocks differ).
+    transit: VecDeque<(f64, f32)>,
+    /// (when, how long a frame took).
+    frames: VecDeque<(f64, f32)>,
     /// When to take the next share lost on the way down.
     pub next_take: f64,
 }
@@ -67,28 +70,38 @@ impl NetQuality {
         trim(&mut self.up, now);
     }
 
-    pub fn snapshot_gap(&mut self, now: f64, gap: f32) {
-        self.gaps.push_back((now, gap));
-        trim(&mut self.gaps, now);
+    /// A snapshot of the server's time `sent` came in the frame at `now` (our clock;
+    /// only the differences between snapshots count).
+    pub fn snapshot(&mut self, now: f64, sent: f64) {
+        self.transit.push_back((now, (now - sent) as f32));
+        trim(&mut self.transit, now);
+    }
+
+    pub fn frame(&mut self, now: f64, dt: f32) {
+        self.frames.push_back((now, dt));
+        trim(&mut self.frames, now);
     }
 
     /// The figures now, with the ping and interpolation delay as they are.
     pub fn figures(&mut self, now: f64, ping: f32, interp: f32) -> NetFigures {
         trim(&mut self.down, now);
         trim(&mut self.up, now);
-        trim(&mut self.gaps, now);
-        // how unevenly the snapshots come: the mean distance of the gaps from their mean
-        let g = mean(&self.gaps);
-        let jitter = if self.gaps.len() < 2 {
+        trim(&mut self.transit, now);
+        trim(&mut self.frames, now);
+        // jitter: how far the snapshots' times on the way are from their mean, on average;
+        // less what our frames add on their own (one is seen at the next frame: over a
+        // frame of F that is F/4 on average), which is not the network's
+        let m = mean(&self.transit);
+        let spread = if self.transit.len() < 2 {
             0.0
         } else {
-            self.gaps.iter().map(|(_, v)| (v - g).abs()).sum::<f32>() / self.gaps.len() as f32
+            self.transit.iter().map(|(_, v)| (v - m).abs()).sum::<f32>() / self.transit.len() as f32
         };
         NetFigures {
             ping,
             down: mean(&self.down),
             up: mean(&self.up),
-            jitter,
+            jitter: (spread - mean(&self.frames) / 4.0).max(0.0),
             interp,
         }
     }
@@ -98,46 +111,57 @@ impl NetQuality {
 mod tests {
     use super::*;
 
-    /// Snapshots every 33 ms, no loss, a 40 ms ping: good. Any one figure past its mark
-    /// over the window: bad; and good again once it has passed out of the window.
+    /// Snapshots every 33 ms seen at the next frame. A steady network: good whatever the
+    /// frame rate; a very uneven one (0..200 ms on the way: 50 ms from the mean on
+    /// average): bad, 20 fps or 144; loss or ping past its mark: bad.
     #[test]
     fn the_sign_shows_while_the_network_is_bad() {
-        let mut q = NetQuality::default();
-        let mut now = 0.0;
-        let mut run = |q: &mut NetQuality, secs: f64, gap: f32, down: f32, up: u16| {
-            let mut k = 0;
-            while k as f64 * 0.033 < secs {
-                now += 0.033;
-                q.snapshot_gap(now, gap * if k % 2 == 0 { 1.0 } else { -1.0 } + 0.033);
-                if k % 30 == 0 {
+        // (seconds of play, frame time, the network's jitter, loss down, loss up ‰)
+        let run = |secs: f64, frame: f64, jitter: f64, down: f32, up: u16| {
+            let mut q = NetQuality::default();
+            let mut rng = toon_shared::rng::Rng::new(5);
+            let mut arrivals: Vec<(f64, f64)> = (0..(secs / 0.033) as usize)
+                .map(|k| {
+                    let sent = k as f64 * 0.033;
+                    (
+                        sent + 0.05 + rng.range(0.0, 2.0 * jitter as f32) as f64,
+                        sent,
+                    )
+                })
+                .collect();
+            arrivals.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut now = 0.0;
+            let mut next = 0;
+            while now < secs {
+                now += frame;
+                q.frame(now, frame as f32);
+                while next < arrivals.len() && arrivals[next].0 <= now {
+                    q.snapshot(now, arrivals[next].1);
+                    next += 1;
+                }
+                if (now / 1.0).fract() < frame {
                     q.down_loss(now, down);
                     q.up_loss(now, up);
                 }
-                k += 1;
             }
-            now
+            q.figures(now, 0.04, 0.08)
         };
-        let t = run(&mut q, 6.0, 0.002, 0.0, 0);
-        let f = q.figures(t, 0.04, 0.08);
-        assert!(!f.bad(), "{f:?}");
-        assert!(f.jitter < 0.005);
-        // snapshots 33 ± 40 ms apart
-        let t = run(&mut q, 6.0, 0.040, 0.0, 0);
-        assert!(q.figures(t, 0.04, 0.08).bad());
-        let t = run(&mut q, 6.0, 0.002, 0.0, 0);
-        assert!(
-            !q.figures(t, 0.04, 0.08).bad(),
-            "over once out of the window"
-        );
-        // 5% lost on the way down; then 3% up
-        let t = run(&mut q, 6.0, 0.002, 0.05, 0);
-        assert!(q.figures(t, 0.04, 0.08).bad());
-        let t = run(&mut q, 6.0, 0.002, 0.0, 30);
-        let f = q.figures(t, 0.04, 0.08);
+        for frame in [1.0 / 144.0, 1.0 / 60.0, 1.0 / 20.0] {
+            let f = run(6.0, frame, 0.0, 0.0, 0);
+            assert!(!f.bad() && f.jitter < 0.005, "{frame}: {f:?}");
+            assert!(run(6.0, frame, 0.002, 0.0, 0).jitter < 0.005);
+            let f = run(6.0, frame, 0.1, 0.0, 0);
+            assert!(f.bad(), "{frame}: {f:?}");
+        }
+        assert!(run(6.0, 1.0 / 60.0, 0.0, 0.05, 0).bad());
+        let f = run(6.0, 1.0 / 60.0, 0.0, 0.0, 30);
         assert!(f.bad() && (f.up - 0.03).abs() < 1e-4, "{f:?}");
-        // a high ping alone
-        let t = run(&mut q, 6.0, 0.002, 0.0, 0);
-        assert!(q.figures(t, 0.2, 0.08).bad());
-        assert!(!q.figures(t, 0.12, 0.08).bad());
+        let f = NetFigures {
+            ping: 0.2,
+            ..run(6.0, 1.0 / 60.0, 0.0, 0.0, 0)
+        };
+        assert!(f.bad());
+        let f = NetFigures { ping: 0.12, ..f };
+        assert!(!f.bad());
     }
 }

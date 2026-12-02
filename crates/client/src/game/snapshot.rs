@@ -63,10 +63,10 @@ impl GameClient {
         self.latest_tick = s.tick;
         if let Some(t) = self.netstat.last_snapshot {
             self.netstat.gaps.push((self.now - t) as f32);
-            self.netq.snapshot_gap(self.now, (self.now - t) as f32);
         }
         self.netstat.last_snapshot = Some(self.now);
         let st = s.tick as f64 * TICK_DT as f64;
+        self.netq.snapshot(self.now, st);
         let target = st - self.now;
         if !self.have_clock || (target - self.clock_offset).abs() > 0.25 {
             self.clock_offset = target;
