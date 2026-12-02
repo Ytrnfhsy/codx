@@ -60,6 +60,11 @@ struct Game {
     results: Vec<(u16, Option<toon_shared::interact::Refusal>)>,
     rows: Vec<ScoreRow>,
     mode: Mode,
+    /// When the newest snapshot came.
+    snap_at: Instant,
+    fired_by: HashMap<u8, u32>,
+    /// Bots brought so far (each to another spot).
+    brought: usize,
 }
 
 impl Game {
@@ -94,6 +99,9 @@ impl Game {
             results: Vec::new(),
             rows: Vec::new(),
             mode: Mode::Tdm,
+            snap_at: Instant::now(),
+            fired_by: HashMap::new(),
+            brought: 0,
         };
         g.sock
             .set_read_timeout(Some(Duration::from_millis(2)))
@@ -177,6 +185,9 @@ impl Game {
             S2C::Ping { ms, .. } => self.chan.send_unreliable(&C2S::Pong(ms)),
             S2C::Snapshot(s) => {
                 if s.tick >= self.tick {
+                    if s.tick > self.tick {
+                        self.snap_at = Instant::now();
+                    }
                     self.tick = s.tick;
                     self.state = s.state;
                     if s.me.alive && self.alive && s.me.hp < self.hp {
@@ -185,6 +196,9 @@ impl Game {
                     self.hp = s.me.hp;
                     self.alive = s.me.alive;
                     self.weapon = s.me.weapons[s.me.slot.min(1) as usize];
+                    for fx in &s.shots {
+                        *self.fired_by.entry(fx.id).or_default() += 1;
+                    }
                     self.players = s.players.into_iter().map(|p| (p.id, p)).collect();
                     for e in s.ents {
                         self.ents.insert(e.id(), e);
@@ -247,7 +261,8 @@ impl Game {
                     0
                 },
                 slot: 0,
-                interp_ms: 0,
+                // (how far behind it shows the others: since the newest snapshot came)
+                interp_ms: self.snap_at.elapsed().as_millis().min(1000) as u16,
                 at: self.clock(),
             });
             self.chan.send_unreliable(&input);
@@ -299,15 +314,29 @@ impl Game {
         self.run(0.3, 0.0);
     }
 
-    /// Fires at a player where the newest snapshot shows them (and says so in the stamp).
-    fn fire_at(&mut self, id: u8) {
+    /// Fires at a player where the newest snapshot shows them (and says so in the stamp);
+    /// whether there was a clear shot at them (something low in between may hide all of
+    /// them a bullet could hit).
+    fn fire_at(&mut self, id: u8) -> bool {
         let Some(p) = self.players.get(&id) else {
-            return;
+            return false;
         };
-        // (the chest, as they stand, crouch or lie)
-        let chest = [1.2, 0.8, 0.25][(p.stance as usize).min(2)];
-        let target = Vec3::from_array(p.pos) + vec3(0.0, chest, 0.0);
-        let d = (target - self.eye()).normalize();
+        // (the chest, as they stand, crouch or lie, or the head over something low in
+        // between: what a player would aim at of what shows)
+        let s = (p.stance as usize).min(2);
+        let eye = self.eye();
+        let Some(target) = [[1.0, 0.7, 0.25][s], [1.5, 1.25, 0.5][s]]
+            .into_iter()
+            .map(|h| Vec3::from_array(p.pos) + vec3(0.0, h, 0.0))
+            .find(|t| {
+                let world = self.world.as_ref().unwrap();
+                let dist = t.distance(eye);
+                world.bullet_trace(eye, (*t - eye) / dist, dist).0 >= dist - 0.4
+            })
+        else {
+            return false;
+        };
+        let d = (target - eye).normalize();
         // (turned to it first, as a game's frames do: the server checks the shot against
         // where we look)
         self.yaw = yaw_of(d);
@@ -321,6 +350,7 @@ impl Game {
             at: self.clock(),
         });
         self.run(0.5, 0.0);
+        true
     }
 
     /// An enemy bot on its feet (another team; in a battle royale another squad), other
@@ -343,12 +373,12 @@ impl Game {
     }
 
     /// An enemy bot brought a few metres in front of us (or behind: a wall may be in
-    /// front; `close`: within 2.5 m, where a bot sees whichever way it looks) and seen
-    /// (tries a few).
-    fn bring_bot(&mut self, but: Option<u8>, extra: &str, close: bool) -> (u8, f32) {
-        let far = [3, -3, 5, -5, 3, -3, 5, -5, 3, -3];
-        let near = [2, -2, 2, -2, 2, -2, 2, -2, 2, -2];
-        for m in if close { near } else { far } {
+    /// front) and seen (tries a few).
+    fn bring_bot(&mut self, but: Option<u8>, extra: &str) -> (u8, f32) {
+        for _ in 0..10 {
+            // (each try somewhere else: one spot may stay behind something)
+            self.brought += 1;
+            let m = [3, -3, 5, -5, 4, -4][self.brought % 6];
             self.run(0.5, 0.0);
             let Some(bot) = self.a_bot(but) else {
                 continue;
@@ -457,6 +487,7 @@ fn crash_and_return(g: Game, port: u16, mode: Mode) -> Game {
 /// back to a gun left 10 m off, taken), a shot at a bot counts, a bot shoots at us.
 fn plays_as_before(g: &mut Game, mode: Mode, gun: Option<(u16, Kind)>) {
     let before = g.corrections;
+    let start = g.body.pos;
     match gun {
         Some((gun, kind)) => {
             let at = match &g.ents[&gun] {
@@ -474,30 +505,43 @@ fn plays_as_before(g: &mut Game, mode: Mode, gun: Option<(u16, Kind)>) {
         None => g.walk(10.0),
     }
     assert_eq!(g.corrections, before, "{mode:?}: the position was put back");
+    // (in a battle royale the gun taken 10 m off shows the server has us where we are;
+    // its bots run off too fast to measure by)
+    if gun.is_some() {
+        return;
+    }
     // the server stands us where we walked to: a bot brought a few metres in front of
     // where the server has us shows up there, give or take its first steps (with our
     // walk not taken, 10 m off)
     g.rcon("bots passive on");
     let ahead = toon_shared::look_dir(g.yaw, 0.0);
     let me = g.body.pos;
-    let (bot, m) = g.bring_bot(None, "", false);
+    let (bot, m) = g.bring_bot(None, "");
     let want = me + vec3(ahead.x, 0.0, ahead.z).normalize() * m;
+    // (and where it would be were we still where we came back: it may have run a few
+    // metres by the time it shows, but is nearer the one than the other)
+    let stale = start + vec3(ahead.x, 0.0, ahead.z).normalize() * m;
     let at = Vec3::from_array(g.players[&bot].pos);
-    let off = vec3(at.x - want.x, 0.0, at.z - want.z).length();
+    let flat = |p: Vec3| vec3(at.x - p.x, 0.0, at.z - p.z).length();
+    let (off, off_stale) = (flat(want), flat(stale));
     assert!(
-        off < 4.0,
-        "{mode:?}: the server has us {off} m from where we are"
+        off < off_stale && off < 8.0,
+        "{mode:?}: the server has us {off} m from where we are ({off_stale} m from where we came back)"
     );
 }
 
-/// (With the bots: our shot at one counts, and one we hit shoots back. What they do is
-/// their own: these go wrong now and then without any drop too, so they run by hand:
-/// `cargo test --release --test return_play -- --ignored`.)
+/// With the bots: our shot at one counts, and a bot we hit (in a battle royale given a
+/// gun: they land with none) turns on us and shoots back, whatever it was busy with.
 fn fights_as_before(g: &mut Game, mode: Mode) {
     let hits = g.hits;
-    for _ in 0..6 {
-        let (bot, _) = g.bring_bot(None, "", false);
-        g.fire_at(bot);
+    for _ in 0..8 {
+        let (bot, _) = g.bring_bot(None, "");
+        if !g.fire_at(bot) {
+            // (no clear shot from here: a few steps aside)
+            g.yaw += std::f32::consts::FRAC_PI_2;
+            g.walk(3.0);
+            continue;
+        }
         if g.until(1.0, |g| g.hits > hits) {
             break;
         }
@@ -506,17 +550,16 @@ fn fights_as_before(g: &mut Game, mode: Mode) {
     g.rcon("bots passive off");
     let hurt = g.hurt;
     let mut shot = false;
-    // (sabotage: the bots race for the bomb; we carry it, so they come for us)
-    if mode == Mode::Sab {
-        let me = g.id.unwrap();
-        g.rcon(&format!("givebomb {me}"));
-    }
     for _ in 0..4 {
-        let (bot, _) = g.bring_bot(None, "", true);
+        let (bot, _) = g.bring_bot(None, "");
         if mode == Mode::Br {
             g.rcon(&format!("give gun uar15 {bot}"));
         }
-        g.fire_at(bot);
+        if !g.fire_at(bot) {
+            g.yaw += std::f32::consts::FRAC_PI_2;
+            g.walk(3.0);
+            continue;
+        }
         if g.until(6.0, |g| g.hurt > hurt || !g.alive) {
             shot = true;
             break;
@@ -525,7 +568,7 @@ fn fights_as_before(g: &mut Game, mode: Mode) {
     assert!(shot, "{mode:?}: no bot shot at us");
 }
 
-fn crash_in(mode: Mode, map: &str, port: u16, fights: bool) {
+fn crash_in(mode: Mode, map: &str, port: u16) {
     let _one = one_at_a_time();
     let mut srv = server(mode.short(), map, port);
     let mut g = Game::start(port, 0.0);
@@ -557,30 +600,28 @@ fn crash_in(mode: Mode, map: &str, port: u16, fights: bool) {
         }
     }
     plays_as_before(&mut g, mode, gun);
-    if fights {
-        fights_as_before(&mut g, mode);
-    }
+    fights_as_before(&mut g, mode);
     srv.shutdown();
 }
 
 #[test]
 fn back_after_the_game_was_killed_in_team_deathmatch() {
-    crash_in(Mode::Tdm, "depot", port(0), false);
+    crash_in(Mode::Tdm, "depot", port(0));
 }
 
 #[test]
 fn back_after_the_game_was_killed_in_sabotage() {
-    crash_in(Mode::Sab, "depot", port(1), false);
+    crash_in(Mode::Sab, "depot", port(1));
 }
 
 #[test]
 fn back_after_the_game_was_killed_in_a_battle_royale_round() {
-    crash_in(Mode::Br, "island", port(2), false);
+    crash_in(Mode::Br, "island", port(2));
 }
 
 /// The network drops for a few seconds; the same game comes back on a new connection by
 /// itself (its inputs and clock going on).
-fn short_drop(fights: bool) {
+fn short_drop() {
     let _one = one_at_a_time();
     let port = port(3);
     let mut srv = server("tdm", "depot", port);
@@ -592,42 +633,16 @@ fn short_drop(fights: bool) {
     assert!(g.until(15.0, |g| g.id.is_some() && g.alive), "not back");
     assert_eq!(g.id, id, "not the same player");
     plays_as_before(&mut g, Mode::Tdm, None);
-    if fights {
-        fights_as_before(&mut g, Mode::Tdm);
-    }
+    fights_as_before(&mut g, Mode::Tdm);
     srv.shutdown();
 }
 
 #[test]
 fn back_by_itself_after_a_short_drop() {
-    short_drop(false);
+    short_drop();
 }
 
-// ---- with the bots (by hand: `-- --ignored`), and the same with no drop to compare
-
-#[test]
-#[ignore]
-fn fights_after_coming_back_in_team_deathmatch() {
-    crash_in(Mode::Tdm, "depot", port(4), true);
-}
-
-#[test]
-#[ignore]
-fn fights_after_coming_back_in_sabotage() {
-    crash_in(Mode::Sab, "depot", port(5), true);
-}
-
-#[test]
-#[ignore]
-fn fights_after_coming_back_in_a_battle_royale_round() {
-    crash_in(Mode::Br, "island", port(6), true);
-}
-
-#[test]
-#[ignore]
-fn fights_after_a_short_drop() {
-    short_drop(true);
-}
+// ---- the same with no drop at all, to compare (by hand: `-- --ignored`)
 
 fn no_drop(mode: Mode, map: &str, port: u16) {
     let _one = one_at_a_time();
