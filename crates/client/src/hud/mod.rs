@@ -9,6 +9,7 @@ mod killfeed;
 mod markers;
 mod minimap;
 mod scope;
+pub use scope::smooth_hold;
 mod scoreboard;
 mod weapon_panel;
 
@@ -118,19 +119,8 @@ impl GameClient {
         }
         if self.scoped() && self.alive {
             self.draw_scope();
+            // (the rangefinder's distance is written by the holdover mark)
             self.draw_holdover(ui, view.fovy);
-            // the rangefinder: how far off is what the crosshair rests on, over the
-            // right arm of the cross
-            {
-                let (w, h) = (screen_width(), screen_height());
-                let label = match self.scope_range() {
-                    Some(d) => format!("{d:.0} {}", t("м", "m")),
-                    None => format!("--- {}", t("м", "m")),
-                };
-                let s = (h / 720.0).max(0.8);
-                let (x, y) = (w / 2.0 + h * 0.46 * 0.42, h / 2.0 - 30.0 * s);
-                ui.centered(&label, x, y, (22.0 * s).max(18.0) as u16, TEXT);
-            }
             // a variable scope says what it is set to, and how to turn it
             if self.scope_turns() {
                 let (w, h) = (screen_width(), screen_height());

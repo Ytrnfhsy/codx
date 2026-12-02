@@ -7,7 +7,7 @@ use toon_shared::map::MapId;
 use toon_shared::protocol::S2C;
 use toon_shared::tr;
 use toon_shared::tuning::{
-    FieldInfo, GrenadeTuning, MoveTuning, StreakTuning, Tuning, WeaponStats,
+    BotLevel, FieldInfo, GrenadeTuning, MoveTuning, StreakTuning, Tuning, WeaponStats,
 };
 use toon_shared::weapons::WeaponId;
 use toon_shared::{Mode, Team};
@@ -1087,6 +1087,8 @@ fn set_var(g: &mut Game, key: &str, v: &str) -> String {
         "motd" => g.cfg.motd = v.to_string(),
         _ => return format!("Невідомий ключ «{key}»"),
     }
+    let settings = g.settings();
+    g.broadcast(S2C::Settings(settings));
     if key != "password" {
         g.center_all(
             || {
@@ -1127,10 +1129,18 @@ fn list_fields(obj: &serde_json::Value, fields: &[FieldInfo], prefix: &str) -> S
 }
 
 /// `tune` admin command: inspect and change movement / weapon tuning live.
+/// `tune bots.spread`: each bot's own difference from the server's skill, ±.
+const BOT_SPREAD: &[FieldInfo] = &[(
+    "spread",
+    "Розкид окремого бота від рівня сервера, ±",
+    0.0,
+    0.3,
+)];
+
 pub fn tune(g: &mut Game, rest: &str) -> String {
     let mut args = rest.split_whitespace();
     let Some(first) = args.next() else {
-        return "Тонке налаштування:\n  tune movement — параметри руху\n  tune grenade — гранати (дальність кидка тощо)\n  tune streaks — кілстріки (пороги вбивств, урон, тривалість…)\n  tune weapons — список зброї\n  tune <зброя> — параметри зброї (напр. tune negev)\n  tune <шлях> <значення> — tune movement.sprint_speed 8, tune negev.weight 10\n  tune reset [movement|grenade|streaks|<зброя>|all]".into();
+        return "Тонке налаштування:\n  tune movement — параметри руху\n  tune grenade — гранати (дальність кидка тощо)\n  tune streaks — кілстріки (пороги вбивств, урон, тривалість…)\n  tune bots — боти за складністю (реакція, цілення…)\n  tune weapons — список зброї\n  tune <зброя> — параметри зброї (напр. tune negev)\n  tune <шлях> <значення> — tune movement.sprint_speed 8, tune negev.weight 10\n  tune reset [movement|grenade|streaks|<зброя>|all]".into();
     };
     let json = serde_json::to_value(&g.tuning).unwrap_or_default();
     let first_l = first.to_lowercase();
@@ -1143,6 +1153,7 @@ pub fn tune(g: &mut Game, rest: &str) -> String {
             "movement" | "move" => t.movement = def.movement,
             "grenade" | "grenades" => t.grenade = def.grenade,
             "streaks" | "streak" | "killstreaks" => t.streaks = def.streaks,
+            "bots" => t.bots = def.bots,
             w => match WeaponId::from_key(w) {
                 Some(id) => {
                     t.weapons.insert(id.key().into(), def.weapon(id).clone());
@@ -1166,6 +1177,16 @@ pub fn tune(g: &mut Game, rest: &str) -> String {
                 "Кілстріки (tune streaks.<ключ> <значення>); нагороди йдуть по колу:\n{}",
                 list_fields(&json["streaks"], StreakTuning::FIELDS, "")
             ),
+            "bots" => {
+                let mut out = format!(
+                    "Боти за складністю (tune bots.<рівень>.<ключ> <значення>; рівні easy 0.1, normal 0.4, hard 0.7, veteran 1.0, між ними — пропорційно); bots.spread = {} — розкид окремого бота ±\n",
+                    fmt_val(&json["bots"]["spread"])
+                );
+                for l in ["easy", "normal", "hard", "veteran"] {
+                    out += &format!("{l}:\n{}", list_fields(&json["bots"][l], BotLevel::FIELDS, ""));
+                }
+                out
+            }
             "weapons" => WeaponId::all()
                 .map(|w| {
                     let s = g.tuning.weapon(w);
@@ -1185,6 +1206,8 @@ pub fn tune(g: &mut Game, rest: &str) -> String {
         ["movement" | "move", f] => (vec!["movement".into(), f.to_string()], MoveTuning::FIELDS),
         ["grenade" | "grenades", f] => (vec!["grenade".into(), f.to_string()], GrenadeTuning::FIELDS),
         ["streaks" | "streak" | "killstreaks", f] => (vec!["streaks".into(), f.to_string()], StreakTuning::FIELDS),
+        ["bots", l @ ("easy" | "normal" | "hard" | "veteran"), f] => (vec!["bots".into(), l.to_string(), f.to_string()], BotLevel::FIELDS),
+        ["bots", "spread"] => (vec!["bots".into(), "spread".into()], BOT_SPREAD),
         ["weapons", w, f] | [w, f] if WeaponId::from_key(w).is_some() => {
             (vec!["weapons".into(), WeaponId::from_key(w).unwrap().key().into(), f.to_string()], WeaponStats::FIELDS)
         }

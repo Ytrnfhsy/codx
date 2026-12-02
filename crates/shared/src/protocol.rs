@@ -784,6 +784,8 @@ pub struct GameSettings {
     pub plant_time: f32,
     pub defuse_time: f32,
     pub bomb_timer: f32,
+    /// The bots' difficulty, 0..1 (the scoreboard names it).
+    pub bot_skill: f32,
 }
 
 /// Server → client.
@@ -923,6 +925,8 @@ pub enum S2C {
         id: u16,
         refused: Option<crate::interact::Refusal>,
     },
+    /// The match's settings changed mid-match (an admin's `set`).
+    Settings(GameSettings),
 }
 
 /// What proves an admin command comes from somebody who knows the password.

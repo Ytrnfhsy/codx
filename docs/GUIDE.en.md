@@ -37,14 +37,14 @@ Modes:
   minimap and over the ground with its distance, and goes away by itself once you are within
   15 m of it. In the plane you see how many players have not jumped
   yet. Through a sniper or any other magnifying scope the fog draws back (up to 2.5 times
-  further), and the server sends the players in the scope's view up to 850 m away. Over the
-  right arm of the scope's cross there is a rangefinder: the distance to whatever the
-  crosshair rests on (a player or a wall, up to 2 km). Under the centre is a **holdover
-  ladder**: a mark per 100 m (numbers are hundreds of metres, left and right by turns) worked
-  out from the gun's real ballistics and the current zoom: put the mark for its range on the
-  target and the dropping bullet hits. A yellow mark sets itself at the hold for the range
-  found, and the words under it say where to hold ("412 m · between 4 and 5"); an enemy's
-  range is kept for 2 s, so lifting the barrel over him does not lose it. The sniper rifles'
+  further), and the server sends the players in the scope's view up to 850 m away. On the scope cross's
+  upright is a **yellow holdover mark**: it moves smoothly to where to hold the target for the
+  range the rangefinder finds (to whatever the crosshair rests on, a player or a wall, up to
+  2 km), worked out from the gun's real ballistics and the current zoom; put the mark on the
+  target and the dropping bullet hits. The range is written small by it ("350 m"). Close by
+  (up to 100 m) the mark is the centre; when the rangefinder finds nothing there is no mark, and
+  "— m". An enemy's range is kept for 2 s (the mark is then thicker, with a lock by it), so
+  lifting the barrel over him does not make it jump. The sniper rifles'
   optics are 8×, the Alligator's 8–12× (mouse wheel).
   **Squads** ("Create server" → "Squads": everyone on their own / duos / fours; on a server
   `brsquad <1|2|4>` or `br.squad` in the config). Before the match a player is not on the
@@ -241,25 +241,38 @@ installs updates by itself (see [Updates](#updates)). Builds of a release tag ar
 
 ### Bots and difficulty
 
-Difficulty is set from 0 to 1 or by name: `easy`, `normal` (the default), `hard`, `veteran`.
-Each bot strays a little from the overall level, and a change in the admin panel
-(`set botskill hard`) takes effect at once, without a restart.
+Difficulty is set from 0 to 1 or by name: `easy` (0.1), `normal` (0.4, the default), `hard`
+(0.7), `veteran` (1.0). Each bot strays ±0.05 from the overall level, and a change in the admin
+panel (`set botskill hard`) takes effect at once, without a restart. The scoreboard (`Tab`)
+names the current level: "… · Bots: normal".
 
-* **They only see in front of them** (a 100–150° field of view) and notice an enemy **not at
+* **They only see in front of them** (a 100–130° field of view) and notice an enemy **not at
   once**: later if they are far away, at the edge of the view, crouching, lying or standing
   still; sooner if they shoot. An enemy behind their back is not seen. They **hear** shots and
   footsteps (but not the quiet shots of a bow or a crossbow) and turn towards the sound.
-* **They miss**: easy bots have a large error that never goes away (a shaking hand), a slow
-  reaction, they lag behind a moving target and hold recoil worse. Recoil and the spread while
-  moving work on bots just as on players.
+* **They see a player as late as their network**: where the player was their ping and
+  interpolation delay ago, as late as the player sees the bot. A bot's shot at a player counts
+  in that same past (as a player's shot counts in the world their client showed). Bots among
+  themselves: no delay.
+* **They miss**: the first shots after noticing mostly go to a side, and both the aim and
+  the pace (short bursts with long pauses at first) pick up; easy
+  bots have a large error that never goes away (a shaking hand), a slow reaction, they lag
+  behind a moving target and hold recoil worse. Recoil and the spread while moving work on bots
+  just as on players.
 
-Measured in tests (a duel with an enemy moving sideways):
+Measured in tests (`bot_skill.rs`, `bot_ttk.rs`): a bot with an assault rifle, a player standing
+20 m off, times from when the bot noticed them (a good network / Wi-Fi):
 
 | | easy | normal | hard | veteran |
 |---|---|---|---|---|
-| hits at 10 m | 13% | 44% | 64% | 73% |
-| hits at 25 m | 3% | 23% | 66% | 68% |
-| noticing an enemy at 20 m | 2.3 s | | | 0.4 s |
+| first shot | 1.0 s | 0.5 s | 0.43 s | 0.4 s |
+| kills (median) | 4-7 s, half not within 10 s | 1.9 / 1.9 s | 1.2 / 1.5 s | 0.9 / 1.1 s |
+| fastest | 2.2 s | 1.5 s | 0.8 s | 0.6 s |
+| hits of the first 5 shots / of all | 5-7% / 7% | 16% / 35% | 15% / 33% | 40% / 50% |
+
+Every bot number is in the config's `tuning.bots` (`tune bots`): four levels, anything between
+in proportion; `tune bots.normal.reaction 0.55` changes one number of one level, `bots.spread`
+each bot's spread, `tune reset bots` brings the factory ones back.
 
 ### Where players appear
 
@@ -483,7 +496,7 @@ clipboard, and a held `Backspace` keeps deleting.
 | Crouch / lie down | `C` / `Ctrl` (or `Z`) |
 | Fire / aim down sights (ADS) | `LMB` / `RMB` |
 | Reload | `R` |
-| Primary / secondary weapon | `1` / `2` / mouse wheel |
+| Primary / secondary weapon | `1` / `2` / mouse wheel (the wheel only when not aiming: through a variable scope it turns the magnification, through any other sight it does nothing) |
 | Grenade (hold to "cook") | `G` |
 | Smoke grenade (one per life) | hold and let go of `Q` |
 | Knife | `V` |
@@ -889,7 +902,9 @@ Three ways, all with the same commands:
    in the chat, their stats (kills, deaths, headshots, the longest kill, streaks, multi kills,
    knife / grenade / killstreak kills, what they killed with and what killed them, matches and
    wins, battle royale records), "Kick" and "Ban by IP" buttons. Kept in `data/players.json`.
-3. **From the game**: in the chat, `/rcon login <password>`, then `/rcon <command>`. The password
+3. **From the game**: in the chat, `/rcon login <password>`, then `/rcon <command>`; or on one
+   line, `/rcon login test; bots passive on; give gun awm`: the login first, the other commands
+   once logged in (so a password cannot hold a `;`). The password
    is not sent over the network: each command is signed with it (SHA-256 with the connection's
    one-time number and a counter), so an intercepted command can be neither replayed nor changed.
 
@@ -918,7 +933,8 @@ Three ways, all with the same commands:
 | `land` | onto dry ground below you (straight out of the plane) |
 | `bring mate [metres]`, `down mate` | `mate` is your first squadmate; negative metres: behind |
 
-Several commands at once, with `;`: `/rcon bots passive on; land; give gun scarh; give sight 3`.
+Several commands at once, with `;`: `/rcon bots passive on; land; give gun scarh; give sight 3`;
+the login can come first on the same line: `/rcon login test; bots passive on; give gun awm`.
 | `boom <x> <y> <z> [radius]` or `boom <player> [distance] [radius]` | an explosion at a point or in front of a player, to try how things break |
 | `set <key> <value>` | `scorelimit`, `timelimit`, `sabtime`, `rounds`, `bombtimer`, `planttime`, `defusetime`, `ff`, `autobalance`, `maxplayers`, `brmaxplayers`, `password`, `name`, `motd`, `botskill`, `spawnprotect`, `postmatch`, `bleedtime`, `revivetime`, `revivehp` |
 | `save` | save the current settings into the config |

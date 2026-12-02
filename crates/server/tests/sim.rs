@@ -153,6 +153,16 @@ fn admin_tuning_applies_live_and_reaches_clients() {
     );
     // persisted into the config section that `save` writes
     assert_eq!(g.cfg.tuning["weapons"]["negev"]["rpm"], 950.0);
+    // bots by difficulty, and each bot's own spread
+    let out = toon_server::admin::exec(&mut g, "tune bots.normal.reaction 0.55");
+    assert_eq!(out, "bots.normal.reaction = 0.55", "{out}");
+    assert_eq!(g.tuning.bots.normal.reaction, 0.55);
+    let out = toon_server::admin::exec(&mut g, "tune bots.spread 0.1");
+    assert_eq!(out, "bots.spread = 0.1", "{out}");
+    assert!(toon_server::admin::exec(&mut g, "tune bots").contains("veteran:"));
+    assert!(toon_server::admin::exec(&mut g, "tune bots.expert.reaction 1").contains("Невірний"));
+    toon_server::admin::exec(&mut g, "tune reset bots");
+    assert_eq!(g.tuning.bots, toon_shared::tuning::BotTuning::default());
 }
 
 /// Throws one grenade straight ahead (with the client's arc) and returns where it came to rest.

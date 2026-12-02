@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Git pre-commit hook: what CI fails fastest on, before the commit is made.
+#   ln -sf ../../tools/pre-commit .git/hooks/pre-commit     (once, from the repository)
+# Checks formatting, clippy with warnings as errors on the whole workspace, and that the
+# wire did not change without PROTOCOL_VERSION (the protocol lock). `git commit --no-verify`
+# skips it.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+fail() {
+    echo "pre-commit: $1" >&2
+    exit 1
+}
+echo "pre-commit: cargo fmt --check" >&2
+cargo fmt --all -- --check || fail "not formatted: run cargo fmt --all"
+echo "pre-commit: cargo clippy -D warnings" >&2
+cargo clippy --workspace --all-targets -q -- -D warnings || fail "clippy found problems"
+echo "pre-commit: protocol lock" >&2
+cargo test -q -p toon_shared --test protocol_lock ||
+    fail "the wire changed: bump PROTOCOL_VERSION, then UPDATE_PROTOCOL_LOCK=1 cargo test -p toon_shared --test protocol_lock"

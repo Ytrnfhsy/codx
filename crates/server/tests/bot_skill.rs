@@ -1,5 +1,8 @@
 //! Bot difficulty must scale: weak bots miss more and notice enemies later; nobody sees behind.
 
+mod common;
+
+use common::ttk::{measure, Does, GOOD, WIFI};
 use glam::vec3;
 use toon_server::config::ServerConfig;
 use toon_server::game::{Dest, Game};
@@ -102,12 +105,16 @@ fn accuracy_scales_with_skill() {
         let hard = accuracy(0.7, dist);
         let veteran = accuracy(1.0, dist);
         println!("{dist} m: easy={easy:.2} normal={normal:.2} hard={hard:.2} veteran={veteran:.2}");
+        // (against somebody strafing, seen through their lag: the target has a ping of
+        // 50 ms and shows others 100 ms late)
         assert!(
-            easy < normal && normal < hard && hard < veteran + 0.08,
+            easy < normal && normal < hard + 0.03 && hard < veteran + 0.05,
             "{dist} m: {easy} {normal} {hard} {veteran}"
         );
         assert!(easy < 0.2, "easy bots hit {easy} at {dist} m");
-        assert!(veteran > 0.4, "veteran bots hit only {veteran} at {dist} m");
+        assert!(veteran > 0.2, "veteran bots hit only {veteran} at {dist} m");
+        // nobody never misses any more
+        assert!(veteran < 0.75, "veteran bots hit {veteran} at {dist} m");
     }
 }
 
@@ -167,8 +174,11 @@ fn harder_bots_notice_and_shoot_sooner() {
     let (hard_n, hard_h) = avg(1.0);
     println!("20 m: easy notice {easy_n:.2}s first hit {easy_h:.2}s | veteran notice {hard_n:.2}s first hit {hard_h:.2}s");
     assert!(easy_n > 1.0, "easy bots spot too fast: {easy_n}");
-    assert!(hard_n < 0.6, "veteran bots too slow: {hard_n}");
-    assert!(easy_h > hard_h + 0.8);
+    assert!(
+        easy_n > hard_n + 0.5,
+        "veteran bots spot no sooner: {hard_n}"
+    );
+    assert!(easy_h > hard_h + 2.0);
 }
 
 #[test]
@@ -340,6 +350,88 @@ fn juking_makes_bots_miss() {
         assert!(jukes >= last - 0.02, "better bots read jukes better");
         last = jukes;
     }
-    // a normal bot hits somebody turning sharply only now and then
-    assert!(juke(0.4, 20.0, 0.45).0 < 0.1);
+    // a normal bot hits somebody turning sharply only now and then (under half of what it
+    // hits standing still)
+    assert!(juke(0.4, 20.0, 0.45).0 < 0.15);
+}
+
+/// What each difficulty is meant to be, against a player standing 20 m off with an
+/// assault rifle in the bot's hands, on a good network and on Wi-Fi (the bot sees the
+/// player as late as the player sees it); times from when the bot noticed the player.
+/// Normal: fires 0.4-0.6 s after noticing, hits 10-20% of its first five shots and gets
+/// better, and its fire picks up (short bursts, long pauses at first), so that it kills no
+/// sooner than about 1.2 s. Easy: much weaker. Veteran: about 1 s, and it
+/// misses too (no more near-perfect aim). Hard: between.
+#[test]
+fn each_difficulty_is_what_it_should_be() {
+    for (net, lag) in [("good", GOOD), ("Wi-Fi", WIFI)] {
+        let m = |skill: f32| measure(skill, 20.0, Does::Stands, lag, 20);
+        let (easy, normal, hard, veteran) = (m(0.1), m(0.4), m(0.7), m(1.0));
+        for (name, x) in [
+            ("easy", &easy),
+            ("normal", &normal),
+            ("hard", &hard),
+            ("veteran", &veteran),
+        ] {
+            println!(
+                "{net}, {name}: reaction {:.2} s, kill {:.2} s (fastest {:.2}), first five \
+                 {:.0}%, all {:.0}%, no kill {}",
+                x.reaction,
+                x.kill,
+                x.fastest,
+                x.first5 * 100.0,
+                x.all * 100.0,
+                x.no_kill
+            );
+        }
+        assert!(
+            (0.4..=0.6).contains(&normal.reaction),
+            "{net}: normal reacts in {}",
+            normal.reaction
+        );
+        assert!(
+            normal.fastest >= 1.1,
+            "{net}: normal killed in {}",
+            normal.fastest
+        );
+        assert!(
+            (1.4..=3.5).contains(&normal.kill),
+            "{net}: normal kills in {}",
+            normal.kill
+        );
+        assert!(
+            (0.08..=0.25).contains(&normal.first5) && normal.first5 < normal.all,
+            "{net}: normal's first shots {} (all {})",
+            normal.first5,
+            normal.all
+        );
+        assert!(
+            easy.no_kill >= 5 || easy.kill >= 2.0 * normal.kill,
+            "{net}: easy kills in {} ({} not)",
+            easy.kill,
+            easy.no_kill
+        );
+        assert!(easy.all < 0.12, "{net}: easy hits {}", easy.all);
+        assert!(
+            (0.6..=1.4).contains(&veteran.kill),
+            "{net}: veteran kills in {}",
+            veteran.kill
+        );
+        assert!(
+            veteran.first5 < 0.75,
+            "{net}: veteran's first shots {}",
+            veteran.first5
+        );
+        assert!(
+            veteran.kill < hard.kill && hard.kill < normal.kill,
+            "{net}: {} {} {}",
+            veteran.kill,
+            hard.kill,
+            normal.kill
+        );
+        assert!(
+            veteran.reaction <= hard.reaction + 0.02 && hard.reaction <= normal.reaction + 0.02,
+            "{net}: reactions"
+        );
+    }
 }

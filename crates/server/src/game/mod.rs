@@ -473,6 +473,7 @@ impl Game {
             plant_time: self.cfg.sab.plant_time,
             defuse_time: self.cfg.sab.defuse_time,
             bomb_timer: self.cfg.sab.bomb_timer,
+            bot_skill: self.cfg.bot_skill,
         }
     }
     /// Applies new tuning live and pushes it to every client.

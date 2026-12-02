@@ -35,7 +35,8 @@ pub const BOT_NAMES: [&str; 20] = [
     "Мурчик",
 ];
 
-/// Everything that depends on difficulty, derived from a single skill value 0..1.
+/// Everything that depends on difficulty, for one skill value 0..1: the server's tuning
+/// (`Tuning::bots`) at that skill, the angles worked out.
 #[derive(Clone, Copy, Debug)]
 pub struct SkillProfile {
     /// Seconds between noticing an enemy and opening fire.
@@ -70,41 +71,48 @@ pub struct SkillProfile {
     pub memory: f32,
     /// How well recoil is pulled down (0..1).
     pub recoil_control: f32,
+    /// An automatic gun's burst and the pause after it (s).
+    pub burst: f32,
+    pub burst_pause: f32,
+    /// Seconds from when it may first fire until its bursts are full and its pauses short
+    /// (it starts with short bursts and long pauses).
+    pub fire_ramp: f32,
+    /// How long a change in the target's movement takes to be read (s).
+    pub read_lag: f32,
+    /// How fully the target's movement is led (0..1).
+    pub lead: f32,
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
-/// Geometric interpolation: every step of skill multiplies precision by the same factor.
-fn glerp(a: f32, b: f32, t: f32) -> f32 {
-    a * (b / a).powf(t)
-}
-
 impl SkillProfile {
-    pub fn new(s: f32) -> SkillProfile {
-        let s = s.clamp(0.0, 1.0);
-        // aiming improves slowly at first: "normal" bots still miss a fair bit,
-        // only hard/veteran bots are really precise
-        let a = s;
+    pub fn new(bots: &toon_shared::tuning::BotTuning, s: f32) -> SkillProfile {
+        let l = bots.at(s.clamp(0.0, 1.0));
         SkillProfile {
-            reaction: lerp(0.95, 0.2, s),
-            notice_base: lerp(0.9, 0.12, s),
-            notice_per_m: lerp(0.045, 0.006, s),
-            fov_cos: lerp(50f32, 75.0, s).to_radians().cos(),
-            max_sight: lerp(45.0, 95.0, s),
-            hearing: lerp(14.0, 38.0, s),
-            footsteps: lerp(3.0, 9.0, s),
-            aim_initial: glerp(0.4, 0.05, a),
-            aim_settle: lerp(0.7, 4.5, a),
-            aim_wobble: glerp(0.27, 0.006, a),
-            track_lag: lerp(0.2, 0.12, a),
-            fire_tolerance: lerp(0.22, 0.035, a),
-            turn_speed: lerp(2.0, 9.0, s),
-            ads_distance: lerp(30.0, 8.0, s),
-            head_bias: lerp(0.0, 0.35, s * s),
-            memory: lerp(1.5, 4.5, s),
-            recoil_control: lerp(0.1, 0.85, a),
+            reaction: l.reaction,
+            notice_base: l.notice_base,
+            notice_per_m: l.notice_per_m,
+            fov_cos: l.fov_deg.to_radians().cos(),
+            max_sight: l.max_sight,
+            hearing: l.hearing,
+            footsteps: l.footsteps,
+            aim_initial: l.aim_initial,
+            aim_settle: l.aim_settle,
+            aim_wobble: l.aim_wobble,
+            track_lag: l.track_lag,
+            fire_tolerance: l.fire_tolerance,
+            turn_speed: l.turn_speed,
+            ads_distance: l.ads_distance,
+            head_bias: l.head_bias,
+            memory: l.memory,
+            recoil_control: l.recoil_control,
+            burst: l.burst,
+            burst_pause: l.burst_pause,
+            fire_ramp: l.fire_ramp,
+            read_lag: l.read_lag,
+            lead: l.lead,
         }
     }
 }
@@ -135,7 +143,7 @@ pub fn skill_name(s: f32) -> &'static str {
 }
 
 pub struct Bot {
-    /// Personal deviation from the server-wide skill.
+    /// Personal deviation from the server-wide skill, -1..1 of `Tuning::bots.spread`.
     pub skill_offset: f32,
     /// Battle royale: when to jump out of the plane.
     pub br_jump_at: f64,
@@ -244,7 +252,7 @@ impl Bot {
 
     pub fn new(rng: &mut Rng) -> Bot {
         Bot {
-            skill_offset: rng.range(-0.1, 0.1),
+            skill_offset: rng.range(-1.0, 1.0),
             awareness: Vec::new(),
             last_percept: 0.0,
             alert: None,
@@ -491,8 +499,9 @@ impl Game {
         let vel = me.body.vel;
         let hp = me.hp;
         let protected_me = me.protected_until > time;
-        let skill = (self.cfg.bot_skill + bot.skill_offset).clamp(0.0, 1.0);
-        let sk = SkillProfile::new(skill);
+        let skill =
+            (self.cfg.bot_skill + bot.skill_offset * self.tuning.bots.spread).clamp(0.0, 1.0);
+        let sk = SkillProfile::new(&self.tuning.bots, skill);
         let walk_speed = self.tuning.movement.walk_speed;
         // how far it looks: as far as its best loaded gun reaches (a sniper scans the hills)
         let ballistic = Ballistics::of(weapon);
@@ -570,20 +579,26 @@ impl Game {
                 if !o.alive || o.id == id || friend || !o.team.is_playing() {
                     continue;
                 }
-                let c = o.chest();
+                // a person is seen as late as they see us: by their ping and how far behind
+                // their client shows others (a bot, as it is)
+                let late = o.rewind(self.cfg.max_rewind);
+                let back = o.rewound(time - late).0 - o.body.pos;
+                let (c, o_eye) = (o.chest() + back, o.eye() + back);
                 let to = c - eye;
                 let d = to.length();
                 let flat = vec3(to.x, 0.0, to.z).normalize_or_zero();
                 let facing = flat.dot(fwd);
-                let shooting = time - o.last_shot < 0.6;
+                // (the last shot only is known: one fired a moment ago, under their lag, is
+                // taken as part of firing that went on)
+                let shooting = time - o.last_shot < 0.6 + late;
                 let hit_me = bot
                     .attacked_by
                     .map(|a| a.0 == o.id && time - a.2 < 2.0)
                     .unwrap_or(false);
                 let in_view = d < sight && (facing > sk.fov_cos || d < 2.5) && time >= blind;
                 let los = in_view
-                    && ((self.world.line_of_sight(eye, o.eye())
-                        && !smoke_blocks(eye, o.eye(), clouds))
+                    && ((self.world.line_of_sight(eye, o_eye)
+                        && !smoke_blocks(eye, o_eye, clouds))
                         || (self.world.line_of_sight(eye, c) && !smoke_blocks(eye, c, clouds)));
                 // sounds outside the view make the bot turn around
                 let moving = vec2(o.body.vel.x, o.body.vel.z).length() > 2.0
@@ -596,7 +611,7 @@ impl Game {
                 };
                 let audible = (shooting && d < hearing) || (moving && d < sk.footsteps) || hit_me;
                 if !los && audible && heard.map(|h| d < h.1).unwrap_or(true) {
-                    heard = Some((o.body.pos, d));
+                    heard = Some((o.body.pos + back, d));
                 }
                 let entry = match bot.awareness.iter().position(|e| e.0 == o.id) {
                     Some(i) => i,
@@ -648,9 +663,14 @@ impl Game {
                         }
                         bot.target = Some(t);
                         bot.seen_at = time + self.rng.range(-0.1, 0.25) as f64;
-                        let a = self.rng.range(0.0, std::f32::consts::TAU);
+                        // (mostly to a side: a body is tall, an error straight down
+                        // would still hit the legs)
                         let m = sk.aim_initial * self.rng.range(0.6, 1.0);
-                        bot.aim_err = vec2(a.cos() * m, a.sin() * m * 0.6);
+                        let side = if self.rng.chance(0.5) { 1.0 } else { -1.0 };
+                        bot.aim_err = vec2(
+                            side * m * self.rng.range(0.7, 1.0),
+                            m * self.rng.range(-0.3, 0.3),
+                        );
                         bot.shot_streak = 0;
                     }
                 }
@@ -662,13 +682,14 @@ impl Game {
     /// The target as the bot sees it (where it was a moment ago).
     fn bot_target(&self, bot: &mut Bot, v: &BotView) -> Option<Seen> {
         let BotView { time, sk, .. } = *v;
-        // (a person sees where the target was a moment ago, not where it is now)
-        let lag_t = time - sk.track_lag as f64;
+        // (a person sees where the target was a moment ago, not where it is now; a person
+        // as target, later still by their own lag: `bot_perceive`)
         let target = bot
             .target
             .and_then(|t| self.p(t))
             .filter(|t| t.alive)
             .map(|t| {
+                let lag_t = time - sk.track_lag as f64 - t.rewind(self.cfg.max_rewind);
                 let then = t
                     .history
                     .iter()
@@ -750,12 +771,12 @@ impl Game {
         if let Some((_, chest, head, _, tvel, _)) = target {
             // its movement is read with a delay: a sharp turn fools a weak shooter for a
             // good part of a second, a veteran only briefly
-            let read = lerp(0.55, 0.22, skill);
+            let read = sk.read_lag;
             bot.vel_seen = bot.vel_seen.lerp(tvel, (dt / read).min(1.0));
             // aimed ahead of where it was seen: by the moment it was seen ago and the
             // bullet's flight (better bots lead more fully)
             let seen = chest.lerp(head, sk.head_bias);
-            let ahead = bot.vel_seen * lerp(0.5, 0.82, skill);
+            let ahead = bot.vel_seen * sk.lead;
             let (aim, _) = lead(eye, seen + ahead * sk.track_lag, ahead, ballistic.velocity);
             let d = aim - eye;
             dist_to_target = d.length();
@@ -858,19 +879,28 @@ impl Game {
                 && !reloading
                 && in_range
             {
+                // the fire picks up: short bursts with long pauses at first
+                let warm = if sk.fire_ramp > 0.0 {
+                    ((time - bot.seen_at - sk.reaction as f64) as f32 / sk.fire_ramp)
+                        .clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                let (shorter, longer) = (0.35 + 0.65 * warm, 1.0 + 1.5 * (1.0 - warm));
                 let can = if def.auto {
                     if time > bot.burst_until && time > bot.pause_until {
                         // weak bots spray long bursts, good ones tap
-                        let len = lerp(1.1, 0.45, skill) * self.rng.range(0.6, 1.2);
+                        let len = sk.burst * shorter * self.rng.range(0.6, 1.2);
                         bot.burst_until = time + len as f64;
                         bot.pause_until = bot.burst_until
-                            + lerp(0.2, 0.35, skill) as f64 * self.rng.range(0.7, 1.4) as f64;
+                            + (sk.burst_pause * longer) as f64 * self.rng.range(0.7, 1.4) as f64;
                     }
                     time <= bot.burst_until
                 } else if time >= bot.next_semi {
                     bot.next_semi = time
-                        + (def.fire_interval() * self.rng.range(1.15, lerp(2.6, 1.5, skill)))
-                            as f64;
+                        + (def.fire_interval()
+                            * self.rng.range(1.15, lerp(2.6, 1.5, skill))
+                            * longer) as f64;
                     true
                 } else {
                     false
