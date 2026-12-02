@@ -802,6 +802,17 @@ shown in the game (Esc → "Leaderboards", with your own place) and on the serve
 (`http://<server>:<port>/`, JSON at `/api/top`). A new longest-kill record and a new leader are
 announced in the chat with a ★.
 
+**What records are kept under.** Each installation of the game makes itself a secret once,
+128 random bits from the system's secure source (`player_secret` in `settings.json`), and sends
+it to the server on joining. The server keeps and shows it nowhere: the records,
+`players.json`, the admin panel and the log see only `@` and the start of its SHA-256, which the
+secret cannot be got back from. Older installations still send their old 64-bit number: the
+server moves what it kept under it to the new identity once. **The secret goes in the join
+message as plain text over UDP**: on somebody else's network (an open Wi-Fi) it could in
+principle be overheard and used to join under your records. So do not use it anywhere but the
+game and do not post your `settings.json`; to get a new one, delete the `player_secret` line (the
+records on servers stay under the old one).
+
 ### Docker
 
 ```sh
