@@ -46,10 +46,18 @@ pub enum Action {
     Ping,
     /// The squad lobby before a battle royale match.
     Squad,
+    /// In a car: to its seat 1 (the wheel) .. 4, if free.
+    Seat1,
+    Seat2,
+    Seat3,
+    Seat4,
 }
 
 impl Action {
-    pub const ALL: [Action; 31] = [
+    /// The keys to a car's seats, the driver's first.
+    pub const SEATS: [Action; 4] = [Action::Seat1, Action::Seat2, Action::Seat3, Action::Seat4];
+
+    pub const ALL: [Action; 35] = [
         Action::Forward,
         Action::Back,
         Action::Left,
@@ -81,6 +89,10 @@ impl Action {
         Action::NextThrow,
         Action::Ping,
         Action::Squad,
+        Action::Seat1,
+        Action::Seat2,
+        Action::Seat3,
+        Action::Seat4,
     ];
 
     pub fn name(self) -> &'static str {
@@ -122,6 +134,16 @@ impl Action {
                 "Ping (twice: «enemy here»)",
             ),
             Action::Squad => t("Загін (перед матчем)", "Squad (before the match)"),
+            Action::Seat1 => t("У машині: за кермо", "In a car: the wheel"),
+            Action::Seat2 => t("У машині: пасажир спереду", "In a car: front passenger"),
+            Action::Seat3 => t(
+                "У машині: пасажир ззаду ліворуч",
+                "In a car: rear left passenger",
+            ),
+            Action::Seat4 => t(
+                "У машині: пасажир ззаду праворуч",
+                "In a car: rear right passenger",
+            ),
         }
     }
 
@@ -161,6 +183,11 @@ impl Action {
             Action::NextThrow => [k(K::X), Bind::None],
             Action::Ping => [Bind::Mouse(2), Bind::None],
             Action::Squad => [k(K::F2), Bind::None],
+            // (1 and 2 pick the gun, which passengers shoot; 4 and 5 the killstreak)
+            Action::Seat1 => [k(K::Key6), Bind::None],
+            Action::Seat2 => [k(K::Key7), Bind::None],
+            Action::Seat3 => [k(K::Key8), Bind::None],
+            Action::Seat4 => [k(K::Key9), Bind::None],
         }
     }
 }

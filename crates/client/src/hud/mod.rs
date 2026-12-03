@@ -837,6 +837,22 @@ impl GameClient {
     /// the verb from the one table (`lang::prompt`); a held thing gets the server's
     /// progress bar under it.
     fn draw_use_hint(&self, ui: &Ui, cx: f32, y: f32) {
+        // in a car: the keys to the other free seats
+        if let Some((car, mine)) = self.seat() {
+            let free: Vec<String> = (0..toon_shared::cars::SEATS)
+                .filter(|&s| s != mine && car.seats[s] == 255)
+                .map(|s| format!("{} — {}", key(Action::SEATS[s]), seat_label(s)))
+                .collect();
+            if !free.is_empty() {
+                let text = format!(
+                    "{}: {}",
+                    pick_text(toon_shared::lang::prompt::CHANGE_SEAT),
+                    free.join(",  ")
+                );
+                ui.centered(&text, cx, y, 18, MUTED);
+            }
+            return;
+        }
         let k = key(Action::Use);
         if let Some(h) = self.hold_target {
             let verb = pick_text(h.kind.prompt());
@@ -891,10 +907,10 @@ impl GameClient {
             return;
         }
         let verb = pick_text(crate::game::kind_of(pick).prompt());
-        // doors and boxes need no name, a car's comes after a colon
+        // doors and boxes need no name, a car only its seat
         let text = match pick {
             Pick::Door(_) | Pick::DeathBox => format!("{k} — {verb}"),
-            Pick::Car(_) => format!("{k} — {verb}: {what}"),
+            Pick::Car(..) => format!("{k} — {what}"),
             _ => format!("{k} — {verb} {what}"),
         };
         ui.centered(&text, cx, y, 20, TEXT);
@@ -911,11 +927,20 @@ impl GameClient {
     }
 }
 
+/// What a car's seat is called in hints: the wheel or a passenger's.
+fn seat_label(k: usize) -> &'static str {
+    if k == 0 {
+        t("за кермо", "at the wheel")
+    } else {
+        t("пасажиром", "as a passenger")
+    }
+}
+
 /// What a pick-up prompt calls a thing on the ground.
 fn pick_label(p: Pick) -> String {
     match p {
         Pick::Weapon(w) => w.def().name().into(),
-        Pick::Car(k) => k.name().into(),
+        Pick::Car(_, s) => seat_label(s as usize).into(),
         Pick::DeathBox => t("ящик", "box").into(),
         Pick::Door(_) => t("двері", "door").into(),
         Pick::Loot(k, n) => match k {
@@ -929,6 +954,16 @@ fn pick_label(p: Pick) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A car's hint says which seat the use key takes (0 the driver's): «F — за кермо».
+    #[test]
+    fn a_car_hint_names_the_seat() {
+        use toon_shared::cars::CarKind;
+        toon_shared::lang::with(toon_shared::lang::Lang::Uk, || {
+            assert_eq!(pick_label(Pick::Car(CarKind::Jeep, 0)), "за кермо");
+            assert_eq!(pick_label(Pick::Car(CarKind::Boat, 2)), "пасажиром");
+        });
+    }
 
     /// Countdowns round up: 0:00 only once the time is over.
     #[test]

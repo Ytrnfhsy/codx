@@ -49,18 +49,23 @@ fn a_knife_ignores_a_body_with_a_broken_position() {
     assert_eq!(g.state, MatchState::Playing);
     let (me, foe, broken) = (ids[0], ids[1], ids[2]);
     let at = Vec3::new(-18.0, 0.0, 0.0);
-    for (id, pos) in [
-        (me, at),
-        (foe, at + look_dir(0.0, 0.0) * 1.2),
-        (broken, Vec3::NAN),
-    ] {
-        let p = g.pm(id).unwrap();
-        p.alive = true;
-        p.hp = MAX_HEALTH;
-        p.protected_until = 0.0;
-        p.body.pos = pos;
-        p.yaw = 0.0;
-        p.pitch = 0.0;
+    // (held there a few ticks: the knife strikes where the attacker saw them, a moment ago)
+    for _ in 0..20 {
+        for (id, pos) in [
+            (me, at),
+            (foe, at + look_dir(0.0, 0.0) * 1.2),
+            (broken, Vec3::NAN),
+        ] {
+            let p = g.pm(id).unwrap();
+            p.alive = true;
+            p.hp = MAX_HEALTH;
+            p.protected_until = 0.0;
+            p.body.pos = pos;
+            p.body.vel = Vec3::ZERO;
+            p.yaw = 0.0;
+            p.pitch = 0.0;
+        }
+        g.tick(TICK_DT);
     }
     g.handle(me, C2S::Melee);
     assert!(

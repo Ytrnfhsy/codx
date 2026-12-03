@@ -206,6 +206,16 @@ impl World {
         }
     }
 
+    /// Where the use key reaches for door `k`: the middle of its panel as it stands now
+    /// (in the doorway when shut, swung into or out of the room when open) and, open, the
+    /// middle of the doorway too (one looking through it, the panel beside them); the
+    /// better of the two counts, the same from either side.
+    pub fn door_points(&self, k: usize) -> Option<[Vec3; 2]> {
+        let d = self.doors.get(k)?;
+        let [min, max] = d.panel_in(self.door_state(k));
+        Some([(min + max) * 0.5, d.centre()])
+    }
+
     /// The box door `k` would take up in a state.
     pub fn door_box(&self, k: usize, state: u8) -> Option<Aabb> {
         let [min, max] = self.doors.get(k)?.panel_in(state);

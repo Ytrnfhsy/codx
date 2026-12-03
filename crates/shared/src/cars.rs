@@ -99,6 +99,19 @@ impl CarState {
     pub fn velocity(&self) -> Vec3 {
         self.forward() * self.speed + Vec3::Y * self.vy
     }
+    /// The seat someone standing at `from` gets into: the free one nearest to them — by
+    /// the driver's door the wheel, by a back door that back seat; taken, the nearest free
+    /// one. None when the car is full. (The server seats them by it, the client's hint
+    /// names it.)
+    pub fn seat_for(&self, kind: CarKind, free: [bool; SEATS], from: Vec3) -> Option<usize> {
+        (0..SEATS).filter(|&k| free[k]).min_by(|&a, &b| {
+            let d = |k: usize| {
+                let s = self.to_world(kind.seat(k));
+                (s.x - from.x).powi(2) + (s.z - from.z).powi(2)
+            };
+            d(a).total_cmp(&d(b))
+        })
+    }
 }
 
 fn water(world: &World) -> Option<f32> {

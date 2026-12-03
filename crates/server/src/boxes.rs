@@ -8,6 +8,10 @@ use glam::{vec3, Vec3};
 use toon_shared::interact::Kind;
 use toon_shared::protocol::{BoxView, EntSnap, LootKind};
 
+/// How far apart (m, on the ground) death boxes and supply crates stand: one never
+/// takes another's place, and each can be reached on its own.
+pub const BOX_GAP: f32 = 1.1;
+
 #[derive(Clone, Debug)]
 pub struct DeathBox {
     pub id: u16,
@@ -36,22 +40,68 @@ impl Game {
             .p(victim)
             .map(|p| (p.body.pos, p.name.clone()))
             .unwrap_or_default();
-        let floor = self
-            .world
-            .floor_below(pos + vec3(0.0, 0.5, 0.0), 4.0)
-            .or_else(|| self.world.ground(pos.x, pos.z))
-            .unwrap_or(pos.y);
+        let at = self.free_box_spot(pos);
         let id = self.new_ent_id();
         self.br.boxes.push(DeathBox {
             id,
             owner: victim,
             name,
-            pos: vec3(pos.x, floor, pos.z),
+            pos: at,
             items: Vec::new(),
             guns: Vec::new(),
             born: self.time,
         });
         self.br.boxes.len() - 1
+    }
+
+    /// Where a box for somebody who fell at `pos` goes: there, on the floor, or the
+    /// nearest place round it no box or crate already takes (`BOX_GAP` apart), on about
+    /// the same floor and in sight of where they fell (not through a wall).
+    pub fn free_box_spot(&self, pos: Vec3) -> Vec3 {
+        let floor_at = |p: Vec3| {
+            self.world
+                .floor_below(p + vec3(0.0, 0.5, 0.0), 4.0)
+                .or_else(|| self.world.ground(p.x, p.z))
+        };
+        let here = vec3(pos.x, floor_at(pos).unwrap_or(pos.y), pos.z);
+        let taken: Vec<Vec3> = self
+            .br
+            .boxes
+            .iter()
+            .map(|b| b.pos)
+            .chain(
+                self.br
+                    .drops
+                    .iter()
+                    .map(|d| vec3(d.pos.x, d.ground, d.pos.z)),
+            )
+            .collect();
+        let free = |p: Vec3| {
+            taken
+                .iter()
+                .all(|t| vec3(t.x - p.x, 0.0, t.z - p.z).length() >= BOX_GAP)
+        };
+        if free(here) {
+            return here;
+        }
+        for ring in 1..=4 {
+            let r = ring as f32 * BOX_GAP;
+            let n = 8 * ring;
+            for k in 0..n {
+                let a = k as f32 / n as f32 * std::f32::consts::TAU;
+                let q = here + vec3(a.cos() * r, 0.0, a.sin() * r);
+                let Some(fl) = floor_at(q) else { continue };
+                let p = vec3(q.x, fl, q.z);
+                let up = vec3(0.0, 0.5, 0.0);
+                if (fl - here.y).abs() < 0.6
+                    && free(p)
+                    && self.world.line_of_sight(here + up, p + up)
+                {
+                    return p;
+                }
+            }
+        }
+        here
     }
 
     fn box_near(&self, id: u8, box_id: u16) -> Option<usize> {

@@ -1546,13 +1546,17 @@ impl Game {
             return;
         }
         let time = self.time;
+        let max_rewind = self.cfg.max_rewind;
         let Some(p) = self.pm(id) else { return };
         if !p.alive || p.downed || time < p.melee_ready || time < p.protected_until {
             return;
         }
         p.melee_ready = time + MELEE_COOLDOWN as f64;
         let eye = p.eye();
-        let fwd = look_dir(p.yaw, p.pitch);
+        let feet = p.body.pos;
+        // (where the attacker saw the others when they struck, like a shot)
+        let seen = time - p.rewind(max_rewind);
+        let fwd = look_dir(p.yaw, 0.0);
         let ff = self.cfg.friendly_fire;
         let target = self
             .players
@@ -1560,13 +1564,16 @@ impl Game {
             .flatten()
             .filter(|o| o.alive && o.id != id && (ff || !self.allied_ids(id, o.id)))
             .filter_map(|o| {
-                let c = o.chest();
-                let to = c - eye;
-                let d = to.length();
+                let (pos, _, stance) = o.rewound(seen);
+                let c = pos + vec3(0.0, stance.height() * 0.62, 0.0);
+                // body to body along the ground, in front, about level, not through a wall
+                let flat = vec3(pos.x - feet.x, 0.0, pos.z - feet.z);
+                let d = flat.length();
                 // (a body with a broken position is nobody to stab)
                 if !d.is_finite()
-                    || d > MELEE_RANGE + 0.5
-                    || to.normalize().dot(fwd) < 0.55
+                    || d > MELEE_RANGE
+                    || (pos.y - feet.y).abs() > MELEE_HEIGHT
+                    || d > 0.3 && flat.dot(fwd) < 0.5 * d
                     || !self.world.line_of_sight(eye, c)
                 {
                     return None;

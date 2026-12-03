@@ -3,6 +3,7 @@
 use crate::game::Game;
 use glam::{vec2, vec3, Vec2, Vec3};
 use toon_shared::ballistics::{lead, Ballistics};
+use toon_shared::consts::MELEE_RANGE;
 use toon_shared::physics::{MoveInput, Stance};
 use toon_shared::prof;
 use toon_shared::protocol::{flags, MatchState};
@@ -950,6 +951,21 @@ impl Game {
                     pitch += (def.recoil_v * 0.55 * ads_k * ramp * self.rng.range(0.8, 1.2))
                         .to_radians();
                     yaw += (def.recoil_h * 0.5 * ads_k * self.rng.range(-1.0, 1.0)).to_radians();
+                }
+            }
+            // the knife: an enemy within its reach, and no shot to fire right now (an empty
+            // gun, a reload, empty hands) — the same reach as a person's (`Game::melee`)
+            if let Some((_, chest, _, _, _, _)) = target {
+                let near = vec2(chest.x - eye.x, chest.z - eye.z).length();
+                let no_shot = mag == 0 || reloading;
+                if reacted
+                    && !protected_me
+                    && no_shot
+                    && near <= MELEE_RANGE
+                    && aim_err_angle < 0.5
+                    && self.p(id).is_some_and(|p| time >= p.melee_ready)
+                {
+                    self.melee(id);
                 }
             }
             // grenade

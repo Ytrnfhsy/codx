@@ -85,6 +85,7 @@ pub const HELP: &str = "Команди:
   give gun <зброя> [here|<id|ім'я>] — зброю в руки, з набоями
   give sight <0..4> [here|<id|ім'я>] — приціл на зброю в руках (королівська битва)
   land [here|<id|ім'я>]      — на землю під собою (королівська битва: одразу з літака)
+  goto <x> <z>               — на землю в точці карти (перевірити щось там)
   (кілька команд через ;)
   tune [movement|weapons|<зброя>]           — показати параметри руху/зброї
   tune <шлях> <значення>     — змінити: tune movement.sprint_speed 8; tune negev.rpm 850
@@ -380,8 +381,20 @@ fn testing(g: &mut Game, caller: Option<u8>, line: &str) -> Option<String> {
             toon_shared::inventory::sight_name(level).into()
         }
         // on the ground below, on a walkable spot (out of the plane first)
-        "land" => {
-            let id = match who(g, rest.first()) {
+        "land" | "goto" => {
+            // goto: on the ground at a point of the map (x z), for trying things out there
+            let point = if cmd == "goto" {
+                match (
+                    rest.first().and_then(|v| v.parse::<f32>().ok()),
+                    rest.get(1).and_then(|v| v.parse::<f32>().ok()),
+                ) {
+                    (Some(x), Some(z)) if x.is_finite() && z.is_finite() => Some((x, z)),
+                    _ => return Some("Використання: goto <x> <z>".into()),
+                }
+            } else {
+                None
+            };
+            let id = match who(g, if point.is_some() { None } else { rest.first() }) {
                 Ok(id) => id,
                 Err(e) => return Some(e),
             };
@@ -391,6 +404,7 @@ fn testing(g: &mut Game, caller: Option<u8>, line: &str) -> Option<String> {
             let Some(at) = g.p(id).map(|p| p.body.pos) else {
                 return Some("Гравця не знайдено".into());
             };
+            let at = point.map_or(at, |(x, z)| glam::vec3(x, at.y, z));
             // the nearest dry walkable spot: rings round us, 20 m apart
             let dry = |g: &Game, p: glam::Vec3| {
                 g.world

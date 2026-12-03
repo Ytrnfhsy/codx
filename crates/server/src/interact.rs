@@ -71,20 +71,41 @@ impl Game {
             }
             return Ok(());
         }
+        // in a seat: another free one (its number is `thing`)
+        if kind == (Kind::Seat { change: true }) {
+            return if self.car_change_seat(id, thing as usize) {
+                Ok(())
+            } else {
+                Err(Refusal::Unavailable)
+            };
+        }
         // in a seat the key gets out (`CarCmd::Exit`); nothing else is in reach
         if self.seat_of(id).is_some() {
             return Err(Refusal::NotNow);
         }
         let pos = self.thing_pos(kind, thing).ok_or(Refusal::Gone)?;
-        let it = Interactable {
-            kind,
-            id: thing,
-            pos,
+        // (a door is reached by its panel or, open, through its doorway: either will do)
+        let points = match kind {
+            Kind::Door { .. } => self
+                .world
+                .door_points(thing as usize)
+                .map_or(vec![pos], |p| p.to_vec()),
+            _ => vec![pos],
         };
-        self.p(id)
-            .ok_or(Refusal::NotNow)?
-            .reacher()
-            .server_check(&self.world, &it)?;
+        let who = self.p(id).ok_or(Refusal::NotNow)?.reacher();
+        let mut check = Err(Refusal::TooFar);
+        for pos in points {
+            let it = Interactable {
+                kind,
+                id: thing,
+                pos,
+            };
+            check = who.server_check(&self.world, &it);
+            if check.is_ok() {
+                break;
+            }
+        }
+        check?;
         let done = match kind {
             Kind::Weapon | Kind::Loot => {
                 let before = self.thing_state(kind, thing);
@@ -259,7 +280,7 @@ impl Game {
                 .map(|p| p.pos)
                 .or_else(|| self.br.loot.iter().find(|l| l.id == thing).map(|l| l.pos)),
             Kind::DeathBox => self.br.boxes.iter().find(|b| b.id == thing).map(|b| b.pos),
-            Kind::Door { .. } => self.world.doors.get(thing as usize).map(|d| d.centre()),
+            Kind::Door { .. } => self.world.door_points(thing as usize).map(|p| p[0]),
             Kind::Seat { .. } => self
                 .cars
                 .iter()

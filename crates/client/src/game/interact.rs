@@ -82,6 +82,17 @@ impl GameClient {
         interact::choose(&who, &list, self.holding, &self.world)
     }
 
+    /// What the use key works on now, as the world outlines it: the supply crate a hold
+    /// would open, or else what a tap would take (as `update_actions` decides: the bomb
+    /// and a site or a knocked-down squadmate come first, and are not outlined).
+    pub fn use_target(&self) -> Option<(Kind, u16)> {
+        if let Some(h) = self.hold_target {
+            return (h.kind == Kind::SupplyDrop).then_some((h.kind, h.id));
+        }
+        let (id, pick) = self.pickup_target.filter(|_| !self.near_objective())?;
+        Some((kind_of(pick), id))
+    }
+
     /// Whether taking `pick` would replace a gun in hand (a gun, and no free hand: the
     /// battle royale's empty slots, elsewhere a gun with no rounds left) and so wants the
     /// key held (`swap_hold`; not with `Settings::instant_swap`).
@@ -138,24 +149,40 @@ impl GameClient {
                     id,
                     kind,
                     pos,
+                    yaw,
                     seats,
                     ..
                 } if seats.contains(&255) => {
-                    Some((at(Kind::Seat { change: false }, *id, pos), Pick::Car(*kind)))
+                    // (the seat the server will give us: the free one nearest to us)
+                    let state = toon_shared::cars::CarState {
+                        pos: Vec3::from_array(*pos),
+                        yaw: *yaw,
+                        ..Default::default()
+                    };
+                    let free = std::array::from_fn(|k| seats[k] == 255);
+                    let seat = state.seat_for(*kind, free, self.body.pos).unwrap_or(0) as u8;
+                    Some((
+                        at(Kind::Seat { change: false }, *id, pos),
+                        Pick::Car(*kind, seat),
+                    ))
                 }
                 _ => None,
             })
             .collect();
+        // (a door twice when open: its panel and its doorway, the better one counts)
         for (k, d) in self.world.doors.iter().enumerate() {
             let open = self.world.door_open[k];
-            out.push((
-                Interactable {
-                    kind: Kind::Door { open },
-                    id: k as u16,
-                    pos: d.centre(),
-                },
-                Pick::Door(open),
-            ));
+            let points = self.world.door_points(k).unwrap_or([d.centre(); 2]);
+            for pos in &points[..if open { 2 } else { 1 }] {
+                out.push((
+                    Interactable {
+                        kind: Kind::Door { open },
+                        id: k as u16,
+                        pos: *pos,
+                    },
+                    Pick::Door(open),
+                ));
+            }
         }
         out
     }
@@ -186,7 +213,7 @@ pub fn kind_of(p: Pick) -> Kind {
         Pick::Weapon(_) => Kind::Weapon,
         Pick::Loot(..) => Kind::Loot,
         Pick::DeathBox => Kind::DeathBox,
-        Pick::Car(_) => Kind::Seat { change: false },
+        Pick::Car(..) => Kind::Seat { change: false },
         Pick::Door(open) => Kind::Door { open },
     }
 }

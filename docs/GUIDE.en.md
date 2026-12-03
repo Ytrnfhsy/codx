@@ -86,9 +86,12 @@ Modes:
   on the minimap only.
   Everybody lands with only a **knife** (left mouse button or `V`) and finds everything else.
   **Vehicles**: jeeps stand by every town and village and at the bases, boats on the lake and
-  the river (`F`: get in / out). The first one in drives (`W`/`S`: throttle and brake,
-  `A`/`D`: steering, space: handbrake; the driver cannot shoot), up to three passengers can
-  shoot. A jeep does up to ~85 km/h and does not go into deep water; a boat ~58 km/h, on water
+  the river (`F`: get in / out). You take the seat by the door you stand at: by the driver's
+  door the wheel, by a back door a passenger's; that one taken, the nearest free one (the hint
+  says which: «F — at the wheel» / «F — as a passenger»). Inside, `6`/`7`/`8`/`9` move you to
+  a free seat (the wheel / front / rear left / rear right). The driver steers (`W`/`S`:
+  throttle and brake, `A`/`D`: steering, space: handbrake; the driver cannot shoot), up to
+  three passengers can shoot. A jeep does up to ~85 km/h and does not go into deep water; a boat ~58 km/h, on water
   only. Vehicles run enemies over at speed, crash into walls and can be shot or blown up: then
   they explode with whoever is inside.
   **Supply drops**: three times a round (first ~100 s after take-off, then every 2 minutes) a
@@ -139,7 +142,9 @@ Modes:
   or is no better stays; a gun goes into an empty slot or is swapped for the one in your hand,
   which goes into the box; which gun is in your hand can be changed right in the box's window,
   with the slot buttons or `1`/`2`), "Take all" takes all the supplies. An empty box
-  disappears; bots search boxes too.
+  disappears; bots search boxes too. Boxes never stand in one another: when several players
+  are knocked out on one spot, each next box goes beside the others (1.1 m from other boxes and
+  supply crates, on the same floor and not behind a wall).
   Once out, you watch the round **through the eyes of those still in it**: first the one who
   knocked you out (or the nearest), left/right mouse button for the next/previous, `Space` for
   a free camera. While your squad is still in the game you can watch only your squadmates (no
@@ -164,6 +169,9 @@ Modes:
   Island houses have **doors**: shut at the start of a round, `F` next to one opens or shuts it
   (it does not shut on a person). Bullets go through wooden doors, and bots open the ones in
   their way.
+  What `F` would take now (a gun or supplies on the ground, a box, a supply crate) has a **thin
+  light outline**: it does not pulse, and shows only where the thing does, never through walls
+  (with outlines turned off as well). Doors and cars are not outlined: the hint below names them.
   A **fall** from more than 6.5 m costs health (not into deep water, not under a parachute).
   In the rain you hear the rain (quieter under a roof), and sounds behind you are a little
   quieter than in front.
@@ -505,9 +513,10 @@ clipboard, and a held `Backspace` keeps deleting.
 | Primary / secondary weapon | `1` / `2` / mouse wheel (the wheel only when not aiming: through a variable scope it turns the magnification, through any other sight it does nothing) |
 | Grenade (hold to "cook") | `G` |
 | Smoke grenade (one per life) | hold and let go of `Q` |
-| Knife | `V` |
+| Knife (reaches about 2 m) | `V` |
 | Use: plant / defuse the bomb | hold `F` |
 | Pick up a gun / loot | `F` |
+| Change seats in a car (the wheel / front / rear left / rear right) | `6` / `7` / `8` / `9` |
 | Medkit (battle royale) | `H` |
 | Inventory (battle royale) | `I` |
 | Bandage / energy drink / what to throw (battle royale) | `B` / `N` / `X` |
@@ -964,6 +973,7 @@ Three ways, all with the same commands:
 | `plant here` | the bomb is planted on the site nearest you (Sabotage), to try defusing |
 | `give gun <gun>` / `give sight <0..4>` | a gun in your hand / a sight on it (battle royale) |
 | `land` | onto dry ground below you (straight out of the plane) |
+| `goto <x> <z>` | onto the ground at a point of the map (to try something out there) |
 | `bring mate [metres]`, `down mate` | `mate` is your first squadmate; negative metres: behind |
 
 Several commands at once, with `;`: `/rcon bots passive on; land; give gun scarh; give sight 3`;
