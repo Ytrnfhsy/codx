@@ -139,7 +139,9 @@ Modes:
   or is no better stays; a gun goes into an empty slot or is swapped for the one in your hand,
   which goes into the box; which gun is in your hand can be changed right in the box's window,
   with the slot buttons or `1`/`2`), "Take all" takes all the supplies. An empty box
-  disappears; bots search boxes too.
+  disappears; bots search boxes too. Boxes never stand in one another: when several players
+  are knocked out on one spot, each next box goes beside the others (1.1 m from other boxes and
+  supply crates, on the same floor and not behind a wall).
   Once out, you watch the round **through the eyes of those still in it**: first the one who
   knocked you out (or the nearest), left/right mouse button for the next/previous, `Space` for
   a free camera. While your squad is still in the game you can watch only your squadmates (no
