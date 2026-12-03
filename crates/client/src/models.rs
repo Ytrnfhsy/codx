@@ -542,19 +542,15 @@ pub fn add_dropped_gun(
     highlight: bool,
 ) {
     let fall = (1.0 - age / 0.4).max(0.0);
-    let lift = 1.0 * fall * fall
-        + if highlight {
-            0.06 + (age * 4.0).sin().abs() * 0.05
-        } else {
-            0.0
-        };
+    let lift = 1.0 * fall * fall + if highlight { 0.06 } else { 0.0 };
     let base = trs(
         pos + vec3(0.0, 0.07 + lift, 0.0),
         yaw + fall * 3.0,
         0.0,
         std::f32::consts::FRAC_PI_2 * (1.0 - fall * 0.6),
     ) * Mat4::from_scale(Vec3::splat(1.25));
-    add_gun(m, &base, w, if highlight { 0.03 } else { 0.016 });
+    // (the outline of the one the use key would take: `ToonMesh::glow_into`)
+    add_gun(m, &base, w, 0.016);
 }
 
 /// Team colour of a character's silhouette outline.
@@ -989,8 +985,9 @@ const NRK_GUN_LOCAL_Y: f32 = toon_shared::vehicles::NRK_GUN_Y - 0.72;
 
 /// Battle royale supplies on the ground: a medkit, an ammo box, a vest or a grenade crate.
 /// A bright ring on the ground round the thing the use key would pick up.
-pub fn add_pick_ring(m: &mut ToonMesh, pos: Vec3, t: f32) {
-    let (r0, r1) = (0.42, 0.5 + 0.03 * (t * 5.0).sin());
+pub fn add_pick_ring(m: &mut ToonMesh, pos: Vec3) {
+    // (still: it marks, it does not call for attention in a fight)
+    let (r0, r1) = (0.42, 0.5);
     let n = 20;
     let y = pos.y + 0.03;
     for k in 0..n {

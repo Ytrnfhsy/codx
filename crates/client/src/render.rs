@@ -41,6 +41,8 @@ pub struct Actor {
 /// Everything the first-person weapon animation needs.
 /// Guns and supplies on the ground are drawn this far.
 const LOOT_DRAW: f32 = 80.0;
+/// How wide the outline round what the use key works on is, in pixels.
+const GLOW_PX: f32 = 6.0;
 
 pub struct VmState {
     pub weapon: WeaponId,
@@ -621,12 +623,22 @@ pub fn render_world(
         let r = LOOT_DRAW * settings.view_distance.clamp(0.5, 1.0);
         d.x * d.x + d.z * d.z > r * r
     };
+    // what the use key works on now: outlined (`ToonMesh::glow_into`)
+    use toon_shared::interact::Kind;
+    let glow = if kc.is_none() { g.use_target() } else { None };
+    let is_glow = |want: fn(Kind) -> bool, id: u16| glow.is_some_and(|(k, i)| i == id && want(k));
+    let mut ring = crate::mesh::MeshBuilder::new();
+    let mut one = ToonMesh::new();
+    let glow_per_m = px * GLOW_PX;
     // doors, swinging on their hinges to where they stand now, with a knob on both faces
     for k in 0..g.world.doors.len() {
         let d = &g.world.doors[k];
         if far(&d.centre().to_array()) {
             continue;
         }
+        let lit = is_glow(|k| matches!(k, Kind::Door { .. }), k as u16);
+        one.clear();
+        let dst = if lit { &mut one } else { &mut m };
         let t = g.door_swing.get(k).copied().unwrap_or(0.0);
         let [lo, hi] = d.shut;
         let size = hi - lo;
@@ -661,7 +673,7 @@ pub fn render_world(
             let side = vec3(-dir.z, 0.0, dir.x);
             Mat4::from_translation(hinge + dir * along + side * across + Vec3::Y * up) * rot
         };
-        m.boxed(
+        dst.boxed(
             &at(len * 0.5, 0.0, 0.0),
             vec3(len * 0.5, size.y * 0.5, thick * 0.5),
             d.color,
@@ -669,7 +681,16 @@ pub fn render_world(
         );
         for s in [-1.0, 1.0] {
             let knob = at(len - 0.18, s * 0.07, lo.y + 1.0 - shut_mid.y);
-            m.boxed(&knob, Vec3::splat(0.035), [200, 170, 70], 0.0);
+            dst.boxed(&knob, Vec3::splat(0.035), [200, 170, 70], 0.0);
+        }
+        if lit {
+            one.glow_into(
+                &mut m,
+                &mut ring,
+                crate::mesh::TARGET_INK,
+                view.pos,
+                glow_per_m,
+            );
         }
     }
     for e in ents {
@@ -752,28 +773,93 @@ pub fn render_world(
                         .map(|t| (now - t) as f32)
                         .unwrap_or(1.0),
                 };
-                let target = g.pickup_target.map(|t| t.0) == Some(*id) && kc.is_none();
-                models::add_dropped_gun(&mut m, Vec3::from_array(*pos), *yaw, *weapon, age, target);
+                if is_glow(|k| k == Kind::Weapon, *id) {
+                    one.clear();
+                    models::add_dropped_gun(
+                        &mut one,
+                        Vec3::from_array(*pos),
+                        *yaw,
+                        *weapon,
+                        age,
+                        true,
+                    );
+                    one.glow_into(
+                        &mut m,
+                        &mut ring,
+                        crate::mesh::TARGET_INK,
+                        view.pos,
+                        glow_per_m,
+                    );
+                } else {
+                    models::add_dropped_gun(
+                        &mut m,
+                        Vec3::from_array(*pos),
+                        *yaw,
+                        *weapon,
+                        age,
+                        false,
+                    );
+                }
             }
             // (drawn from the smoothed cars below)
             EntSnap::Car { .. } => {}
-            EntSnap::DeathBox { pos, .. } if !far(pos) => {
-                models::add_deathbox(&mut m, Vec3::from_array(*pos))
+            EntSnap::DeathBox { id, pos } if !far(pos) => {
+                if is_glow(|k| k == Kind::DeathBox, *id) {
+                    one.clear();
+                    models::add_deathbox(&mut one, Vec3::from_array(*pos));
+                    one.glow_into(
+                        &mut m,
+                        &mut ring,
+                        crate::mesh::TARGET_INK,
+                        view.pos,
+                        glow_per_m,
+                    );
+                } else {
+                    models::add_deathbox(&mut m, Vec3::from_array(*pos))
+                }
             }
             EntSnap::DeathBox { .. } => {}
-            EntSnap::AirDrop { pos, landed, .. } => {
-                models::add_airdrop(&mut m, Vec3::from_array(*pos), *landed, now as f32)
+            EntSnap::AirDrop { id, pos, landed } => {
+                if is_glow(|k| k == Kind::SupplyDrop, *id) {
+                    one.clear();
+                    models::add_airdrop(&mut one, Vec3::from_array(*pos), *landed, now as f32);
+                    one.glow_into(
+                        &mut m,
+                        &mut ring,
+                        crate::mesh::TARGET_INK,
+                        view.pos,
+                        glow_per_m,
+                    );
+                } else {
+                    models::add_airdrop(&mut m, Vec3::from_array(*pos), *landed, now as f32)
+                }
             }
             EntSnap::Loot { id, kind, pos, .. } => {
-                models::add_loot(
-                    &mut m,
-                    Vec3::from_array(*pos),
-                    *kind,
-                    now as f32 + *id as f32,
-                );
-                // the one the use key would take: a ring on the ground round it
-                if g.pickup_target.map(|t| t.0) == Some(*id) && kc.is_none() {
-                    models::add_pick_ring(&mut m, Vec3::from_array(*pos), now as f32);
+                // the one the use key would take: outlined, and a ring on the ground round
+                // it (small things among others)
+                if is_glow(|k| k == Kind::Loot, *id) {
+                    one.clear();
+                    models::add_loot(
+                        &mut one,
+                        Vec3::from_array(*pos),
+                        *kind,
+                        now as f32 + *id as f32,
+                    );
+                    one.glow_into(
+                        &mut m,
+                        &mut ring,
+                        crate::mesh::TARGET_INK,
+                        view.pos,
+                        glow_per_m,
+                    );
+                    models::add_pick_ring(&mut m, Vec3::from_array(*pos));
+                } else {
+                    models::add_loot(
+                        &mut m,
+                        Vec3::from_array(*pos),
+                        *kind,
+                        now as f32 + *id as f32,
+                    );
                 }
             }
         }
@@ -781,8 +867,20 @@ pub fn render_world(
     // jeeps and boats
     match kc {
         None => {
-            for c in g.cars.values() {
-                models::add_car(&mut m, c.kind, &c.state, c.hp, now as f32);
+            for (id, c) in &g.cars {
+                if is_glow(|k| matches!(k, Kind::Seat { .. }), *id) {
+                    one.clear();
+                    models::add_car(&mut one, c.kind, &c.state, c.hp, now as f32);
+                    one.glow_into(
+                        &mut m,
+                        &mut ring,
+                        crate::mesh::TARGET_INK,
+                        view.pos,
+                        glow_per_m,
+                    );
+                } else {
+                    models::add_car(&mut m, c.kind, &c.state, c.hp, now as f32);
+                }
             }
         }
         // a replay: the cars as they were
@@ -1035,6 +1133,11 @@ pub fn render_world(
         }
     }
     mats.draw_toon(&m);
+    if !ring.is_empty() {
+        gl_use_material(&mats.outline);
+        ring.draw();
+        gl_use_default_material();
+    }
 
     // rivers, lakes and the sea
     g.level.draw_water(mats, view.pos, fog_far);

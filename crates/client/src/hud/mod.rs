@@ -894,7 +894,7 @@ impl GameClient {
         // doors and boxes need no name, a car's comes after a colon
         let text = match pick {
             Pick::Door(_) | Pick::DeathBox => format!("{k} — {verb}"),
-            Pick::Car(_) => format!("{k} — {verb}: {what}"),
+            Pick::Car(..) => format!("{k} — {verb}: {what}"),
             _ => format!("{k} — {verb} {what}"),
         };
         ui.centered(&text, cx, y, 20, TEXT);
@@ -915,7 +915,8 @@ impl GameClient {
 fn pick_label(p: Pick) -> String {
     match p {
         Pick::Weapon(w) => w.def().name().into(),
-        Pick::Car(k) => k.name().into(),
+        Pick::Car(k, 0) => tr!("{} — за кермо", "{} — at the wheel", k.name()),
+        Pick::Car(k, _) => tr!("{} — пасажиром", "{} — as a passenger", k.name()),
         Pick::DeathBox => t("ящик", "box").into(),
         Pick::Door(_) => t("двері", "door").into(),
         Pick::Loot(k, n) => match k {
@@ -929,6 +930,16 @@ fn pick_label(p: Pick) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A car's hint says which seat the use key takes: the first free one, 0 the driver's.
+    #[test]
+    fn a_car_hint_names_the_seat() {
+        use toon_shared::cars::CarKind;
+        toon_shared::lang::with(toon_shared::lang::Lang::Uk, || {
+            assert!(pick_label(Pick::Car(CarKind::Jeep, 0)).ends_with("за кермо"));
+            assert!(pick_label(Pick::Car(CarKind::Jeep, 2)).ends_with("пасажиром"));
+        });
+    }
 
     /// Countdowns round up: 0:00 only once the time is over.
     #[test]

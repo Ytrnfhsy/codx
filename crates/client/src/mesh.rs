@@ -507,7 +507,79 @@ pub struct ToonMesh {
 
 pub const OUTLINE: [u8; 3] = [24, 22, 30];
 
+/// The colour of the outline round what the use key works on now.
+pub const TARGET_INK: [u8; 3] = [255, 205, 60];
+/// How much of that colour the thing itself takes (0..1).
+pub const TARGET_TINT: f32 = 0.3;
+
 impl ToonMesh {
+    /// This mesh as what the use key works on: into `m` as ever (a little of `ink` on it),
+    /// and round its outline one more in `ink` into `ring` (drawn after `m`, whatever the
+    /// outline setting; tested against depth like any outline, so it shows only where the
+    /// thing itself does, never through a wall). That one is as wide on the screen
+    /// whatever the distance: `per_m` metres for every metre from `eye`.
+    pub fn glow_into(
+        &self,
+        m: &mut ToonMesh,
+        ring: &mut MeshBuilder,
+        ink: [u8; 3],
+        eye: Vec3,
+        per_m: f32,
+    ) {
+        // (a little of the colour on the thing itself too: an outline alone can be thin
+        // where a side is seen edge on)
+        let tint = |c: u8, i: u8| (c as f32 + (i as f32 - c as f32) * TARGET_TINT) as u8;
+        for ch in &self.fill.chunks {
+            let verts: Vec<Vertex> = ch
+                .verts
+                .iter()
+                .map(|v| Vertex {
+                    color: [
+                        tint(v.color[0], ink[0]),
+                        tint(v.color[1], ink[1]),
+                        tint(v.color[2], ink[2]),
+                        v.color[3],
+                    ],
+                    ..*v
+                })
+                .collect();
+            m.fill.add_indexed(&verts, &ch.idx);
+        }
+        for ch in &self.decals.chunks {
+            m.decals.add_indexed(&ch.verts, &ch.idx);
+        }
+        // its own outline as ever, and the coloured one just round it
+        for ch in &self.outline.chunks {
+            m.outline.add_indexed(&ch.verts, &ch.idx);
+        }
+        let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+        for ch in &self.outline.chunks {
+            for v in &ch.verts {
+                lo = lo.min(v.position);
+                hi = hi.max(v.position);
+            }
+        }
+        if lo.x > hi.x {
+            return;
+        }
+        // the hull grown by `band` on every side, whatever the thing's size
+        let c = (lo + hi) * 0.5;
+        let band = (eye.distance(c) * per_m).max(0.004);
+        let s = Vec3::ONE + Vec3::splat(2.0 * band) / (hi - lo).max(Vec3::splat(0.05));
+        for ch in &self.outline.chunks {
+            let verts: Vec<Vertex> = ch
+                .verts
+                .iter()
+                .map(|v| Vertex {
+                    position: c + (v.position - c) * s,
+                    color: [ink[0], ink[1], ink[2], 255],
+                    ..*v
+                })
+                .collect();
+            ring.add_indexed(&verts, &ch.idx);
+        }
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -1241,6 +1313,54 @@ pub fn quad_gl() -> &'static mut QuadGl {
 #[cfg(test)]
 mod chunk_tests {
     use super::*;
+
+    fn bounds(m: &MeshBuilder) -> (Vec3, Vec3) {
+        let mut lo = Vec3::splat(f32::MAX);
+        let mut hi = Vec3::splat(f32::MIN);
+        for ch in &m.chunks {
+            for v in &ch.verts {
+                lo = lo.min(v.position);
+                hi = hi.max(v.position);
+            }
+        }
+        (lo, hi)
+    }
+
+    /// The thing the use key works on keeps its own look and gets an outline in the
+    /// target's colour, as wide on every side whatever its size (a crate, a long thin
+    /// door).
+    #[test]
+    fn a_target_is_outlined_evenly_in_its_colour() {
+        for half in [Vec3::splat(0.4), vec3(0.6, 1.0, 0.03)] {
+            let mut one = ToonMesh::new();
+            one.boxed(
+                &Mat4::from_translation(vec3(3.0, 1.0, -2.0)),
+                half,
+                [90, 60, 40],
+                0.02,
+            );
+            let (mut m, mut ring) = (ToonMesh::new(), MeshBuilder::new());
+            // (10 m off, 3.5 mm a metre: 3.5 cm)
+            let eye = vec3(3.0, 1.0, -2.0) + vec3(0.0, 0.0, 10.0);
+            one.glow_into(&mut m, &mut ring, TARGET_INK, eye, 0.0035);
+            assert_eq!(bounds(&m.fill), bounds(&one.fill), "its shape kept");
+            assert_eq!(
+                bounds(&m.outline),
+                bounds(&one.outline),
+                "its own outline kept"
+            );
+            let (lo, hi) = bounds(&one.outline);
+            let (rlo, rhi) = bounds(&ring);
+            for d in [lo - rlo, rhi - hi] {
+                for k in 0..3 {
+                    assert!((d[k] - 0.035).abs() < 1e-4, "{half}: grown {d}");
+                }
+            }
+            for ch in &ring.chunks {
+                assert!(ch.verts.iter().all(|v| v.color == [255, 205, 60, 255]));
+            }
+        }
+    }
 
     #[test]
     fn chunks_stay_within_the_draw_call_limits() {

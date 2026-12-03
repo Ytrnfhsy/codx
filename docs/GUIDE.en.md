@@ -166,6 +166,10 @@ Modes:
   Island houses have **doors**: shut at the start of a round, `F` next to one opens or shuts it
   (it does not shut on a person). Bullets go through wooden doors, and bots open the ones in
   their way.
+  What `F` works on now (a gun or supplies on the ground, a box, a supply crate, a door, a whole
+  car) is **outlined in yellow** and a little lit: it does not pulse, and the outline shows only
+  where the thing does, never through walls (with outlines turned off as well). The hint below
+  names the same, for a car with the seat too: "at the wheel" or "as a passenger".
   A **fall** from more than 6.5 m costs health (not into deep water, not under a parachute).
   In the rain you hear the rain (quieter under a roof), and sounds behind you are a little
   quieter than in front.
@@ -966,6 +970,7 @@ Three ways, all with the same commands:
 | `plant here` | the bomb is planted on the site nearest you (Sabotage), to try defusing |
 | `give gun <gun>` / `give sight <0..4>` | a gun in your hand / a sight on it (battle royale) |
 | `land` | onto dry ground below you (straight out of the plane) |
+| `goto <x> <z>` | onto the ground at a point of the map (to try something out there) |
 | `bring mate [metres]`, `down mate` | `mate` is your first squadmate; negative metres: behind |
 
 Several commands at once, with `;`: `/rcon bots passive on; land; give gun scarh; give sight 3`;

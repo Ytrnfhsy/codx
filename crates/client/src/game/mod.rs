@@ -97,8 +97,9 @@ pub enum Pick {
     Weapon(WeaponId),
     /// Battle royale supplies and how many (or per cent left).
     Loot(LootKind, u16),
-    /// A jeep or a boat to get into.
-    Car(toon_shared::cars::CarKind),
+    /// A jeep or a boat to get into, and the seat we would take (the first free one: 0 is
+    /// the driver's).
+    Car(toon_shared::cars::CarKind, u8),
     /// A death box to look into.
     DeathBox,
     /// A door (and whether it stands open).

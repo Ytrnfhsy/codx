@@ -82,6 +82,17 @@ impl GameClient {
         interact::choose(&who, &list, self.holding, &self.world)
     }
 
+    /// What the use key works on now, as the world outlines it: the supply crate a hold
+    /// would open, or else what a tap would take (as `update_actions` decides: the bomb
+    /// and a site or a knocked-down squadmate come first, and are not outlined).
+    pub fn use_target(&self) -> Option<(Kind, u16)> {
+        if let Some(h) = self.hold_target {
+            return (h.kind == Kind::SupplyDrop).then_some((h.kind, h.id));
+        }
+        let (id, pick) = self.pickup_target.filter(|_| !self.near_objective())?;
+        Some((kind_of(pick), id))
+    }
+
     /// Whether taking `pick` would replace a gun in hand (a gun, and no free hand: the
     /// battle royale's empty slots, elsewhere a gun with no rounds left) and so wants the
     /// key held (`swap_hold`; not with `Settings::instant_swap`).
@@ -141,7 +152,11 @@ impl GameClient {
                     seats,
                     ..
                 } if seats.contains(&255) => {
-                    Some((at(Kind::Seat { change: false }, *id, pos), Pick::Car(*kind)))
+                    let seat = seats.iter().position(|s| *s == 255).unwrap_or(0) as u8;
+                    Some((
+                        at(Kind::Seat { change: false }, *id, pos),
+                        Pick::Car(*kind, seat),
+                    ))
                 }
                 _ => None,
             })
@@ -186,7 +201,7 @@ pub fn kind_of(p: Pick) -> Kind {
         Pick::Weapon(_) => Kind::Weapon,
         Pick::Loot(..) => Kind::Loot,
         Pick::DeathBox => Kind::DeathBox,
-        Pick::Car(_) => Kind::Seat { change: false },
+        Pick::Car(..) => Kind::Seat { change: false },
         Pick::Door(open) => Kind::Door { open },
     }
 }
