@@ -74,7 +74,9 @@ pub enum Kind {
     SupplyDrop,
     /// A door (`open`: it stands open, the key shuts it).
     Door { open: bool },
-    /// A free seat in a jeep or a boat (`change`: we sit in it already, the key moves us).
+    /// A free seat in a jeep or a boat: the thing is the car, and the free seat nearest
+    /// to us is taken (`CarState::seat_for`). `change`: we sit in it already and move to
+    /// another free seat, the thing is that seat's number.
     Seat { change: bool },
     /// A knocked-down squadmate (held).
     Revive,

@@ -149,10 +149,18 @@ impl GameClient {
                     id,
                     kind,
                     pos,
+                    yaw,
                     seats,
                     ..
                 } if seats.contains(&255) => {
-                    let seat = seats.iter().position(|s| *s == 255).unwrap_or(0) as u8;
+                    // (the seat the server will give us: the free one nearest to us)
+                    let state = toon_shared::cars::CarState {
+                        pos: Vec3::from_array(*pos),
+                        yaw: *yaw,
+                        ..Default::default()
+                    };
+                    let free = std::array::from_fn(|k| seats[k] == 255);
+                    let seat = state.seat_for(*kind, free, self.body.pos).unwrap_or(0) as u8;
                     Some((
                         at(Kind::Seat { change: false }, *id, pos),
                         Pick::Car(*kind, seat),

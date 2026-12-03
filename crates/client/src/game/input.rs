@@ -950,6 +950,17 @@ impl GameClient {
         if seated && pressed(Action::Use) {
             self.net.send(C2S::Car(CarCmd::Exit));
         }
+        // in a car: to another free seat (the server checks it is still free)
+        if let Some((seats, mine)) = self.seat().map(|(c, k)| (c.seats, k)) {
+            for (s, a) in Action::SEATS.into_iter().enumerate() {
+                if pressed(a) && s != mine && seats[s] == 255 {
+                    self.net.send(C2S::tap(
+                        toon_shared::interact::Kind::Seat { change: true },
+                        s as u16,
+                    ));
+                }
+            }
+        }
         // held things (a squadmate down, the bomb): the key going down starts the hold,
         // coming up (or the thing out of reach) ends it; the server counts the time
         let hold = if seated || !self.alive {

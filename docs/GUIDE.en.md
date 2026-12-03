@@ -86,9 +86,12 @@ Modes:
   on the minimap only.
   Everybody lands with only a **knife** (left mouse button or `V`) and finds everything else.
   **Vehicles**: jeeps stand by every town and village and at the bases, boats on the lake and
-  the river (`F`: get in / out). The first one in drives (`W`/`S`: throttle and brake,
-  `A`/`D`: steering, space: handbrake; the driver cannot shoot), up to three passengers can
-  shoot. A jeep does up to ~85 km/h and does not go into deep water; a boat ~58 km/h, on water
+  the river (`F`: get in / out). You take the seat by the door you stand at: by the driver's
+  door the wheel, by a back door a passenger's; that one taken, the nearest free one (the hint
+  says which: «F — at the wheel» / «F — as a passenger»). Inside, `6`/`7`/`8`/`9` move you to
+  a free seat (the wheel / front / rear left / rear right). The driver steers (`W`/`S`:
+  throttle and brake, `A`/`D`: steering, space: handbrake; the driver cannot shoot), up to
+  three passengers can shoot. A jeep does up to ~85 km/h and does not go into deep water; a boat ~58 km/h, on water
   only. Vehicles run enemies over at speed, crash into walls and can be shot or blown up: then
   they explode with whoever is inside.
   **Supply drops**: three times a round (first ~100 s after take-off, then every 2 minutes) a
@@ -513,6 +516,7 @@ clipboard, and a held `Backspace` keeps deleting.
 | Knife (reaches about 2 m) | `V` |
 | Use: plant / defuse the bomb | hold `F` |
 | Pick up a gun / loot | `F` |
+| Change seats in a car (the wheel / front / rear left / rear right) | `6` / `7` / `8` / `9` |
 | Medkit (battle royale) | `H` |
 | Inventory (battle royale) | `I` |
 | Bandage / energy drink / what to throw (battle royale) | `B` / `N` / `X` |

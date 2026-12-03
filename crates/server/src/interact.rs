@@ -71,6 +71,14 @@ impl Game {
             }
             return Ok(());
         }
+        // in a seat: another free one (its number is `thing`)
+        if kind == (Kind::Seat { change: true }) {
+            return if self.car_change_seat(id, thing as usize) {
+                Ok(())
+            } else {
+                Err(Refusal::Unavailable)
+            };
+        }
         // in a seat the key gets out (`CarCmd::Exit`); nothing else is in reach
         if self.seat_of(id).is_some() {
             return Err(Refusal::NotNow);

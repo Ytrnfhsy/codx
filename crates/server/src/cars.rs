@@ -78,6 +78,7 @@ impl Game {
         if !p.alive || p.downed || p.in_plane || p.body.chute != toon_shared::physics::Chute::None {
             return;
         }
+        let from = p.body.pos;
         let Some(at) = self.cars.iter().find(|c| c.id == car).map(|c| c.state.pos) else {
             return;
         };
@@ -87,7 +88,8 @@ impl Game {
         let Some(c) = self.cars.iter_mut().find(|c| c.id == car) else {
             return;
         };
-        let Some(k) = c.seats.iter().position(|s| s.is_none()) else {
+        let free = std::array::from_fn(|k| c.seats[k].is_none());
+        let Some(k) = c.state.seat_for(c.kind, free, from) else {
             return;
         };
         c.seats[k] = Some(id);
@@ -98,6 +100,26 @@ impl Game {
             p.reload_end = None;
             p.inv.healing = 0.0;
         }
+    }
+
+    /// Moves one sitting in a car to its seat `k`, if that one is free. Whether it did.
+    pub fn car_change_seat(&mut self, id: u8, k: usize) -> bool {
+        let Some((i, from)) = self.seat_of(id) else {
+            return false;
+        };
+        let c = &mut self.cars[i];
+        if k >= c.seats.len() || k == from || c.seats[k].is_some() {
+            return false;
+        }
+        c.seats[from] = None;
+        c.seats[k] = Some(id);
+        let at = c.seat_pos(k);
+        if let Some(p) = self.pm(id) {
+            p.body.pos = at;
+            p.reload_end = None;
+        }
+        self.car_hint(id);
+        true
     }
 
     /// Gets out beside the car (whichever side is free).

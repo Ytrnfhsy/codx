@@ -988,17 +988,17 @@ fn jeeps_drive_carry_and_blow_up() {
     assert!(g.cars.len() >= 15, "{} cars", g.cars.len());
     g.handle(me, C2S::BrJump);
     g.handle(friend, C2S::BrJump);
-    // land both next to a jeep
-    let (car_id, at) = g
+    // land both next to a jeep: by the driver's door and by the other front one
+    let (car_id, at, state) = g
         .cars
         .iter()
         .find(|c| c.kind == toon_shared::cars::CarKind::Jeep)
-        .map(|c| (c.id, c.state.pos))
+        .map(|c| (c.id, c.state.pos, c.state))
         .unwrap();
     for (id, dx) in [(me, -2.0), (friend, 2.0)] {
         let p = g.pm(id).unwrap();
         p.body.chute = Chute::None;
-        p.body.pos = at + glam::vec3(dx, 0.0, 0.0);
+        p.body.pos = state.to_world(glam::vec3(dx, 0.0, 0.35));
         p.protected_until = 0.0;
         // (everybody lands empty-handed: a pistol each)
         p.weapons[0] = toon_server::game::WState {
@@ -1016,7 +1016,11 @@ fn jeeps_drive_carry_and_blow_up() {
         friend,
         C2S::tap(toon_shared::interact::Kind::Seat { change: false }, car_id),
     );
-    assert_eq!(g.seat_of(me).map(|s| s.1), Some(0), "the first in drives");
+    assert_eq!(
+        g.seat_of(me).map(|s| s.1),
+        Some(0),
+        "by the driver's door: drives"
+    );
     assert_eq!(g.seat_of(friend).map(|s| s.1), Some(1));
     // the driver cannot shoot, the passenger can
     let mag = g.p(me).unwrap().weapon().mag;
