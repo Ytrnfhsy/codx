@@ -510,7 +510,7 @@ clipboard, and a held `Backspace` keeps deleting.
 | Primary / secondary weapon | `1` / `2` / mouse wheel (the wheel only when not aiming: through a variable scope it turns the magnification, through any other sight it does nothing) |
 | Grenade (hold to "cook") | `G` |
 | Smoke grenade (one per life) | hold and let go of `Q` |
-| Knife | `V` |
+| Knife (reaches about 2 m) | `V` |
 | Use: plant / defuse the bomb | hold `F` |
 | Pick up a gun / loot | `F` |
 | Medkit (battle royale) | `H` |

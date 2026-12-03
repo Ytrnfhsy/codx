@@ -71,7 +71,11 @@ pub const MAX_HEALTH: f32 = 100.0;
 pub const REGEN_DELAY: f32 = 5.0;
 pub const REGEN_RATE: f32 = 30.0;
 
-pub const MELEE_RANGE: f32 = 1.8;
+/// How far the knife reaches, body to body along the ground (the two bodies' centres),
+/// where the attacker saw the target (lag compensation, like a shot).
+pub const MELEE_RANGE: f32 = 2.0;
+/// How far above or below the attacker's feet the target's feet may be for the knife.
+pub const MELEE_HEIGHT: f32 = 1.2;
 pub const MELEE_DAMAGE: f32 = 135.0;
 pub const MELEE_COOLDOWN: f32 = 0.9;
 
