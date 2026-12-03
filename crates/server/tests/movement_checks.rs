@@ -105,6 +105,45 @@ fn honest_running_and_jumping_passes() {
     assert_eq!(p.hp, MAX_HEALTH, "running and jumping hurt");
 }
 
+/// Sprinting and lunging with the knife as often as it strikes (the client's lunge,
+/// `LUNGE_SPEED` 7 m/s for up to 0.14 s, under the 1.2 × sprint the server allows) is
+/// honest running too.
+#[test]
+fn knife_lunges_while_sprinting_pass() {
+    let (mut g, me) = game();
+    let mut b = Body {
+        pos: g.p(me).unwrap().body.pos,
+        ..Default::default()
+    };
+    let mut seq = 0;
+    let dt = 1.0 / 60.0;
+    for k in 0..60 * 12 {
+        let inp = MoveInput {
+            forward: 1.0,
+            sprint: true,
+            yaw: k as f32 * 0.004,
+            want_stance: Stance::Stand,
+            ..Default::default()
+        };
+        // (the knife's cooldown is 0.9 s: a lunge of 0.14 s every 54 frames)
+        if k % 54 < 9 {
+            let dir = toon_shared::look_dir(inp.yaw, 0.0);
+            b.vel.x = dir.x * 7.0;
+            b.vel.z = dir.z * 7.0;
+        }
+        b.step(&g.world, &inp, &g.tuning.movement, dt);
+        send(&mut g, me, &mut seq, b.pos, b.on_ground);
+        if k % 2 == 0 {
+            g.tick(TICK_DT);
+        }
+    }
+    assert_eq!(
+        corrections(&g),
+        0,
+        "the server pulled a lunging player back"
+    );
+}
+
 #[test]
 fn flying_is_refused() {
     let (mut g, me) = game();

@@ -469,6 +469,9 @@ pub struct GameClient {
     pub cooking: Option<f64>,
     pub melee_until: f64,
     pub melee_ready: f64,
+    /// A lunge at an enemy just out of the knife's reach: which way, until when; the stab
+    /// goes to the server when it ends (`lunge_at`).
+    pub lunge: Option<(Vec3, f64)>,
     pub throw_until: f64,
     pub recoil_vis: f32,
     pub bob_phase: f32,
@@ -846,6 +849,7 @@ impl GameClient {
             cooking: None,
             melee_until: 0.0,
             melee_ready: 0.0,
+            lunge: None,
             throw_until: 0.0,
             recoil_vis: 0.0,
             bob_phase: 0.0,

@@ -565,8 +565,14 @@ impl GameClient {
         } else {
             let mut t = dt.min(0.1);
             let kicks = self.body.wall_jumps;
+            let lunge = self.lunge.filter(|(_, until)| now < *until).map(|l| l.0);
             while t > 0.0 {
                 let h = t.min(1.0 / 60.0);
+                if let Some(dir) = lunge {
+                    // (carried towards the enemy; walls stop it as they stop running)
+                    self.body.vel.x = dir.x * LUNGE_SPEED;
+                    self.body.vel.z = dir.z * LUNGE_SPEED;
+                }
                 self.body.step(&self.world, &inp, &self.tuning.movement, h);
                 t -= h;
             }
@@ -914,13 +920,39 @@ impl GameClient {
         // (empty-handed in the battle royale the knife is the weapon: the trigger
         // stabs with it too)
         let stab = pressed(Action::Knife) || self.hand_empty() && pressed(Action::Fire);
-        if !shielded && stab && now >= self.melee_ready {
+        if !shielded && stab && now >= self.melee_ready && self.lunge.is_none() {
             self.melee_ready = now + MELEE_COOLDOWN as f64;
             self.melee_until = now + 0.45;
             self.reload_until = None;
-            self.net.send(C2S::Melee);
+            // an enemy a step out of reach: a lunge first, the stab as it ends
+            let me = self.body.pos;
+            let others = self
+                .remotes
+                .values()
+                .filter(|r| r.alive && !self.is_friend(r))
+                .filter(|r| {
+                    let chest = r.pos + Vec3::Y * r.stance.height() * 0.62;
+                    self.world.line_of_sight(self.eye(), chest)
+                })
+                .map(|r| r.pos)
+                .collect::<Vec<_>>();
+            match lunge_at(me, self.yaw, &others) {
+                Some((dir, secs)) if self.body.on_ground && self.seat().is_none() => {
+                    self.lunge = Some((dir, now + secs as f64));
+                }
+                _ => self.net.send(C2S::Melee),
+            }
             if let Some(a) = audio {
                 a.play(Sfx::Knife, 0.7);
+            }
+        }
+        // the lunge over (or cut short): the stab
+        if let Some((_, until)) = self.lunge {
+            if now >= until || !self.alive || self.seat().is_some() {
+                self.lunge = None;
+                if self.alive {
+                    self.net.send(C2S::Melee);
+                }
             }
         }
         shielded
@@ -1352,5 +1384,61 @@ mod tests {
         // the sights coming up: nothing yet (no gun swapped half way into the scope)
         assert_eq!(wheel_use(0.3, true), WheelUse::Nothing);
         assert_eq!(wheel_use(0.3, false), WheelUse::Nothing);
+    }
+}
+
+/// How fast a knife lunge carries the player (m/s): about a sprint, which the server's
+/// movement check allows.
+pub const LUNGE_SPEED: f32 = 7.0;
+/// How far out of the knife's reach an enemy may be for a lunge (m).
+pub const LUNGE_REACH: f32 = 0.7;
+
+/// A lunge for a stab from `me` facing `yaw`, the enemies' feet `others`: when none is in
+/// the knife's reach (`MELEE_RANGE`, body to body along the ground, in front, about level,
+/// as the server checks) and the nearest in front is at most `LUNGE_REACH` further — which
+/// way and for how long, to end up well inside the reach.
+pub fn lunge_at(me: Vec3, yaw: f32, others: &[Vec3]) -> Option<(Vec3, f32)> {
+    let fwd = look_dir(yaw, 0.0);
+    let mut best: Option<(Vec3, f32)> = None;
+    for o in others {
+        let flat = vec3(o.x - me.x, 0.0, o.z - me.z);
+        let d = flat.length();
+        if !d.is_finite() || (o.y - me.y).abs() > MELEE_HEIGHT || d > 0.3 && flat.dot(fwd) < 0.5 * d
+        {
+            continue;
+        }
+        if d <= MELEE_RANGE {
+            // someone already in reach: just stab
+            return None;
+        }
+        if d <= MELEE_RANGE + LUNGE_REACH && best.is_none_or(|b| d < b.1) {
+            best = Some((flat / d, d));
+        }
+    }
+    best.map(|(dir, d)| (dir, (d - (MELEE_RANGE - 0.4)) / LUNGE_SPEED))
+}
+
+#[cfg(test)]
+mod lunge_tests {
+    use super::*;
+
+    /// 2.4 m off in front: a lunge towards them, long enough to end 1.6 m off; 1.8 m off:
+    /// none (in reach already); 3 m, or behind, or high above: none.
+    #[test]
+    fn a_lunge_only_for_an_enemy_a_step_out_of_reach() {
+        let me = Vec3::ZERO;
+        let yaw = toon_shared::yaw_of(vec3(1.0, 0.0, 0.0));
+        let (dir, secs) = lunge_at(me, yaw, &[vec3(2.4, 0.0, 0.0)]).expect("a lunge");
+        assert!(dir.distance(vec3(1.0, 0.0, 0.0)) < 1e-4);
+        assert!((2.4 - secs * LUNGE_SPEED - 1.6).abs() < 1e-4);
+        assert!(secs < 0.15, "a lunge of {secs} s");
+        assert!(lunge_at(me, yaw, &[vec3(1.8, 0.0, 0.0)]).is_none());
+        assert!(lunge_at(me, yaw, &[vec3(1.8, 0.0, 0.0), vec3(2.4, 0.0, 0.0)]).is_none());
+        assert!(lunge_at(me, yaw, &[vec3(3.0, 0.0, 0.0)]).is_none());
+        assert!(lunge_at(me, yaw, &[vec3(-2.4, 0.0, 0.0)]).is_none());
+        assert!(lunge_at(me, yaw, &[vec3(2.4, 2.0, 0.0)]).is_none());
+        // the nearer of two
+        let (dir, _) = lunge_at(me, yaw, &[vec3(2.6, 0.0, 0.5), vec3(2.2, 0.0, -0.3)]).unwrap();
+        assert!(dir.z < 0.0);
     }
 }
