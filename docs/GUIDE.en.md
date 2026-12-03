@@ -166,10 +166,9 @@ Modes:
   Island houses have **doors**: shut at the start of a round, `F` next to one opens or shuts it
   (it does not shut on a person). Bullets go through wooden doors, and bots open the ones in
   their way.
-  What `F` works on now (a gun or supplies on the ground, a box, a supply crate, a door, a whole
-  car) is **outlined in yellow** and a little lit: it does not pulse, and the outline shows only
-  where the thing does, never through walls (with outlines turned off as well). The hint below
-  names the same, for a car with the seat too: "at the wheel" or "as a passenger".
+  What `F` would take now (a gun or supplies on the ground, a box, a supply crate) has a **thin
+  light outline**: it does not pulse, and shows only where the thing does, never through walls
+  (with outlines turned off as well). Doors and cars are not outlined: the hint below names them.
   A **fall** from more than 6.5 m costs health (not into deep water, not under a parachute).
   In the rain you hear the rain (quieter under a roof), and sounds behind you are a little
   quieter than in front.
