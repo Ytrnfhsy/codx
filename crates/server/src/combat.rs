@@ -183,7 +183,7 @@ impl Game {
         t: f64,
     ) -> (f32, Hit, f32) {
         let (best, _, pierced) = self.world.bullet_trace(o, d, max);
-        let (best, hit) = self.trace_targets(shooter, &[], o, d, best, t);
+        let (best, hit) = self.trace_targets(shooter, &[], o, d, best, (t, 0.0));
         let left = pierced
             .iter()
             .filter(|p| p.t < best)
@@ -192,8 +192,9 @@ impl Game {
         (best, hit, left)
     }
 
-    /// The nearest player (rewound to `t`), helicopter or vehicle on a straight piece of
-    /// a bullet's path, closer than `best`.
+    /// The nearest player, helicopter or vehicle on a straight piece of a bullet's path,
+    /// closer than `best`. Players are rewound to `when.0` and as much later as the
+    /// bullet takes to come level with them, `when.1` seconds a metre.
     fn trace_targets(
         &self,
         shooter: Option<u8>,
@@ -201,7 +202,7 @@ impl Game {
         o: Vec3,
         d: Vec3,
         mut best: f32,
-        t: f64,
+        when: (f64, f64),
     ) -> (f32, Hit) {
         let mut hit = Hit::None;
         // (not the car the shooter sits in, nor the others in it: they shoot out of it)
@@ -219,7 +220,7 @@ impl Game {
             if (rel - d * along).length_squared() > 36.0 {
                 continue;
             }
-            let (pos, yaw, stance) = p.rewound(t);
+            let (pos, yaw, stance) = p.rewound(when.0 + along as f64 * when.1);
             if let Some((dist, zone)) = ray_player(o, d, pos, yaw, stance, best) {
                 if dist < best {
                     best = dist;
@@ -455,9 +456,23 @@ impl Game {
         let mut stuck: Vec<usize> = Vec::new();
         // where each stopped one stopped, and whether in a body
         let mut stops: Vec<(usize, f32)> = Vec::new();
+        // how far along its path each one has been checked now
+        let mut progress: Vec<usize> = Vec::with_capacity(self.bullets.len());
         for (bi, bl) in self.bullets.iter().enumerate() {
-            let upto = bl.path.piece_at((time - bl.fired) as f32);
-            let at = time + bl.rewind;
+            // players are where the shooter saw them, moved on by the time the bullet
+            // takes to each piece of its path (`fired` is a tick early: point blank is
+            // instant)
+            let seen = bl.fired + TICK_DT as f64 + bl.rewind;
+            // ...as far as that is known by now: a piece the bullet gets to later than
+            // the world has come waits for a tick (else the players on it would be taken
+            // where they are now, not where they will be then)
+            let known = ((time - seen) / toon_shared::ballistics::STEP as f64 + 1e-6).floor();
+            let upto = bl
+                .path
+                .piece_at((time - bl.fired) as f32)
+                .min(known.max(0.0) as usize)
+                .max(bl.checked);
+            progress.push(upto);
             let mut i = bl.checked;
             let mut stopped = false;
             let mut power = bl.power;
@@ -468,9 +483,12 @@ impl Game {
                 let seg = c - a;
                 let len = seg.length();
                 // one piece can hold several bodies one behind another
+                // (each piece is `STEP` of flight)
+                let at = seen + (i as f32 * toon_shared::ballistics::STEP) as f64;
+                let per_m = toon_shared::ballistics::STEP as f64 / len.max(1e-4) as f64;
                 while len > 1e-4 && passed.len() < 8 {
                     let (dist, hit) =
-                        self.trace_targets(Some(bl.owner), &passed, a, seg / len, len, at);
+                        self.trace_targets(Some(bl.owner), &passed, a, seg / len, len, (at, per_m));
                     match hit {
                         Hit::None => break,
                         Hit::Player(v, _, zone) => {
@@ -513,8 +531,8 @@ impl Game {
                 through.push((bi, power, passed));
             }
         }
-        for bl in self.bullets.iter_mut() {
-            bl.checked = bl.path.piece_at((time - bl.fired) as f32);
+        for (bl, upto) in self.bullets.iter_mut().zip(progress) {
+            bl.checked = upto;
         }
         for (bi, power, passed) in through {
             let bl = &mut self.bullets[bi];

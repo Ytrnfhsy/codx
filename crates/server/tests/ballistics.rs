@@ -157,16 +157,17 @@ fn a_bot_leads_a_far_runner() {
         ..Default::default()
     };
     let mut g = Game::new(cfg);
-    // (a steady hand and a keen eye, as the veteran's used to be: this is about leading and
-    // holding over, not how good the bot is)
+    // (a steady hand, a keen eye and a full lead: this is about leading and holding over,
+    // not how good the bot is; a lead short of the bullet's flight misses a runner this far
+    // now that hits are checked where the target is when the bullet gets there)
     let mut t = g.tuning.clone();
     let v = &mut t.bots.veteran;
     (v.aim_initial, v.aim_settle, v.aim_wobble, v.fire_tolerance) = (0.05, 4.5, 0.006, 0.035);
-    (v.lead, v.read_lag, v.track_lag) = (0.82, 0.22, 0.12);
+    (v.lead, v.read_lag, v.track_lag) = (1.0, 0.22, 0.12);
     (v.notice_base, v.notice_per_m) = (0.12, 0.006);
     t.bots.spread = 0.0;
     g.set_tuning(t);
-    // (the same aim errors every run; seeds 1..8 all give 5..11 hits of 12..14 shots)
+    // (the same aim errors every run; seeds 1..8 give 1..5 hits of 5..7 shots, 22 of 50)
     g.rng = toon_shared::rng::Rng::new(1);
     g.change_map(MapId::Island, Mode::Tdm);
     let me = g

@@ -402,8 +402,20 @@ impl Player {
         if h.is_empty() {
             return (self.body.pos, self.yaw, self.body.stance);
         }
-        if t >= h.back().unwrap().t {
-            return (self.body.pos, self.yaw, self.body.stance);
+        // after the newest entry: on the way to where they are now (the next entry's,
+        // a tick on)
+        let last = *h.back().unwrap();
+        if t >= last.t {
+            let k = ((t - last.t) / TICK_DT as f64).clamp(0.0, 1.0) as f32;
+            return (
+                last.pos.lerp(self.body.pos, k),
+                if k < 0.5 { last.yaw } else { self.yaw },
+                if k < 0.5 {
+                    last.stance
+                } else {
+                    self.body.stance
+                },
+            );
         }
         for i in (0..h.len()).rev() {
             if h[i].t <= t {

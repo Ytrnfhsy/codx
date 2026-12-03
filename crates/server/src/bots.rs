@@ -142,6 +142,10 @@ pub fn skill_name(s: f32) -> &'static str {
     }
 }
 
+/// An enemy this close (m, in the open) moving or shooting is noticed whichever way a bot
+/// looks, and whatever it is busy with (racing for the bomb, the zone, loot).
+pub const NEAR_THREAT: f32 = 10.0;
+
 pub struct Bot {
     /// Personal deviation from the server-wide skill, -1..1 of `Tuning::bots.spread`.
     pub skill_offset: f32,
@@ -417,10 +421,19 @@ impl Game {
 
         let BotView { team, pos, .. } = v;
         // ---- goal selection
-        let (goal, mut use_key, urgent) = {
+        let (mut goal, mut use_key, mut urgent) = {
             let _p = prof::scope("  bots: goals");
             self.bot_goal(id, &mut bot, team, pos)
         };
+        // nobody shoots from the water: with an enemy about (seen, or one who hit us), out
+        // onto the nearest land first, whatever else we were after
+        let threatened = target.is_some() || bot.attacked_by.is_some_and(|a| v.time - a.2 < 3.0);
+        if threatened && self.p(id).is_some_and(|p| p.body.swimming(&self.world)) {
+            if let Some(land) = self.nav.nearest_land(pos, 60.0) {
+                (goal, urgent) = (Some(land), true);
+                use_key = false;
+            }
+        }
         if target.is_none() {
             bot.was_ads = false;
         }
@@ -595,14 +608,19 @@ impl Game {
                     .attacked_by
                     .map(|a| a.0 == o.id && time - a.2 < 2.0)
                     .unwrap_or(false);
-                let in_view = d < sight && (facing > sk.fov_cos || d < 2.5) && time >= blind;
+                // a threat is answered whatever the bot is busy with: the one who just hit
+                // it, or an enemy close by moving or shooting, is seen whichever way it
+                // looks (one standing still and silent behind it can still sneak up)
+                let moving = vec2(o.body.vel.x, o.body.vel.z).length() > 2.0
+                    && o.body.stance == Stance::Stand;
+                let threat = hit_me || d <= NEAR_THREAT && (moving || shooting);
+                let in_view =
+                    d < sight && (facing > sk.fov_cos || d < 2.5 || threat) && time >= blind;
                 let los = in_view
                     && ((self.world.line_of_sight(eye, o_eye)
                         && !smoke_blocks(eye, o_eye, clouds))
                         || (self.world.line_of_sight(eye, c) && !smoke_blocks(eye, c, clouds)));
                 // sounds outside the view make the bot turn around
-                let moving = vec2(o.body.vel.x, o.body.vel.z).length() > 2.0
-                    && o.body.stance == Stance::Stand;
                 // (a suppressor: heard only close by)
                 let hearing = if o.suppressed() {
                     sk.hearing * 0.35
@@ -623,7 +641,11 @@ impl Game {
                 let aw = &mut bot.awareness[entry].1;
                 if los {
                     // farther, on the edge of the view, crouched/prone or still = harder to spot
-                    let edge = ((1.0 - facing) / (1.0 - sk.fov_cos).max(0.05)).clamp(0.0, 1.0);
+                    let edge = if threat {
+                        0.0
+                    } else {
+                        ((1.0 - facing) / (1.0 - sk.fov_cos).max(0.05)).clamp(0.0, 1.0)
+                    };
                     let mut t = (sk.notice_base + d * sk.notice_per_m) * (1.0 + 1.5 * edge);
                     t *= match o.body.stance {
                         Stance::Stand => 1.0,
