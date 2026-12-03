@@ -108,7 +108,7 @@ fn accuracy_scales_with_skill() {
         // (against somebody strafing, seen through their lag: the target has a ping of
         // 50 ms and shows others 100 ms late)
         assert!(
-            easy < normal && normal < hard + 0.03 && hard < veteran + 0.05,
+            easy < normal && normal < hard + 0.03 && hard <= veteran,
             "{dist} m: {easy} {normal} {hard} {veteran}"
         );
         assert!(easy < 0.2, "easy bots hit {easy} at {dist} m");
@@ -347,14 +347,19 @@ fn juking_makes_bots_miss() {
         println!("skill {skill}: juking {jukes:.3}, standing {still:.3}");
         // turning sharply is worth it at every level, most against the weaker bots
         assert!(jukes < still * 0.6, "skill {skill}: {jukes} vs {still}");
-        rate.push(jukes);
+        rate.push((jukes, still));
     }
-    // better bots read jukes better: easy < normal < hard and the veteran (those two
-    // alike: the veteran fires longer bursts, more of them into a turn)
-    assert!(
-        rate[0] < rate[1] && rate[1] < rate[2].min(rate[3]),
-        "{rate:?}"
-    );
+    // better bots read jukes better, and hit one standing still more: easy < normal <
+    // hard <= veteran
+    for k in 0..3 {
+        let (a, b) = (rate[k], rate[k + 1]);
+        let ok = if k < 2 {
+            a.0 < b.0 && a.1 < b.1
+        } else {
+            a.0 <= b.0 && a.1 <= b.1
+        };
+        assert!(ok, "levels out of order: {rate:?}");
+    }
     // a normal bot hits somebody turning sharply only now and then (under half of what it
     // hits standing still)
     assert!(juke(0.4, 20.0, 0.45).0 < 0.15);
@@ -437,6 +442,15 @@ fn each_difficulty_is_what_it_should_be() {
         assert!(
             veteran.reaction <= hard.reaction + 0.02 && hard.reaction <= normal.reaction + 0.02,
             "{net}: reactions"
+        );
+        // the veteran is no worse than a hard bot in anything
+        assert!(
+            veteran.all >= hard.all && veteran.first5 >= hard.first5,
+            "{net}: the veteran hits {} ({} of the first five), a hard bot {} ({})",
+            veteran.all,
+            veteran.first5,
+            hard.all,
+            hard.first5
         );
     }
 }

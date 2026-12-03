@@ -257,7 +257,7 @@ impl Default for BotTuning {
                 head_bias: 0.12,
                 memory: 3.2,
                 recoil_control: 0.54,
-                burst: 0.72,
+                burst: 0.6,
                 burst_pause: 0.29,
                 fire_ramp: 0.0,
                 read_lag: 0.36,
