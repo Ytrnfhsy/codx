@@ -161,16 +161,20 @@ impl GameClient {
                 _ => None,
             })
             .collect();
+        // (a door twice when open: its panel and its doorway, the better one counts)
         for (k, d) in self.world.doors.iter().enumerate() {
             let open = self.world.door_open[k];
-            out.push((
-                Interactable {
-                    kind: Kind::Door { open },
-                    id: k as u16,
-                    pos: d.centre(),
-                },
-                Pick::Door(open),
-            ));
+            let points = self.world.door_points(k).unwrap_or([d.centre(); 2]);
+            for pos in &points[..if open { 2 } else { 1 }] {
+                out.push((
+                    Interactable {
+                        kind: Kind::Door { open },
+                        id: k as u16,
+                        pos: *pos,
+                    },
+                    Pick::Door(open),
+                ));
+            }
         }
         out
     }

@@ -44,7 +44,12 @@ impl Game {
             return false;
         }
         let now = self.world.door_open[k];
-        if !self.reaches(id, interact::Kind::Door { open: now }, k as u16, d.centre()) {
+        // (reached for where its panel stands now or, open, through its doorway)
+        let points = self.world.door_points(k).unwrap_or([d.centre(); 2]);
+        if !points
+            .iter()
+            .any(|at| self.reaches(id, interact::Kind::Door { open: now }, k as u16, *at))
+        {
             return false;
         }
         let want = open.unwrap_or(!now);
