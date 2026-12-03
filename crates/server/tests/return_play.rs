@@ -62,6 +62,8 @@ struct Game {
     mode: Mode,
     /// When the newest snapshot came.
     snap_at: Instant,
+    /// Snapshots put together from deltas, as the game does.
+    snaps: toon_shared::delta::Receiver,
     fired_by: HashMap<u8, u32>,
     /// Bots brought so far (each to another spot).
     brought: usize,
@@ -100,6 +102,7 @@ impl Game {
             rows: Vec::new(),
             mode: Mode::Tdm,
             snap_at: Instant::now(),
+            snaps: Default::default(),
             fired_by: HashMap::new(),
             brought: 0,
         };
@@ -128,6 +131,7 @@ impl Game {
             .set_read_timeout(Some(Duration::from_millis(2)))
             .unwrap();
         self.chan = Channel::new();
+        self.snaps.clear();
         self.id = None;
         self.hello();
     }
@@ -142,6 +146,11 @@ impl Game {
 
     fn handle(&mut self, m: S2C) {
         match m {
+            S2C::SnapDelta(d) => {
+                if let Some(s) = self.snaps.receive(&d) {
+                    self.handle(S2C::Snapshot(Box::new(s)));
+                }
+            }
             S2C::Welcome {
                 id,
                 map,
@@ -263,6 +272,7 @@ impl Game {
                 slot: 0,
                 // (how far behind it shows the others: since the newest snapshot came)
                 interp_ms: self.snap_at.elapsed().as_millis().min(1000) as u16,
+                snap_ack: self.snaps.ack(),
                 at: self.clock(),
             });
             self.chan.send_unreliable(&input);

@@ -97,6 +97,9 @@ pub struct Player {
     pub br_place: u16,
     pub br_out_at: f64,
     pub last_seq: u32,
+    /// The newest snapshot the client says it has put together (its tick; 0: none): the
+    /// next ones are told against it if the connection still keeps it (`delta::Sender`).
+    pub snap_ack: u32,
     pub move_budget: f32,
     pub history: VecDeque<HistEntry>,
     pub rcon: bool,
@@ -329,6 +332,7 @@ impl Player {
             br_place: 0,
             br_out_at: 0.0,
             last_seq: 0,
+            snap_ack: 0,
             move_budget: 2.0,
             history: VecDeque::new(),
             rcon: false,

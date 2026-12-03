@@ -108,6 +108,8 @@ impl GameClient {
     /// server kept our place) we go on as we were; otherwise as anyone who just came in.
     fn rejoined(&mut self, net: NetClient, msgs: Vec<S2C>) {
         self.net = net;
+        // (a new connection tells everything afresh)
+        self.snaps.clear();
         self.rejoin = Rejoin::default();
         let mut rest = msgs.into_iter();
         if let Some(S2C::Welcome {
@@ -158,6 +160,23 @@ impl GameClient {
                 self.center_msg(format!("{name} — {}", mode.name()), 4.0, crate::ui::ACCENT);
             }
             S2C::Snapshot(s) => self.on_snapshot(*s, audio),
+            S2C::SnapDelta(d) => {
+                // (its base gone: dropped, the server tells the next against what we have)
+                match self.snaps.receive(&d) {
+                    Some(s) => self.on_snapshot(s, audio),
+                    None => {
+                        // (its shots are all there all the same: shown, once)
+                        self.netstat.unbuilt += 1;
+                        let shots: Vec<ShotFx> = d
+                            .shots
+                            .into_iter()
+                            .filter(|sh| self.seen_shots.first(sh.seq))
+                            .collect();
+                        self.netstat.shots += shots.len() as u64;
+                        self.play_shots(shots, *audio);
+                    }
+                }
+            }
             S2C::Scoreboard(rows) => self.scoreboard = rows,
             S2C::Spawned {
                 pos,

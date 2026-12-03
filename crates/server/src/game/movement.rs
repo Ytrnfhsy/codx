@@ -15,6 +15,7 @@ impl Game {
             return;
         }
         p.last_seq = inp.seq;
+        p.snap_ack = inp.snap_ack;
         p.interp = (inp.interp_ms as f32 / 1000.0).clamp(0.0, MAX_INTERP);
         // a broken client must not pass NaN or infinite angles on to everybody else
         if inp.yaw.is_finite() {

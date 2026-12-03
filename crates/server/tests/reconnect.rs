@@ -263,6 +263,7 @@ fn coming_back_starts_the_connection_again() {
             flags: toon_shared::protocol::flags::ON_GROUND,
             slot: 0,
             interp_ms: 100,
+            snap_ack: 0,
             at,
         })
     };

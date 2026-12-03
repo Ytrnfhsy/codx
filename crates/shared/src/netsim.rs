@@ -304,10 +304,16 @@ impl Link {
                     _ => tally.count("other", 1, lost),
                 }
             } else {
-                match net::decode::<S2C>(&m) {
-                    Some(S2C::Snapshot(s)) => {
+                let msg = net::decode::<S2C>(&m);
+                let shots = match &msg {
+                    Some(S2C::Snapshot(s)) => Some(&s.shots),
+                    Some(S2C::SnapDelta(d)) => Some(&d.shots),
+                    _ => None,
+                };
+                match shots {
+                    Some(shots) => {
                         tally.count("snapshots", 1, lost);
-                        for sh in &s.shots {
+                        for sh in shots {
                             if sh.seq == 0 {
                                 tally.count("shot effects (in snapshots)", 1, lost);
                                 continue;
@@ -323,15 +329,17 @@ impl Link {
                             }
                         }
                         if self.shot_copies.len() > 4096 {
-                            let newest = s.shots.iter().map(|x| x.seq).max().unwrap_or(0);
+                            let newest = shots.iter().map(|x| x.seq).max().unwrap_or(0);
                             self.shot_copies
                                 .retain(|k, _| newest.wrapping_sub(*k) < 2048);
                         }
                     }
-                    Some(S2C::Melee { .. }) => tally.count("melee swings", 1, lost),
-                    Some(S2C::Scoreboard(_)) => tally.count("scoreboards", 1, lost),
-                    Some(S2C::Ping { .. }) => tally.count("pings", 1, lost),
-                    _ => tally.count("other", 1, lost),
+                    None => match msg {
+                        Some(S2C::Melee { .. }) => tally.count("melee swings", 1, lost),
+                        Some(S2C::Scoreboard(_)) => tally.count("scoreboards", 1, lost),
+                        Some(S2C::Ping { .. }) => tally.count("pings", 1, lost),
+                        _ => tally.count("other", 1, lost),
+                    },
                 }
             }
         }
@@ -457,6 +465,7 @@ mod tests {
                 flags: 0,
                 slot: 0,
                 interp_ms: 100,
+                snap_ack: 0,
                 at: f64::NAN,
             }));
             let d = client.build_packet(t);

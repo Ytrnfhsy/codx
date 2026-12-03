@@ -4,6 +4,7 @@
 pub mod ballistics;
 pub mod cars;
 pub mod consts;
+pub mod delta;
 pub mod destruct;
 pub mod interact;
 pub mod inventory;

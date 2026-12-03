@@ -323,7 +323,7 @@ impl GameClient {
     }
 
     /// Effects for other players' shots.
-    fn play_shots(&mut self, shots: Vec<ShotFx>, audio: Option<&Audio>) {
+    pub(super) fn play_shots(&mut self, shots: Vec<ShotFx>, audio: Option<&Audio>) {
         let eye = self.eye();
         for shot in shots {
             if shot.id == self.my_id {
