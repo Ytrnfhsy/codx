@@ -161,9 +161,35 @@ fn run(s: &Scene, threads: usize) {
             let _p = prof::scope("net: snapshots");
             for &id in &ids {
                 let snap = g.snapshot_for(id);
+                let per = |n: usize| n as f64 / ids.len() as f64;
+                let size = |x: &dyn erased::Enc| x.len();
                 prof::value(
                     "  of which snapshots (B/tick)",
-                    toon_shared::net::encode(&snap).len() as f64 / ids.len() as f64,
+                    per(toon_shared::net::encode(&snap).len()),
+                );
+                // (what a snapshot is made of)
+                let players = size(&snap.players);
+                let ents = size(&snap.ents);
+                let shots = size(&snap.shots);
+                let me = size(&snap.me);
+                let br = size(&snap.br);
+                let all = toon_shared::net::encode(&snap).len();
+                prof::value("    snapshot: players (B/tick)", per(players));
+                prof::value("    snapshot: me (B/tick)", per(me));
+                prof::value("    snapshot: entities (B/tick)", per(ents));
+                prof::value("    snapshot: shots (B/tick)", per(shots));
+                prof::value("    snapshot: battle royale (B/tick)", per(br));
+                prof::value(
+                    "    snapshot: the rest (B/tick)",
+                    per(all - players - ents - shots - me - br),
+                );
+                prof::value(
+                    "    players in a snapshot",
+                    snap.players.len() as f64 / ids.len() as f64,
+                );
+                prof::value(
+                    "    entities in a snapshot",
+                    snap.ents.len() as f64 / ids.len() as f64,
                 );
                 down[id as usize]
                     .as_mut()
@@ -271,4 +297,16 @@ fn peak_mb() -> Option<f64> {
     let line = s.lines().find(|l| l.starts_with("VmHWM:"))?;
     let kb: f64 = line.split_whitespace().nth(1)?.parse().ok()?;
     Some(kb / 1024.0)
+}
+
+/// The encoded size of any part of a message.
+mod erased {
+    pub trait Enc {
+        fn len(&self) -> usize;
+    }
+    impl<T: serde::Serialize> Enc for T {
+        fn len(&self) -> usize {
+            toon_shared::net::encode(self).len()
+        }
+    }
 }
