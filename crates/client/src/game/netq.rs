@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 pub const WINDOW: f64 = 5.0;
 /// Worse than any of these over `WINDOW` and the HUD shows the sign.
 pub const BAD_PING: f32 = 0.150;
-pub const BAD_LOSS: f32 = 0.02;
+pub const BAD_LOSS: f32 = 0.03;
 pub const BAD_JITTER: f32 = 0.030;
 
 /// The figures over the last `WINDOW` seconds (s; shares 0..1).

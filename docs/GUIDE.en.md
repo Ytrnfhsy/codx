@@ -841,7 +841,7 @@ offers to join again.
 **Network quality.** Under the scoreboard (Tab): your network over the last 5 s: ping, the share
 of packets lost from the server (↓) and to it (↑, counted by the server and told with its
 ping), jitter (how unevenly snapshots come) and how far behind other players are shown. When
-something is past its mark (a ping over 150 ms, over 2% lost either way, or jitter over 30 ms),
+something is past its mark (a ping over 150 ms, over 3% lost either way, or jitter over 30 ms),
 a red "Bad network" sign at the top says what is worst.
 
 ### Docker
