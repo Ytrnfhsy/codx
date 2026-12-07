@@ -143,10 +143,18 @@ impl Ruins {
         self.wreck.reset(map, world);
         self.going.clear();
         self.hidden.clear();
+        let (mut touched, mut craters) = (Vec::new(), Vec::new());
         for b in blasts {
-            self.wreck.blast(map, world, b);
+            let ch = self.wreck.blast(map, world, b);
+            touched.extend(ch.touched);
+            craters.extend(ch.crater);
         }
-        *level = crate::level::Level::build(map);
+        // (only where something broke, before or now: the whole island takes seconds)
+        level.mend(map);
+        for (c, r) in craters {
+            level.rebuild_ground(map, c, r);
+        }
+        level.rebuild(map, &touched, &|_| false);
     }
 
     /// The pieces that landed join the level; their dust rises.

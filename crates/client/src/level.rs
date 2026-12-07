@@ -237,6 +237,20 @@ struct Tile {
     water: Option<MeshBuilder>,
 }
 
+impl Tile {
+    fn empty() -> Tile {
+        Tile {
+            min: Vec3::ZERO,
+            max: Vec3::ZERO,
+            ground_y: (0.0, 0.0),
+            near: ToonMesh::new(),
+            far: ToonMesh::new(),
+            ground: Vec::new(),
+            water: None,
+        }
+    }
+}
+
 /// A painted top-down map of a big terrain map (for the minimap).
 pub struct MapImage {
     pub tex: Texture2D,
@@ -269,6 +283,9 @@ pub struct Level {
     th: usize,
     /// The ground's colour at each grid point (terrain maps).
     colors: Vec<[u8; 3]>,
+    /// The tiles built again since the level was built (something broke there): the
+    /// map made whole again rebuilds only these (`mend`).
+    changed: std::collections::BTreeSet<usize>,
 }
 
 /// Small maps are cut into tiles this big (m): something breaking rebuilds only its own.
@@ -520,6 +537,7 @@ impl Level {
             tw: 1,
             th: 1,
             colors: Vec::new(),
+            changed: Default::default(),
         };
         let Some(m) = map.terrain.as_deref() else {
             let span = map.max - map.min + Vec2::splat(8.0);
@@ -621,6 +639,7 @@ impl Level {
         let mut tiles: Vec<usize> = points.iter().map(|p| self.tile_of(*p)).collect();
         tiles.sort_unstable();
         tiles.dedup();
+        self.changed.extend(tiles.iter().copied());
         for t in tiles {
             let (ti, tj) = (t % self.tw, t / self.tw);
             let (near, far, lo, hi) = self.tile_meshes(map, t, hidden);
@@ -674,18 +693,8 @@ impl Level {
         for tj in a / self.tw..=b / self.tw {
             for ti in a % self.tw..=b % self.tw {
                 let t = tj * self.tw + ti;
-                let mut tile = std::mem::replace(
-                    &mut self.tiles[t],
-                    Tile {
-                        min: Vec3::ZERO,
-                        max: Vec3::ZERO,
-                        ground_y: (0.0, 0.0),
-                        near: ToonMesh::new(),
-                        far: ToonMesh::new(),
-                        ground: Vec::new(),
-                        water: None,
-                    },
-                );
+                self.changed.insert(t);
+                let mut tile = std::mem::replace(&mut self.tiles[t], Tile::empty());
                 let (bmin, bmax) = (tile.min, tile.max);
                 self.ground_of(m, ti, tj, &mut tile);
                 tile.min = tile.min.min(bmin);
@@ -695,6 +704,49 @@ impl Level {
         }
         // the grass there grows again on the new ground
         self.grass.borrow_mut().1.clear();
+    }
+
+    /// The same map made whole again (`map` as it is now: as built, or with blasts the
+    /// server tells): only the tiles something broke in since the level was built are built
+    /// again, not the whole map (the island takes seconds).
+    pub fn mend(&mut self, map: &Map) {
+        let changed = std::mem::take(&mut self.changed);
+        if changed.is_empty() {
+            return;
+        }
+        let ground = map.terrain.as_deref().filter(|_| self.terrain);
+        if let Some(m) = ground {
+            self.hm = map.terrain.clone();
+            for &t in &changed {
+                let (i0, j0) = ((t % self.tw) * TILE_CELLS, (t / self.tw) * TILE_CELLS);
+                for j in j0..=(j0 + TILE_CELLS).min(m.h - 1) {
+                    for i in i0..=(i0 + TILE_CELLS).min(m.w - 1) {
+                        self.colors[j * m.w + i] = ground_color(m, i, j);
+                    }
+                }
+            }
+            self.grass.borrow_mut().1.clear();
+        }
+        for t in changed {
+            let (near, far, lo, hi) = self.tile_meshes(map, t, &|_| false);
+            let mut tile = std::mem::replace(&mut self.tiles[t], Tile::empty());
+            tile.near = near;
+            tile.far = far;
+            if let Some(m) = ground {
+                // (as `build_hiding` does it: the ground's bounds, then the boxes')
+                self.ground_of(m, t % self.tw, t / self.tw, &mut tile);
+                tile.min = tile.min.min(lo);
+                tile.max = tile.max.max(hi);
+            } else {
+                tile.min = lo;
+                tile.max = hi;
+            }
+            if tile.min.x <= tile.max.x {
+                self.min = self.min.min(tile.min);
+                self.max = self.max.max(tile.max);
+            }
+            self.tiles[t] = tile;
+        }
     }
 
     #[allow(clippy::map_entry)]

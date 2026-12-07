@@ -1131,9 +1131,16 @@ impl GameClient {
     }
 
     fn load_map(&mut self, map: MapId, mode: Mode, gs: GameSettings) {
+        let same = map == self.map.id;
         self.map = maps::build(map);
         self.world = World::from_map(&self.map);
-        self.level = crate::level::Level::build(&self.map);
+        // the same map again (the next match of a battle royale): only what broke in the
+        // last one is built again — the whole island takes seconds
+        if same {
+            self.level.mend(&self.map);
+        } else {
+            self.level = crate::level::Level::build(&self.map);
+        }
         self.ruins = crate::ruins::Ruins::new(&self.map);
         self.sky_mesh = build_sky(&self.map);
         self.sun_mesh = build_sun(Weather::Clear);
