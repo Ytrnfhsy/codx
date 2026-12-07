@@ -474,6 +474,11 @@ pub fn main_lobby(ui: &mut Ui, st: &mut MenuState, s: &mut Settings) -> Option<M
             mode_name(&m)
         );
         ui.centered(&text, w / 2.0, by - 46.0, 16, BAD);
+        // and why, when the public list is the reason
+        if let Some((line, true)) = st.browser.catalog_line() {
+            let line = ui.fit(&line, 14, false, w - 40.0);
+            ui.centered(&line, w / 2.0, by - 68.0, 14, BAD);
+        }
         if ui.button2(
             t(
                 "Грати з ботами на своєму сервері",

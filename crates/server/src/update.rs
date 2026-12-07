@@ -71,12 +71,7 @@ pub fn newer(a: &str, b: &str) -> bool {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(8))
-        .timeout_read(Duration::from_secs(30))
-        .try_proxy_from_env(true)
-        .user_agent(&format!("toon-warfare/{GAME_VERSION}"))
-        .build()
+    crate::outbound::agent(Duration::from_secs(30))
 }
 
 /// The latest release if it is newer than this build and has `bin` for this system.

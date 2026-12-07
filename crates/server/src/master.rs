@@ -225,8 +225,8 @@ pub fn announcer(master: String, port: u16, on: Arc<AtomicBool>) {
                 if on.load(Ordering::Relaxed) {
                     let url = format!("{}/announce", base_url(&master));
                     let body = json!({ "port": port, "protocol": PROTOCOL_VERSION }).to_string();
-                    let result = ureq::post(&url)
-                        .timeout(Duration::from_secs(10))
+                    let result = crate::outbound::agent(Duration::from_secs(10))
+                        .post(&url)
                         .set("Content-Type", "application/json")
                         .send_string(&body)
                         .ok()
@@ -257,23 +257,81 @@ pub fn announcer(master: String, port: u16, on: Arc<AtomicBool>) {
         });
 }
 
-/// The game's browser: the servers the master lists (for this game's protocol).
-pub fn fetch_list(master: &str) -> Result<Vec<String>, String> {
+/// What the public list holds for this game: the servers of its protocol, and how many
+/// of other games' (newer or older) it left out.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Catalog {
+    pub servers: Vec<String>,
+    pub newer: usize,
+    pub older: usize,
+}
+
+/// The game's browser: the servers the master lists (for this game's protocol), or why
+/// there is no list (in a few words a player understands).
+pub fn fetch_list(master: &str) -> Result<Catalog, String> {
     let url = format!("{}/servers", base_url(master));
-    let text = ureq::get(&url)
-        .timeout(Duration::from_secs(5))
+    let text = crate::outbound::agent(Duration::from_secs(5))
+        .get(&url)
         .call()
-        .map_err(|e| e.to_string())?
+        .map_err(|e| crate::outbound::why(&e))?
         .into_string()
         .map_err(|e| e.to_string())?;
-    let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    Ok(v["servers"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter(|s| s["protocol"].as_u64() == Some(PROTOCOL_VERSION as u64))
-                .filter_map(|s| s["addr"].as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default())
+    read_list(&text)
+}
+
+/// The list as the master sends it.
+pub fn read_list(text: &str) -> Result<Catalog, String> {
+    use toon_shared::lang::t;
+    let v: Value = serde_json::from_str(text).map_err(|_| {
+        t(
+            "відповідь не схожа на каталог",
+            "the answer is not a server list",
+        )
+        .to_string()
+    })?;
+    let Some(all) = v["servers"].as_array() else {
+        return Err(t(
+            "відповідь не схожа на каталог",
+            "the answer is not a server list",
+        )
+        .to_string());
+    };
+    let mut l = Catalog::default();
+    for s in all {
+        let Some(addr) = s["addr"].as_str() else {
+            continue;
+        };
+        match s["protocol"].as_u64() {
+            Some(p) if p == PROTOCOL_VERSION as u64 => l.servers.push(addr.to_string()),
+            Some(p) if p > PROTOCOL_VERSION as u64 => l.newer += 1,
+            _ => l.older += 1,
+        }
+    }
+    Ok(l)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// This game's servers are listed; others are counted as newer or older; anything
+    /// that is not a list says so.
+    #[test]
+    fn the_list_tells_other_versions_apart() {
+        let p = PROTOCOL_VERSION;
+        let text = serde_json::json!({"servers": [
+            {"addr": "1.2.3.4:27015", "protocol": p},
+            {"addr": "1.2.3.5:27015", "protocol": p + 1},
+            {"addr": "1.2.3.6:27015", "protocol": p + 2},
+            {"addr": "1.2.3.7:27015", "protocol": p - 1},
+            {"addr": "1.2.3.8:27015"},
+        ]})
+        .to_string();
+        let l = read_list(&text).unwrap();
+        assert_eq!(l.servers, vec!["1.2.3.4:27015".to_string()]);
+        assert_eq!((l.newer, l.older), (2, 2));
+        assert!(read_list("<html>502 Bad Gateway</html>").is_err());
+        assert!(read_list("{}").is_err());
+        assert_eq!(read_list(r#"{"servers": []}"#).unwrap(), Catalog::default());
+    }
 }

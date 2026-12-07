@@ -227,6 +227,103 @@ impl ServerInfo {
     }
 }
 
+/// What to say about the public list: how many of its servers answered, or why there
+/// are none (it could not be reached, or holds only other versions' servers); and
+/// whether that is a problem. Nothing while it is still being asked.
+pub fn catalog_line(
+    c: &CatalogState,
+    age: f32,
+    answered: impl Fn(&[String]) -> usize,
+) -> Option<(String, bool)> {
+    use toon_shared::lang::t;
+    use toon_shared::tr;
+    match c {
+        CatalogState::Off | CatalogState::Asking => None,
+        CatalogState::Failed(why) => Some((
+            tr!(
+                "Загальний каталог недоступний: {why}",
+                "The public list cannot be reached: {why}"
+            ),
+            true,
+        )),
+        CatalogState::Got(l) => {
+            let n = l.servers.len();
+            let others = if l.newer > 0 {
+                tr!(
+                    " · ще {} — новішої версії гри: онови гру",
+                    " · {} more of a newer version: update the game",
+                    l.newer
+                )
+            } else if l.older > 0 {
+                tr!(
+                    " · ще {} — старішої версії (сервери ще не оновлено)",
+                    " · {} more of an older version (not updated yet)",
+                    l.older
+                )
+            } else {
+                String::new()
+            };
+            let got = answered(&l.servers);
+            if n == 0 {
+                let none = t(
+                    "У загальному каталозі немає серверів цієї версії гри",
+                    "The public list has no servers of this game's version",
+                );
+                return Some((format!("{none}{others}"), true));
+            }
+            // (servers that have not answered in a couple of seconds will not)
+            if got == 0 && age > 2.5 {
+                return Some((
+                    tr!(
+                        "Каталог: {n}, але жоден не відповів (UDP заблоковано? брандмауер, VPN, той самий роутер)",
+                        "Public list: {n}, but none answered (UDP blocked? a firewall, a VPN, the same router)"
+                    ),
+                    true,
+                ));
+            }
+            Some((
+                tr!(
+                    "Каталог: {got} з {n}{others}",
+                    "Public list: {got} of {n}{others}"
+                ),
+                l.newer > 0,
+            ))
+        }
+    }
+}
+
+#[cfg(test)]
+mod catalog_tests {
+    use super::*;
+    use toon_server::master::Catalog;
+
+    /// An empty list is never left unexplained.
+    #[test]
+    fn an_empty_list_says_why() {
+        assert_eq!(catalog_line(&CatalogState::Asking, 1.0, |_| 0), None);
+        let failed = CatalogState::Failed("TLS".into());
+        let (text, bad) = catalog_line(&failed, 1.0, |_| 0).unwrap();
+        assert!(bad && text.contains("TLS"), "{text}");
+        let newer = CatalogState::Got(Catalog {
+            servers: vec![],
+            newer: 2,
+            older: 0,
+        });
+        let (text, bad) = catalog_line(&newer, 3.0, |_| 0).unwrap();
+        assert!(bad && text.contains('2'), "{text}");
+        let silent = CatalogState::Got(Catalog {
+            servers: vec!["1.2.3.4:27015".into()],
+            newer: 0,
+            older: 0,
+        });
+        assert_eq!(catalog_line(&silent, 1.0, |_| 0).map(|l| l.1), Some(false));
+        let (text, bad) = catalog_line(&silent, 3.0, |_| 0).unwrap();
+        assert!(bad && text.contains("UDP"), "{text}");
+        let fine = catalog_line(&silent, 3.0, |_| 1).unwrap();
+        assert!(!fine.1, "{fine:?}");
+    }
+}
+
 /// Non-blocking server browser: sends info queries and collects replies.
 pub struct Browser {
     sock: Option<UdpSocket>,
@@ -237,6 +334,19 @@ pub struct Browser {
     /// background threads: looking up a domain can take seconds.
     /// (and when each was asked, for its ping).
     asked: std::sync::Arc<std::sync::Mutex<Vec<(SocketAddr, String, Instant)>>>,
+    /// What the public list said (filled by a background thread).
+    catalog: std::sync::Arc<std::sync::Mutex<CatalogState>>,
+}
+
+/// The public list, as far as the browser got with it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum CatalogState {
+    /// None asked (no list's address in the settings).
+    #[default]
+    Off,
+    Asking,
+    Got(toon_server::master::Catalog),
+    Failed(String),
 }
 
 impl Browser {
@@ -251,6 +361,7 @@ impl Browser {
             sent: Instant::now(),
             results: Vec::new(),
             asked: Default::default(),
+            catalog: Default::default(),
         }
     }
 
@@ -260,6 +371,7 @@ impl Browser {
         self.results.clear();
         // a fresh list: answers to an earlier refresh still being looked up are dropped
         self.asked = Default::default();
+        self.catalog = Default::default();
         self.sent = Instant::now();
         let Some(s) = &self.sock else { return };
         for a in addrs {
@@ -277,11 +389,19 @@ impl Browser {
         }
         let master = master.trim().to_string();
         if let (false, Ok(sock)) = (master.is_empty(), s.try_clone()) {
-            let asked = self.asked.clone();
+            let (asked, catalog) = (self.asked.clone(), self.catalog.clone());
+            if let Ok(mut c) = catalog.lock() {
+                *c = CatalogState::Asking;
+            }
             std::thread::spawn(move || {
-                let Ok(list) = toon_server::master::fetch_list(&master) else {
-                    return;
-                };
+                let got = toon_server::master::fetch_list(&master);
+                let list = got.as_ref().map(|c| c.servers.clone()).unwrap_or_default();
+                if let Ok(mut c) = catalog.lock() {
+                    *c = match got {
+                        Ok(l) => CatalogState::Got(l),
+                        Err(e) => CatalogState::Failed(e),
+                    };
+                }
                 for a in list {
                     let Ok(sa) = a.parse::<SocketAddr>() else {
                         continue;
@@ -298,6 +418,23 @@ impl Browser {
             });
         }
         let _ = s.send_to(QUERY_MAGIC, ("255.255.255.255", DEFAULT_PORT));
+    }
+
+    /// What the public list said so far.
+    pub fn catalog(&self) -> CatalogState {
+        self.catalog.lock().map(|c| c.clone()).unwrap_or_default()
+    }
+
+    /// A line on the public list for under the servers (and whether it tells of a
+    /// problem), once there is something to say: why it is empty, or how many it gave.
+    pub fn catalog_line(&self) -> Option<(String, bool)> {
+        let answered = |servers: &[String]| {
+            self.results
+                .iter()
+                .filter(|r| servers.contains(&r.addr))
+                .count()
+        };
+        catalog_line(&self.catalog(), self.age(), answered)
     }
 
     /// Seconds since the last refresh (servers that have not answered by now are down).

@@ -318,8 +318,8 @@ impl Parties {
 /// The game's side: one call to the master's lobby (a few seconds at most).
 pub fn call_master(master: &str, body: &Value) -> Result<Value, String> {
     let url = format!("{}/party", crate::master::base_url(master));
-    let text = ureq::post(&url)
-        .timeout(Duration::from_secs(4))
+    let text = crate::outbound::agent(Duration::from_secs(4))
+        .post(&url)
         .set("Content-Type", "application/json")
         .send_string(&body.to_string())
         .map_err(|e| e.to_string())?

@@ -311,8 +311,8 @@ impl Registry {
             .name("geoip".into())
             .spawn(move || {
                 let url = format!("http://ip-api.com/json/{ip}?fields=status,country,countryCode");
-                let found = ureq::get(&url)
-                    .timeout(std::time::Duration::from_secs(6))
+                let found = crate::outbound::agent(std::time::Duration::from_secs(6))
+                    .get(&url)
                     .call()
                     .ok()
                     .and_then(|r| r.into_string().ok())
