@@ -1122,9 +1122,13 @@ crates/
   a good connection). The client tells the server in every input. Each shot's effect goes in
   two snapshots in a row (numbered), so one lost or late snapshot does not lose it. Messages are encoded compactly
   (variable-length numbers); guns, supplies and boxes on the ground are not in every snapshot: the
-  client gets only the changes nearby. A snapshot is about 0.5 KB on small maps and up to ~1.3 KB
-  on the island; whatever does not fit in a datagram (1100 bytes) is cut into pieces by the game
-  itself, not by the network. The server checks clients' movement: speed, walls and height (you
+  client gets only the changes nearby. **A snapshot goes as changes only** against the one the
+  client acknowledged (it sends the newest it put together in every input; the server keeps the
+  last 32). No acknowledgement, a stale or nonsensical one: a whole one goes. Other players'
+  positions go in steps of 1.6 cm and their angles in 1/65536 of a turn; your own are exact.
+  Datagrams from the server are squeezed with LZ4 when that makes them smaller. In a battle
+  royale of 64 that is ~9 KB/s down per player (whole snapshots were ~32 KB/s). Whatever does not
+  fit in a datagram (1100 bytes) is cut into pieces by the game itself, not by the network. The server checks clients' movement: speed, walls and height (you
   cannot rise higher than a jump above where you last stood).
 * **Against wallhacks.** Enemies a player cannot see are not sent to them at all: ten times a
   second, for every living player, the server casts lines from their eyes (and from where the eyes
