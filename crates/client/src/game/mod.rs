@@ -282,6 +282,12 @@ pub struct NetStat {
     /// Seconds between snapshots as they came.
     pub gaps: Vec<f32>,
     pub last_snapshot: Option<f64>,
+    /// The network's figures frame by frame: the jitter (s), and frames with the «bad
+    /// network» sign up, of all measured.
+    pub jitter: Vec<f32>,
+    pub sign: (u64, u64),
+    /// The message that took longest to take in (s, its kind).
+    pub slowest: (f32, &'static str),
 }
 
 impl NetStat {
@@ -331,6 +337,29 @@ impl NetStat {
                     q(1.0)
                 )
             },
+            {
+                let mut v = self.jitter.clone();
+                v.sort_by(f32::total_cmp);
+                let q = |k: f32| {
+                    v.get(((v.len() as f32 * k) as usize).min(v.len().saturating_sub(1)))
+                        .copied()
+                        .unwrap_or(0.0)
+                        * 1000.0
+                };
+                format!(
+                    "the «bad network» sign: up {} of {} frames ({:.1}%); jitter median {:.1} ms, p99 {:.1} ms",
+                    self.sign.0,
+                    self.sign.1,
+                    100.0 * self.sign.0 as f64 / self.sign.1.max(1) as f64,
+                    q(0.5),
+                    q(0.99)
+                )
+            },
+            format!(
+                "the message that took longest to take in: {} ({:.0} ms)",
+                self.slowest.1,
+                self.slowest.0 * 1000.0
+            ),
         ]
     }
 }

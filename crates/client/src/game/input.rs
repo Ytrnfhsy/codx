@@ -187,7 +187,12 @@ impl GameClient {
             a.set_listener_yaw(self.camera().1);
         }
         for m in self.net.poll() {
+            let (kind, t0) = (m.kind(), std::time::Instant::now());
             self.handle_msg(m, &mut audio_opt);
+            let took = t0.elapsed().as_secs_f32();
+            if took > self.netstat.slowest.0 {
+                self.netstat.slowest = (took, kind);
+            }
         }
         // the network's figures: the share lost on the way down taken each second
         if self.now >= self.netq.next_take {
@@ -204,6 +209,11 @@ impl GameClient {
         // (a made-up clock, `--fixed-clock`, says nothing of how snapshots come)
         if !crate::clock::is_fixed() {
             self.net_now = self.netq.figures(self.now, ping, self.interp);
+            if self.netstat.last_snapshot.is_some() {
+                self.netstat.jitter.push(self.net_now.jitter);
+                self.netstat.sign.0 += self.net_now.bad() as u64;
+                self.netstat.sign.1 += 1;
+            }
         }
         if let Some(a) = audio {
             a.tick();

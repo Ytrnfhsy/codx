@@ -64,6 +64,9 @@ pub(crate) struct Args {
     pub(crate) net: toon_shared::netsim::Impair,
     /// (Testing) once alive, play by itself: run, crouch, aim, shoot, tap the use key
     pub(crate) auto_play: bool,
+    /// (Testing) once a second one frame takes this much longer (ms): a slow machine's
+    /// hitches, to see they are not taken for the network's.
+    pub(crate) frame_hitch: f64,
     /// (screenshots) hold the scoreboard key
     pub(crate) open_scoreboard: bool,
     /// (screenshots) the scope's holdover keeps this range, as if an enemy's (metres)
@@ -204,6 +207,10 @@ fn parse(v: Vec<String>) -> Args {
                 i += 1;
             }
             "--auto-play" => a.auto_play = true,
+            "--frame-hitch" => {
+                a.frame_hitch = next.and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                i += 1;
+            }
             "--hold-fire" => a.hold_fire = true,
             "--tap-fire" => a.tap_fire = true,
             "--ads" => a.ads = true,

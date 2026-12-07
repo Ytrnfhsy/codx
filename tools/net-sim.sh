@@ -9,7 +9,8 @@
 #   good  — as it is
 #   wifi  — ping 60 ± 20 ms, 1% lost
 #   bad   — ping 150 ± 50 ms, 5% lost
-# SCENES="tdm br" (default both), SECS=30, PROFILES="good wifi bad".
+# SCENES="tdm br" (default both), SECS=30, PROFILES="good wifi bad"; HITCH=80 makes one
+# frame a second 80 ms longer (a slow machine), to see that is not taken for the network.
 set -u
 OUT=${1:?usage: tools/net-sim.sh OUT_DIR [BIN]}
 BIN=${2:-target/release/toon-warfare}
@@ -40,7 +41,8 @@ for sc in ${SCENES:-tdm br}; do
         # shellcheck disable=SC2046
         "$BIN" --no-sound --no-update --no-vsync --video low --profile "$SECS" \
             --profile-out "$f" --host --seed 7 --net-seed 7 --auto --auto-play \
-            $(scene "$sc") $(profile "$pr") >"$OUT/$sc-$pr.log" 2>&1
+            $(scene "$sc") $(profile "$pr") ${HITCH:+--frame-hitch "$HITCH"} \
+            >"$OUT/$sc-$pr.log" 2>&1
         echo "=== $sc, $pr"
         sed -n '/^## Network/,$p' "$f" | tail -n +3
     done
