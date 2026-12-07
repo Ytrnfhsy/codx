@@ -5,6 +5,9 @@
 //! * a batch of reliable messages that are resent until acknowledged (a big one in pieces
 //!   of its own, each with its own id, put back together in order);
 //! * a batch of unreliable messages (snapshots, inputs).
+//!
+//! A datagram may come squeezed with LZ4 (`Channel::compress`): then it starts with
+//! `SQUEEZED`, a byte no plain one can start with, and the plain datagram's length.
 // Datagrams come from anyone: nothing here may panic on what they hold.
 #![warn(clippy::unwrap_used)]
 
@@ -29,6 +32,45 @@ const RESEND_AFTER: f64 = 0.12;
 pub const UNRELIABLE_BUDGET: usize = 1100;
 /// Messages decoded from the wire may not claim to be bigger than this.
 const DECODE_LIMIT: u64 = 1 << 20;
+/// The first byte of a datagram squeezed with LZ4: a plain one starts with its number,
+/// a variable-length integer, and none starts with 255 (that would be no integer at all).
+const SQUEEZED: u8 = 0xff;
+/// A squeezed datagram may not claim to open up to more than this.
+const SQUEEZED_LIMIT: usize = 16 * 1024;
+
+/// A datagram as it goes: squeezed when that makes it smaller.
+fn squeeze(plain: Vec<u8>) -> Vec<u8> {
+    if plain.len() < 64 || plain.len() > SQUEEZED_LIMIT {
+        return plain;
+    }
+    let packed = lz4_flex::block::compress(&plain);
+    if packed.len() + 3 >= plain.len() {
+        return plain;
+    }
+    let mut out = Vec::with_capacity(packed.len() + 3);
+    out.push(SQUEEZED);
+    out.extend((plain.len() as u16).to_le_bytes());
+    out.extend(packed);
+    out
+}
+
+/// A datagram as it came, opened up if squeezed (None: broken).
+fn unsqueeze(data: &[u8]) -> Option<std::borrow::Cow<'_, [u8]>> {
+    match data {
+        [SQUEEZED, rest @ ..] => {
+            let [a, b, packed @ ..] = rest else {
+                return None;
+            };
+            let len = u16::from_le_bytes([*a, *b]) as usize;
+            if len > SQUEEZED_LIMIT {
+                return None;
+            }
+            let plain = lz4_flex::block::decompress(packed, len).ok()?;
+            (plain.len() == len).then_some(std::borrow::Cow::Owned(plain))
+        }
+        _ => Some(std::borrow::Cow::Borrowed(data)),
+    }
+}
 
 fn codec() -> impl bincode::Options {
     use bincode::Options;
@@ -98,7 +140,7 @@ pub struct Peeked {
 
 /// Reads a datagram's contents (None: not one of ours).
 pub fn peek(data: &[u8]) -> Option<Peeked> {
-    let p: Packet = decode(data)?;
+    let p: Packet = decode(&unsqueeze(data)?)?;
     Some(Peeked {
         unrel: p.unrel,
         frag: p.frag,
@@ -130,6 +172,10 @@ pub struct Channel {
     next_seq: u32,
     /// The datagrams that got here, and those that went missing on the way.
     pub loss: Loss,
+    /// Squeeze the datagrams we send with LZ4 (only for a peer known to open them: the
+    /// server, once the client's `Hello` with this protocol is taken). Squeezed ones are
+    /// opened whatever this says.
+    pub compress: bool,
 }
 
 /// What share of the other side's datagrams went missing on the way here, over a while:
@@ -281,22 +327,24 @@ impl Channel {
                 }
             }
         }
+        let compress = self.compress;
+        let squeeze = |b: Vec<u8>| if compress { squeeze(b) } else { b };
         self.spill.clear();
         for q in &mut more {
             q.seq = self.next_seq;
             self.next_seq = self.next_seq.wrapping_add(1);
-            let b = encode(q);
+            let b = squeeze(encode(q));
             self.bytes_sent += b.len() as u64;
             self.spill.push(b);
         }
-        let bytes = encode(&p);
+        let bytes = squeeze(encode(&p));
         self.bytes_sent += bytes.len() as u64;
         bytes
     }
 
     /// Processes a datagram; returns decoded messages (reliable ones in order, then unreliable).
     pub fn receive<T: DeserializeOwned>(&mut self, data: &[u8]) -> Option<Vec<T>> {
-        let p: Packet = decode(data)?;
+        let p: Packet = decode(&unsqueeze(data)?)?;
         self.bytes_recv += data.len() as u64;
         self.loss.heard(p.seq);
         // drop acknowledged messages
@@ -521,5 +569,53 @@ mod tests {
         a.send_reliable(&1u8);
         let msgs: Vec<u8> = b.receive(&a.build_packet(0.0)).unwrap();
         assert_eq!(msgs, vec![1, 7]);
+    }
+
+    /// Squeezed datagrams carry the same messages in fewer bytes, a big unreliable one
+    /// and a big reliable one included; small ones and ones that do not shrink go plain;
+    /// a squeezed datagram that lies about its length or holds rubbish is dropped.
+    #[test]
+    fn squeezed_datagrams_carry_the_same() {
+        let (mut a, mut b) = (Channel::new(), Channel::new());
+        a.compress = true;
+        let words: Vec<u32> = (0..3000).map(|k| k % 40).collect();
+        a.send_reliable(&words);
+        a.send_unreliable(&vec![5u32; 1500]);
+        let (mut got, mut bytes, mut plain) = (Vec::new(), 0, 0);
+        for round in 0..100 {
+            let first = a.build_packet(round as f64);
+            for d in std::iter::once(first).chain(a.spill.clone()) {
+                bytes += d.len();
+                plain += unsqueeze(&d).unwrap().len();
+                got.extend(b.receive::<Vec<u32>>(&d).unwrap_or_default());
+                if round == 0 {
+                    // (the small ones too: each is either)
+                    let _ = peek(&d).unwrap();
+                }
+            }
+            a.receive::<Vec<u32>>(&b.build_packet(round as f64))
+                .unwrap();
+        }
+        assert_eq!(got.len(), 2);
+        assert!(got.contains(&words) && got.contains(&vec![5u32; 1500]));
+        assert!(bytes * 2 < plain, "{bytes} B squeezed, {plain} B plain");
+        // a lone ack goes plain (too small to be worth it)
+        assert_ne!(a.build_packet(200.0)[0], SQUEEZED);
+        // lies and rubbish
+        let good = squeeze(encode(&vec![3u8; 500]));
+        assert_eq!(good[0], SQUEEZED);
+        let mut long = good.clone();
+        long[1..3].copy_from_slice(&u16::MAX.to_le_bytes());
+        let mut short = good.clone();
+        short[1..3].copy_from_slice(&10u16.to_le_bytes());
+        for d in [
+            long,
+            short,
+            vec![SQUEEZED],
+            vec![SQUEEZED, 1, 0, 0xf0, 0xff, 0xff],
+        ] {
+            assert!(unsqueeze(&d).is_none(), "{d:?}");
+            assert!(b.receive::<Vec<u8>>(&d).is_none());
+        }
     }
 }

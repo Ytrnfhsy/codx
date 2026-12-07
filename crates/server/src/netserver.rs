@@ -361,6 +361,8 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
                             Ok(id) => {
                                 conn.id = Some(id);
                                 heard.insert(id, now);
+                                // a game of this protocol: it opens squeezed datagrams
+                                conn.chan.compress = true;
                             }
                             Err(reason) => {
                                 println!("[net] відмова {addr}: {reason}");

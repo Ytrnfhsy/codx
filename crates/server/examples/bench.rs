@@ -5,6 +5,7 @@
 //!   cargo run --release -p toon_server --example bench -- br64    # one of them
 //!   cargo run --release -p toon_server --example bench -- br64 --threads 4
 //!   cargo run --release -p toon_server --example bench -- --whole  # whole snapshots, no deltas
+//!   cargo run --release -p toon_server --example bench -- --plain  # datagrams not squeezed
 //!
 //! Scenes:
 //! * `br64` — a battle royale on the Island with 64 players, 180 s from the plane to the
@@ -73,17 +74,21 @@ fn main() {
     // `--whole`: whole snapshots every tick, as before the deltas
     let whole = only.iter().any(|a| a == "--whole");
     only.retain(|a| a != "--whole");
+    // `--plain`: datagrams not squeezed with LZ4, as before
+    let plain = only.iter().any(|a| a == "--plain");
+    only.retain(|a| a != "--plain");
     println!("# Server benchmark\n");
     println!(
-        "`cargo run --release -p toon_server --example bench {}{}`, {} {}\n",
+        "`cargo run --release -p toon_server --example bench {}{}{}`, {} {}\n",
         only.join(" "),
         if whole { " --whole" } else { "" },
+        if plain { " --plain" } else { "" },
         std::env::consts::OS,
         std::env::consts::ARCH
     );
     for scene in SCENES.iter() {
         if only.is_empty() || only.iter().any(|o| o == scene.name) {
-            run(scene, threads, whole);
+            run(scene, threads, whole, plain);
         }
     }
     if let Some(peak) = peak_mb() {
@@ -91,7 +96,7 @@ fn main() {
     }
 }
 
-fn run(s: &Scene, threads: usize, whole: bool) {
+fn run(s: &Scene, threads: usize, whole: bool, plain: bool) {
     let dir = std::env::temp_dir().join(format!("tw-bench-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut cfg = ServerConfig {
@@ -139,7 +144,11 @@ fn run(s: &Scene, threads: usize, whole: bool) {
         let now = t as f64 * TICK_DT as f64;
         let ids: Vec<u8> = g.players.iter().flatten().map(|p| p.id).collect();
         for &id in &ids {
-            down[id as usize].get_or_insert_with(Channel::new);
+            down[id as usize].get_or_insert_with(|| {
+                let mut c = Channel::new();
+                c.compress = !plain;
+                c
+            });
             up[id as usize].get_or_insert_with(Channel::new);
         }
         {

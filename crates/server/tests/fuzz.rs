@@ -422,8 +422,14 @@ fn garbage_datagrams() {
     let mut ch = Channel::new();
     let mut real = Channel::new();
     for _ in 0..20000 {
-        let mut data: Vec<u8> = match rng.below(3) {
+        // (now and then squeezed: a broken squeezed datagram must not break us either)
+        real.compress = rng.chance(0.5);
+        let mut data: Vec<u8> = match rng.below(4) {
             0 => (0..rng.below(1500)).map(|_| rng.below(256) as u8).collect(),
+            // one claiming to be squeezed, to any length, with rubbish in it
+            1 => std::iter::once(0xff)
+                .chain((0..rng.below(1500)).map(|_| rng.below(256) as u8))
+                .collect(),
             _ => {
                 // a real packet with a few bytes flipped
                 real.send_reliable(&C2S::Chat {
