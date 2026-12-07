@@ -286,6 +286,8 @@ pub struct NetStat {
     /// network» sign up, of all measured.
     pub jitter: Vec<f32>,
     pub sign: (u64, u64),
+    /// Frames with the sign up, by why (`NetFigures::worst`).
+    pub sign_why: [u64; 4],
     /// The message that took longest to take in (s, its kind).
     pub slowest: (f32, &'static str),
 }
@@ -346,11 +348,17 @@ impl NetStat {
                         .unwrap_or(0.0)
                         * 1000.0
                 };
+                let w = self.sign_why;
                 format!(
-                    "the «bad network» sign: up {} of {} frames ({:.1}%); jitter median {:.1} ms, p99 {:.1} ms",
+                    "the «bad network» sign: up {} of {} frames ({:.1}%; for ping {}, loss down {}, \
+                     loss up {}, jitter {}); jitter median {:.1} ms, p99 {:.1} ms",
                     self.sign.0,
                     self.sign.1,
                     100.0 * self.sign.0 as f64 / self.sign.1.max(1) as f64,
+                    w[0],
+                    w[1],
+                    w[2],
+                    w[3],
                     q(0.5),
                     q(0.99)
                 )
@@ -438,6 +446,9 @@ pub struct GameClient {
     /// last few seconds of snapshots needed (when, how much).
     pub interp: f32,
     interp_need: VecDeque<(f64, f32)>,
+    /// When the message being taken in came (our clock): a snapshot's time on the way is
+    /// counted to then, not to the frame that took it in.
+    arrived: f64,
     have_clock: bool,
     pub remotes: HashMap<u8, Remote>,
     pub team: Team,
@@ -838,6 +849,7 @@ impl GameClient {
             clock_offset: 0.0,
             interp: INTERP_DELAY,
             interp_need: VecDeque::new(),
+            arrived: crate::clock::now(),
             have_clock: false,
             remotes: HashMap::new(),
             team: Team::Spectator,
@@ -1383,11 +1395,11 @@ fn smooth(x: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::snapshot::next_interp;
+    use super::snapshot::{covered_need, next_interp};
     use super::SeenShots;
 
-    /// The delay follows what the snapshots need: up within a fraction of a second, down
-    /// slowly, never out of bounds.
+    /// The delay follows what the snapshots need, gently both ways (players shown at most
+    /// 10% slower while it goes up, 2% faster while it comes down), never out of bounds.
     #[test]
     fn the_interpolation_delay_follows_the_snapshots() {
         let mut d = 0.1;
@@ -1400,14 +1412,29 @@ mod tests {
             d = next_interp(d, Some(0.035), 1.0 / 60.0);
         }
         assert!((d - 0.05).abs() < 1e-4, "{d}");
-        // a gap of 150 ms: covered within half a second
-        for _ in 0..30 {
+        // snapshots now 150 ms late: covered within a second and a half, never faster
+        // than 0.1 s a second
+        let mut last = d;
+        for _ in 0..90 {
             d = next_interp(d, Some(0.15), 1.0 / 60.0);
+            assert!(d - last <= 0.1 / 60.0 + 1e-6, "a jerk: {last} -> {d}");
+            last = d;
         }
         assert!(d > 0.15, "{d}");
         // whatever comes, within bounds; nothing yet: as it was
-        assert_eq!(next_interp(0.2, Some(5.0), 10.0), 0.25);
+        assert_eq!(next_interp(0.25, Some(5.0), 10.0), 0.25);
         assert_eq!(next_interp(0.07, None, 1.0), 0.07);
+    }
+
+    /// One late snapshot among 150 (5 s) does not raise the delay; a few in a hundred do.
+    #[test]
+    fn one_late_snapshot_is_not_the_network() {
+        let usual = std::iter::repeat_n(0.035f32, 149);
+        assert_eq!(covered_need(usual.clone().chain([0.6])), Some(0.035));
+        let often = usual.take(140).chain(std::iter::repeat_n(0.12, 10));
+        assert_eq!(covered_need(often), Some(0.12));
+        assert_eq!(covered_need(std::iter::empty()), None);
+        assert_eq!(covered_need([0.2].into_iter()), Some(0.2));
     }
 
     /// A shot comes twice (and a late snapshot may bring it a third time): shown once;

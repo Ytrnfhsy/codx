@@ -18,6 +18,54 @@ pub struct NetClient {
     pub link: Option<Link>,
     /// The name and password we came with (to come again on a new connection).
     hello: (String, String),
+    /// Datagrams from the server as they came, each with when (`receiver`).
+    inbox: std::sync::mpsc::Receiver<(Instant, Vec<u8>)>,
+    /// Tells the receiving thread to stop.
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Drop for NetClient {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Takes the server's datagrams in as they come, on a thread of its own, and notes when
+/// each came. The game takes them at its next frame, which may be long after (a slow
+/// frame, a map being built): the time a snapshot came must be the network's, not the
+/// frame's, or every hitch of the game reads as a hitch of the network (a higher
+/// interpolation delay, «Bad network»).
+fn receiver(
+    sock: UdpSocket,
+    server: SocketAddr,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> std::sync::mpsc::Receiver<(Instant, Vec<u8>)> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _ = sock.set_read_timeout(Some(std::time::Duration::from_millis(100)));
+    let _ = std::thread::Builder::new()
+        .name("net-in".into())
+        .spawn(move || {
+            let mut buf = [0u8; 8192];
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                match sock.recv_from(&mut buf) {
+                    Ok((n, from)) if from == server => {
+                        if tx.send((Instant::now(), buf[..n].to_vec())).is_err() {
+                            return;
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                        ) => {}
+                    // (an ICMP «port unreachable» from a server not up yet, on some
+                    // systems an error on the next receive: keep listening)
+                    Err(_) => std::thread::sleep(std::time::Duration::from_millis(5)),
+                }
+            }
+        });
+    rx
 }
 
 /// (Testing) how bad to make the network: set from the command line before connecting.
@@ -56,8 +104,15 @@ impl NetClient {
             "[::]:0"
         };
         let sock = UdpSocket::bind(bind).map_err(|e| e.to_string())?;
-        sock.set_nonblocking(true).map_err(|e| e.to_string())?;
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let inbox = receiver(
+            sock.try_clone().map_err(|e| e.to_string())?,
+            server,
+            stop.clone(),
+        );
         let mut c = NetClient {
+            inbox,
+            stop,
             sock,
             server,
             chan: Channel::new(),
@@ -152,37 +207,36 @@ impl NetClient {
     }
 
     pub fn poll(&mut self) -> Vec<S2C> {
+        self.poll_timed().into_iter().map(|(_, m)| m).collect()
+    }
+
+    /// Everything the server sent since the last call, each with how long ago (s) it
+    /// came (by the receiving thread's clock, not the game's frames).
+    pub fn poll_timed(&mut self) -> Vec<(f64, S2C)> {
         let now = self.started.elapsed().as_secs_f64();
         self.pump_out(now);
-        let mut datagrams = Vec::new();
-        let mut buf = [0u8; 8192];
-        loop {
-            match self.sock.recv_from(&mut buf) {
-                Ok((n, from)) => {
-                    if from != self.server {
-                        continue;
-                    }
-                    match &mut self.link {
-                        Some(l) => l.receive(now, buf[..n].to_vec()),
-                        None => datagrams.push(buf[..n].to_vec()),
-                    }
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
-                Err(_) => break,
+        // (s since `started`)
+        let mut datagrams: Vec<(f64, Vec<u8>)> = Vec::new();
+        while let Ok((at, d)) = self.inbox.try_recv() {
+            let at = at.duration_since(self.started).as_secs_f64();
+            match &mut self.link {
+                Some(l) => l.receive(at, d),
+                None => datagrams.push((at, d)),
             }
         }
         if let Some(l) = &mut self.link {
-            datagrams.extend(l.received_due(now));
+            datagrams.extend(l.received_due_at(now));
         }
         let mut out = Vec::new();
-        for d in datagrams {
+        for (at, d) in datagrams {
             if let Some(msgs) = self.chan.receive::<S2C>(&d) {
                 // (bare acks do not count: a server that has dropped us still answers
                 // those)
                 if !msgs.is_empty() {
                     self.last_recv = Instant::now();
                 }
-                out.extend(msgs);
+                let ago = (now - at).max(0.0);
+                out.extend(msgs.into_iter().map(|m| (ago, m)));
             }
         }
         out

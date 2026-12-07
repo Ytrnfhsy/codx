@@ -9,7 +9,6 @@ impl GameClient {
         self.sync_settings(settings);
         self.watch_allies(audio);
         self.now = crate::clock::now();
-        self.netq.frame(self.now, dt);
         // while a replay plays, the live game is silent
         self.hud_hp = if self.me.hp < self.hud_hp {
             (self.hud_hp - dt * 45.0).max(self.me.hp)
@@ -186,7 +185,13 @@ impl GameClient {
         if let (Some(a), None) = (audio, &self.killcam) {
             a.set_listener_yaw(self.camera().1);
         }
-        for m in self.net.poll() {
+        for (ago, m) in self.net.poll_timed() {
+            // when it came, on our clock (a made-up clock, `--fixed-clock`: now)
+            self.arrived = if crate::clock::is_fixed() {
+                self.now
+            } else {
+                self.now - ago
+            };
             let (kind, t0) = (m.kind(), std::time::Instant::now());
             self.handle_msg(m, &mut audio_opt);
             let took = t0.elapsed().as_secs_f32();
@@ -211,7 +216,10 @@ impl GameClient {
             self.net_now = self.netq.figures(self.now, ping, self.interp);
             if self.netstat.last_snapshot.is_some() {
                 self.netstat.jitter.push(self.net_now.jitter);
-                self.netstat.sign.0 += self.net_now.bad() as u64;
+                if self.net_now.bad() {
+                    self.netstat.sign.0 += 1;
+                    self.netstat.sign_why[self.net_now.worst()] += 1;
+                }
                 self.netstat.sign.1 += 1;
             }
         }
