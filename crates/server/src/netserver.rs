@@ -22,10 +22,6 @@ use toon_shared::protocol::{Farewell, C2S, S2C};
 /// both ways: set before the server starts.
 pub static IMPAIR: std::sync::OnceLock<Impair> = std::sync::OnceLock::new();
 
-/// A player silent this long gives their place up to a new connection with their secret
-/// (their game crashed, or lost its way).
-const TAKEOVER: f64 = 3.0;
-
 /// A silent client is dropped after this long (its game waits as long for us).
 const TIMEOUT: f64 = 30.0;
 
@@ -205,8 +201,7 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
     let impair = IMPAIR.get().copied().filter(Impair::active);
     let mut links: HashMap<SocketAddr, Link> = HashMap::new();
     let mut next_net_report = 30.0;
-    // when each player was last heard from, and players taken over by a new connection
-    let mut heard: HashMap<u8, f64> = HashMap::new();
+    // players taken over by a new connection with their secret
     let mut taken_over: Vec<(u8, SocketAddr)> = Vec::new();
 
     while !stop.load(Ordering::Relaxed) {
@@ -287,7 +282,6 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
             };
             conn.last_recv = now;
             if let Some(id) = conn.id {
-                heard.insert(id, now);
                 // (a lost datagram may have held a shot: `Game::shot_late`)
                 if conn.chan.loss.take_missed() > 0 {
                     game.datagram_missed(id);
@@ -310,25 +304,12 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
                             continue;
                         }
                         let ident = crate::game::identity(secret).unwrap_or_default();
-                        // somebody here as this identity already: a game that crashed or
-                        // lost its way (silent a while) gives its place up to this one;
-                        // a live one (another window, another computer) keeps it
+                        // somebody here as this identity already: the same player's game
+                        // come again (it crashed, or they started it on another computer):
+                        // the new one takes the place at once, the old connection is told
                         if let Some(live) = game.present_as(&ident) {
-                            if now - heard.get(&live).copied().unwrap_or(0.0) > TAKEOVER {
-                                taken_over.push((live, addr));
-                                game.drop_player(live);
-                            } else {
-                                let reason = toon_shared::lang::with(conn.lang, || {
-                                    toon_shared::lang::t(
-                                        "Ти вже в грі на цьому сервері (з іншого вікна чи комп'ютера)",
-                                        "You are already playing on this server (from another window or computer)",
-                                    )
-                                    .to_string()
-                                });
-                                conn.chan.send_reliable(&S2C::Reject(reason));
-                                conn.closing = Some(now + 1.0);
-                                continue;
-                            }
+                            taken_over.push((live, addr));
+                            game.drop_player(live);
                         }
                         // coming back to a place kept for them
                         let back = game.held_for(&ident).map(|id| {
@@ -360,7 +341,6 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
                         match joined {
                             Ok(id) => {
                                 conn.id = Some(id);
-                                heard.insert(id, now);
                                 // a game of this protocol: it opens squeezed datagrams
                                 conn.chan.compress = true;
                             }
@@ -550,8 +530,18 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
         for (id, new) in taken_over.drain(..) {
             for (a, c) in conns.iter_mut() {
                 if c.id == Some(id) && *a != new {
+                    let why = toon_shared::lang::with(c.lang, || {
+                        toon_shared::lang::t(
+                            "ти зайшов у цю гру з іншого вікна чи комп'ютера",
+                            "you joined this game from another window or computer",
+                        )
+                        .to_string()
+                    });
+                    // (not `Lost`: that game would come back on its own and take the
+                    // place back, and so on for ever)
+                    c.chan.send_reliable(&S2C::Bye(Farewell::Kicked(why)));
                     c.id = None;
-                    c.closing = Some(now);
+                    c.closing = Some(now + 0.6);
                 }
             }
         }

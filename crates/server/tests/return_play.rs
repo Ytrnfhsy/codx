@@ -480,7 +480,7 @@ fn into_play(g: &mut Game, mode: Mode) {
 fn crash_and_return(g: Game, port: u16, mode: Mode) -> Game {
     let (id, life) = (g.id, g.life);
     drop(g);
-    std::thread::sleep(Duration::from_millis(3500));
+    std::thread::sleep(Duration::from_millis(500));
     let mut back = Game::start(port, 5000.0);
     assert!(
         back.until(15.0, |b| b.id.is_some() && b.alive && b.life > 0),
@@ -638,7 +638,7 @@ fn short_drop() {
     let mut g = Game::start(port, 0.0);
     into_play(&mut g, Mode::Tdm);
     let id = g.id;
-    std::thread::sleep(Duration::from_millis(3500));
+    std::thread::sleep(Duration::from_millis(500));
     g.new_connection();
     assert!(g.until(15.0, |g| g.id.is_some() && g.alive), "not back");
     assert_eq!(g.id, id, "not the same player");

@@ -201,8 +201,8 @@ pub const NET_LOST_AFTER: f32 = 1.5;
 /// place for `GameSettings::reconnect` more, where it keeps one).
 pub const NET_GIVE_UP: f32 = 30.0;
 /// Silence after which we try a new connection (the server lets a new one with our
-/// secret take the place of one silent for 3 s).
-pub const REJOIN_AFTER: f32 = 3.5;
+/// secret take the place at once).
+pub const REJOIN_AFTER: f32 = 2.0;
 /// The longest wait between two tries (s); the first is 1 s, each next twice as long.
 pub const REJOIN_MAX_WAIT: f64 = 8.0;
 
