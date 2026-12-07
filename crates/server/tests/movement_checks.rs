@@ -59,6 +59,7 @@ fn send(g: &mut Game, me: u8, seq: &mut u32, pos: Vec3, on_ground: bool) {
             flags: if on_ground { flags::ON_GROUND } else { 0 },
             slot: 0,
             interp_ms: 100,
+            snap_ack: 0,
             at: f64::NAN,
         }),
     );
@@ -235,6 +236,7 @@ fn a_kick_off_a_wall_breaks_the_fall() {
                     flags: f,
                     slot: 0,
                     interp_ms: 100,
+                    snap_ack: 0,
                     at: f64::NAN,
                 }),
             );

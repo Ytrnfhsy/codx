@@ -346,6 +346,9 @@ pub struct InputState {
     /// The client's own clock when it sent this (s, from whenever it likes): the server
     /// learns from the quickest how the two clocks go together.
     pub at: f64,
+    /// The newest snapshot the client has put together (its tick; 0: none): the next
+    /// ones are told against it (`delta`).
+    pub snap_ack: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -361,7 +364,7 @@ pub enum MatchState {
     PostMatch,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct PlayerSnap {
     pub id: u8,
     pub team: Team,
@@ -378,7 +381,7 @@ pub struct PlayerSnap {
     pub squad: u8,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct MeSnap {
     pub alive: bool,
     pub hp: f32,
@@ -408,7 +411,7 @@ pub struct MeSnap {
 }
 
 /// The vehicle a player steers, as the server sees it.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct VehicleHud {
     pub id: u16,
     pub kind: VehicleKind,
@@ -584,7 +587,7 @@ impl LootKind {
 }
 
 /// The battle royale state a player sees.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct BrSnap {
     /// The round's weather and time of day.
     pub weather: crate::weather::Weather,
@@ -676,7 +679,7 @@ pub struct Board {
 }
 
 /// How our battle royale round went, and our records on this server.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct BrSummary {
     pub place: u16,
     pub of: u16,
@@ -693,7 +696,7 @@ pub struct BrSummary {
 }
 
 /// What is in a death box: supplies, then guns (with the rounds in their magazines).
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct BoxView {
     pub id: u16,
     pub name: String,
@@ -702,7 +705,7 @@ pub struct BoxView {
 }
 
 /// A member of our battle royale squad.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct SquadMate {
     pub id: u8,
     pub name: String,
@@ -719,7 +722,7 @@ pub struct SquadMate {
     pub reviving: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct BombSnap {
     pub pos: V3,
     pub carrier: Option<u8>,
@@ -730,7 +733,7 @@ pub struct BombSnap {
     pub owner: Option<Team>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct ShotFx {
     pub id: u8,
     pub weapon: WeaponId,
@@ -745,7 +748,7 @@ pub struct ShotFx {
     pub seq: u32,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Snapshot {
     pub tick: u32,
     pub state: MatchState,
@@ -949,6 +952,8 @@ pub enum S2C {
     /// The server lets us go in the middle of a game, and why (a refusal to come in is
     /// `Reject`, which older games read too).
     Bye(Farewell),
+    /// A snapshot told against one the client has (`delta::SnapDelta`).
+    SnapDelta(Box<crate::delta::SnapDelta>),
 }
 
 /// Why a game ended for a player who was in it.

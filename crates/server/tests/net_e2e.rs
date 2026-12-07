@@ -99,9 +99,24 @@ fn join_move_and_shoot_over_udp() {
     let mut walked = 0.0f32;
     let mut tuning: Option<toon_shared::tuning::Tuning> = None;
     let mut ammo_after_fire = None;
+    // (snapshots come as deltas, put together as the game does; how many were told
+    // against an earlier one)
+    let mut snaps = toon_shared::delta::Receiver::default();
+    let mut told_against = 0;
     let t0 = Instant::now();
     while t0.elapsed() < Duration::from_secs(20) {
-        for m in c.poll() {
+        let msgs: Vec<S2C> = c
+            .poll()
+            .into_iter()
+            .filter_map(|m| match m {
+                S2C::SnapDelta(d) => {
+                    told_against += (d.base != 0) as u32;
+                    snaps.receive(&d).map(|s| S2C::Snapshot(Box::new(s)))
+                }
+                m => Some(m),
+            })
+            .collect();
+        for m in msgs {
             match m {
                 S2C::Welcome { map, .. } => {
                     assert_eq!(map, MapId::Cargo);
@@ -177,6 +192,7 @@ fn join_move_and_shoot_over_udp() {
                 flags: flags::ON_GROUND,
                 slot: 0,
                 interp_ms: 100,
+                snap_ack: snaps.ack(),
                 at: f64::NAN,
             }));
             if can_move && !walking && !fired {
@@ -198,6 +214,10 @@ fn join_move_and_shoot_over_udp() {
     assert!(welcomed, "no welcome");
     assert!(spawned.is_some(), "never spawned");
     assert!(snapshots > 100, "only {snapshots} snapshots");
+    assert!(
+        told_against > snapshots / 2,
+        "only {told_against} of {snapshots} snapshots told against an earlier one"
+    );
     assert_eq!(corrections, 0, "legit movement was corrected");
     assert!(walked >= 4.0, "never got to walk");
     assert!(fired);

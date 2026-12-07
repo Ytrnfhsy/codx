@@ -38,6 +38,8 @@ struct Conn {
     lang: toon_shared::lang::Lang,
     /// Bytes sent and received up to the last tick (the profiler counts each tick's).
     counted: (u64, u64),
+    /// The snapshots sent lately, to tell the next ones against (`delta`).
+    snaps: toon_shared::delta::Sender,
 }
 
 pub fn info_json(g: &Game) -> serde_json::Value {
@@ -263,6 +265,7 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
                     addr,
                     Conn {
                         counted: (0, 0),
+                        snaps: Default::default(),
                         chan: Channel::new(),
                         lang: Default::default(),
                         id: None,
@@ -358,6 +361,8 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
                             Ok(id) => {
                                 conn.id = Some(id);
                                 heard.insert(id, now);
+                                // a game of this protocol: it opens squeezed datagrams
+                                conn.chan.compress = true;
                             }
                             Err(reason) => {
                                 println!("[net] відмова {addr}: {reason}");
@@ -483,9 +488,9 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
         game.number_shots();
         for c in conns.values_mut() {
             if let Some(id) = c.id {
-                if game.p(id).is_some() {
-                    c.chan
-                        .send_unreliable(&S2C::Snapshot(Box::new(game.snapshot_for(id))));
+                if let Some(ack) = game.p(id).map(|p| p.snap_ack) {
+                    let d = c.snaps.delta(ack, game.snapshot_for(id));
+                    c.chan.send_unreliable(&S2C::SnapDelta(Box::new(d)));
                 }
             }
         }

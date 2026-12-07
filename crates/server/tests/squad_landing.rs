@@ -106,6 +106,7 @@ fn land_after(uptime: f64) {
                     flags: if b.on_ground { flags::ON_GROUND } else { 0 },
                     slot: 0,
                     interp_ms: 100,
+                    snap_ack: 0,
                     at: f64::NAN,
                 }),
             );

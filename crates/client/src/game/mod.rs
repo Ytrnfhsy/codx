@@ -273,6 +273,8 @@ pub struct NetStat {
     /// seen before (shown all the same).
     pub stale: u64,
     pub stale_shots: u64,
+    /// Snapshot deltas told against one we no longer had (dropped; their shots shown).
+    pub unbuilt: u64,
     /// Shot effects shown.
     pub shots: u64,
     /// The interpolation delay, frame by frame (s).
@@ -307,6 +309,10 @@ impl NetStat {
                 "snapshots overtaken by a newer one on the way (dropped): {}; shot effects \
                  shown: {}, {} of them out of those late snapshots",
                 self.stale, self.shots, self.stale_shots
+            ),
+            format!(
+                "snapshot deltas told against one we did not have (dropped): {}",
+                self.unbuilt
             ),
             format!("our position put back by the server: {} times", self.corrections),
             {
@@ -469,6 +475,8 @@ pub struct GameClient {
     pub cooking: Option<f64>,
     pub melee_until: f64,
     pub melee_ready: f64,
+    /// The snapshots put together lately, for the deltas told against them.
+    pub snaps: toon_shared::delta::Receiver,
     /// A lunge at an enemy just out of the knife's reach: which way, until when; the stab
     /// goes to the server when it ends (`lunge_at`).
     pub lunge: Option<(Vec3, f64)>,
@@ -849,6 +857,7 @@ impl GameClient {
             cooking: None,
             melee_until: 0.0,
             melee_ready: 0.0,
+            snaps: Default::default(),
             lunge: None,
             throw_until: 0.0,
             recoil_vis: 0.0,

@@ -4,6 +4,8 @@
 //!   cargo run --release -p toon_server --example bench            # every scene
 //!   cargo run --release -p toon_server --example bench -- br64    # one of them
 //!   cargo run --release -p toon_server --example bench -- br64 --threads 4
+//!   cargo run --release -p toon_server --example bench -- --whole  # whole snapshots, no deltas
+//!   cargo run --release -p toon_server --example bench -- --plain  # datagrams not squeezed
 //!
 //! Scenes:
 //! * `br64` — a battle royale on the Island with 64 players, 180 s from the plane to the
@@ -69,16 +71,24 @@ fn main() {
             n
         })
         .unwrap_or(1);
+    // `--whole`: whole snapshots every tick, as before the deltas
+    let whole = only.iter().any(|a| a == "--whole");
+    only.retain(|a| a != "--whole");
+    // `--plain`: datagrams not squeezed with LZ4, as before
+    let plain = only.iter().any(|a| a == "--plain");
+    only.retain(|a| a != "--plain");
     println!("# Server benchmark\n");
     println!(
-        "`cargo run --release -p toon_server --example bench {}`, {} {}\n",
+        "`cargo run --release -p toon_server --example bench {}{}{}`, {} {}\n",
         only.join(" "),
+        if whole { " --whole" } else { "" },
+        if plain { " --plain" } else { "" },
         std::env::consts::OS,
         std::env::consts::ARCH
     );
     for scene in SCENES.iter() {
         if only.is_empty() || only.iter().any(|o| o == scene.name) {
-            run(scene, threads);
+            run(scene, threads, whole, plain);
         }
     }
     if let Some(peak) = peak_mb() {
@@ -86,7 +96,7 @@ fn main() {
     }
 }
 
-fn run(s: &Scene, threads: usize) {
+fn run(s: &Scene, threads: usize, whole: bool, plain: bool) {
     let dir = std::env::temp_dir().join(format!("tw-bench-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut cfg = ServerConfig {
@@ -120,6 +130,11 @@ fn run(s: &Scene, threads: usize) {
     // a server channel to every player and a client channel back
     let mut down: Vec<Option<Channel>> = (0..256).map(|_| None).collect();
     let mut up: Vec<Option<Channel>> = (0..256).map(|_| None).collect();
+    // each player's snapshots told against the one their client put together last
+    let mut senders: Vec<toon_shared::delta::Sender> =
+        (0..256).map(|_| Default::default()).collect();
+    let mut receivers: Vec<toon_shared::delta::Receiver> =
+        (0..256).map(|_| Default::default()).collect();
     prof::enable();
     prof::reset();
     let ticks = (s.secs / TICK_DT) as usize;
@@ -129,7 +144,11 @@ fn run(s: &Scene, threads: usize) {
         let now = t as f64 * TICK_DT as f64;
         let ids: Vec<u8> = g.players.iter().flatten().map(|p| p.id).collect();
         for &id in &ids {
-            down[id as usize].get_or_insert_with(Channel::new);
+            down[id as usize].get_or_insert_with(|| {
+                let mut c = Channel::new();
+                c.compress = !plain;
+                c
+            });
             up[id as usize].get_or_insert_with(Channel::new);
         }
         {
@@ -157,19 +176,52 @@ fn run(s: &Scene, threads: usize) {
                 }
             }
         }
+        // (what a snapshot is made of: worked out again outside the timing)
+        let per = |n: usize| n as f64 / ids.len() as f64;
+        for &id in &ids {
+            let snap = g.snapshot_for(id);
+            let size = |x: &dyn erased::Enc| x.len();
+            let players = size(&snap.players);
+            let ents = size(&snap.ents);
+            let shots = size(&snap.shots);
+            let me = size(&snap.me);
+            let br = size(&snap.br);
+            let all = toon_shared::net::encode(&snap).len();
+            prof::value("  of which snapshots, whole (B/tick)", per(all));
+            prof::value("    snapshot: players (B/tick)", per(players));
+            prof::value("    snapshot: me (B/tick)", per(me));
+            prof::value("    snapshot: entities (B/tick)", per(ents));
+            prof::value("    snapshot: shots (B/tick)", per(shots));
+            prof::value("    snapshot: battle royale (B/tick)", per(br));
+            prof::value(
+                "    snapshot: the rest (B/tick)",
+                per(all - players - ents - shots - me - br),
+            );
+            prof::value("    players in a snapshot", per(snap.players.len()));
+            prof::value("    entities in a snapshot", per(snap.ents.len()));
+        }
+        let mut sent = Vec::with_capacity(ids.len());
         {
+            // what the server does for each: the snapshot, told against what the client
+            // put together last (`--whole`: all of it, as before deltas)
             let _p = prof::scope("net: snapshots");
             for &id in &ids {
                 let snap = g.snapshot_for(id);
-                prof::value(
-                    "  of which snapshots (B/tick)",
-                    toon_shared::net::encode(&snap).len() as f64 / ids.len() as f64,
-                );
-                down[id as usize]
-                    .as_mut()
-                    .unwrap()
-                    .send_unreliable(&S2C::Snapshot(Box::new(snap)));
+                let msg = if whole {
+                    S2C::Snapshot(Box::new(snap))
+                } else {
+                    let ack = receivers[id as usize].ack();
+                    S2C::SnapDelta(Box::new(senders[id as usize].delta(ack, snap)))
+                };
+                down[id as usize].as_mut().unwrap().send_unreliable(&msg);
+                sent.push(msg);
             }
+        }
+        for msg in &sent {
+            prof::value(
+                "  of which snapshots, as sent (B/tick)",
+                per(toon_shared::net::encode(msg).len()),
+            );
         }
         g.shots.clear();
         let mut bytes_down = Vec::with_capacity(ids.len());
@@ -182,7 +234,11 @@ fn run(s: &Scene, threads: usize) {
                 bytes_down.push(n);
                 // the client's acks come back, so reliable messages do not pile up
                 let back = up[id as usize].as_mut().unwrap();
-                let _ = back.receive::<S2C>(&first);
+                for m in back.receive::<S2C>(&first).unwrap_or_default() {
+                    if let S2C::SnapDelta(d) = m {
+                        let _ = receivers[id as usize].receive(&d);
+                    }
+                }
             }
         }
         // what each client sends: its position, 30 times a second
@@ -201,6 +257,7 @@ fn run(s: &Scene, threads: usize) {
                 flags: p.flags,
                 slot: p.slot,
                 interp_ms: 100,
+                snap_ack: receivers[id as usize].ack(),
                 at: f64::NAN,
             };
             let c = up[id as usize].as_mut().unwrap();
@@ -271,4 +328,16 @@ fn peak_mb() -> Option<f64> {
     let line = s.lines().find(|l| l.starts_with("VmHWM:"))?;
     let kb: f64 = line.split_whitespace().nth(1)?.parse().ok()?;
     Some(kb / 1024.0)
+}
+
+/// The encoded size of any part of a message.
+mod erased {
+    pub trait Enc {
+        fn len(&self) -> usize;
+    }
+    impl<T: serde::Serialize> Enc for T {
+        fn len(&self) -> usize {
+            toon_shared::net::encode(self).len()
+        }
+    }
 }
