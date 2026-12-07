@@ -513,8 +513,8 @@ mod tests {
     }
 
     /// A game whose server went silent comes again on a new connection (`again`) as the
-    /// same player; while one plays, another with the secret is told so, in words the game
-    /// knows to try again on.
+    /// same player, straight away; another with the secret takes the place from one that
+    /// plays, which is told why (and not to come back by itself).
     #[test]
     fn a_new_connection_comes_back_as_the_same_player() {
         let _ = PLAYER_SECRET.set([0x51; 16]);
@@ -546,27 +546,28 @@ mod tests {
             .unwrap();
         assert!(kept > 0.0, "the server says it keeps a place");
         // the network went away for a while
-        std::thread::sleep(Duration::from_millis(3500));
+        std::thread::sleep(Duration::from_millis(500));
         let mut second = first.again().unwrap();
         let got = talk(&mut second, 1.5);
         assert_eq!(welcomed(&got), Some(id), "the same player");
         assert!(got.iter().any(|m| matches!(m, S2C::TeamSet(Team::Axis))));
         // a third while the second plays
         let mut third = second.again().unwrap();
-        let mut why = None;
+        let (mut why, mut took) = (None, None);
         let t = Instant::now();
-        while why.is_none() && t.elapsed() < Duration::from_secs(2) {
+        while (why.is_none() || took.is_none()) && t.elapsed() < Duration::from_secs(2) {
             second.flush();
-            let _ = second.poll();
-            third.flush();
-            why = third.poll().into_iter().find_map(|m| match m {
-                S2C::Reject(r) => Some(r),
+            why = why.or(second.poll().into_iter().find_map(|m| match m {
+                S2C::Bye(toon_shared::protocol::Farewell::Kicked(r)) => Some(r),
                 _ => None,
-            });
+            }));
+            third.flush();
+            took = took.or(welcomed(&third.poll()));
             std::thread::sleep(Duration::from_millis(15));
         }
-        let why = why.expect("turned away");
-        assert!(crate::game::playing_elsewhere(&why), "{why}");
+        assert_eq!(took, Some(id), "the third takes the place");
+        let why = why.expect("the second is told");
+        assert!(!crate::game::playing_elsewhere(&why), "{why}");
         server.shutdown();
     }
 }
