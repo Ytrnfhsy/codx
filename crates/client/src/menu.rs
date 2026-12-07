@@ -985,6 +985,17 @@ pub fn draw_menu(
                 s.toggle_favorite(&a);
                 s.save();
             }
+            // what the public list said: never an empty list left unexplained
+            if let Some((line, bad)) = st.browser.catalog_line() {
+                let line = ui.fit(&line, 15, false, pw - 48.0);
+                ui.text(
+                    &line,
+                    x + 24.0,
+                    y + 414.0,
+                    15,
+                    if bad { BAD } else { MUTED },
+                );
+            }
             // add one by address (an IP or a domain)
             let add_w = 170.0;
             let enter = ui.field(

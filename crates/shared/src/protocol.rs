@@ -956,6 +956,52 @@ pub enum S2C {
     SnapDelta(Box<crate::delta::SnapDelta>),
 }
 
+impl S2C {
+    /// The kind of message, by name (for reports: what took a frame long).
+    pub fn kind(&self) -> &'static str {
+        match self {
+            S2C::Welcome { .. } => "Welcome",
+            S2C::Reject(..) => "Reject",
+            S2C::MapChange { .. } => "MapChange",
+            S2C::Snapshot(..) => "Snapshot",
+            S2C::Scoreboard(..) => "Scoreboard",
+            S2C::Spawned { .. } => "Spawned",
+            S2C::TeamSet(..) => "TeamSet",
+            S2C::Correction { .. } => "Correction",
+            S2C::Kill { .. } => "Kill",
+            S2C::HitConfirm { .. } => "HitConfirm",
+            S2C::Damaged { .. } => "Damaged",
+            S2C::Flashed(..) => "Flashed",
+            S2C::Doors(..) => "Doors",
+            S2C::Door(..) => "Door",
+            S2C::Leaderboards(..) => "Leaderboards",
+            S2C::Ents { .. } => "Ents",
+            S2C::Explosion { .. } => "Explosion",
+            S2C::Blast(..) => "Blast",
+            S2C::Blasts(..) => "Blasts",
+            S2C::Melee { .. } => "Melee",
+            S2C::ScorePopup { .. } => "ScorePopup",
+            S2C::Chat { .. } => "Chat",
+            S2C::Center { .. } => "Center",
+            S2C::StreakReady(..) => "StreakReady",
+            S2C::StreakUsed { .. } => "StreakUsed",
+            S2C::Airstrike { .. } => "Airstrike",
+            S2C::Artillery { .. } => "Artillery",
+            S2C::MatchEnd { .. } => "MatchEnd",
+            S2C::MatchSummary(..) => "MatchSummary",
+            S2C::RoundEnd { .. } => "RoundEnd",
+            S2C::BombEvent { .. } => "BombEvent",
+            S2C::RconReply(..) => "RconReply",
+            S2C::Tuning(..) => "Tuning",
+            S2C::Ping { .. } => "Ping",
+            S2C::InteractResult { .. } => "InteractResult",
+            S2C::Settings(..) => "Settings",
+            S2C::Bye(..) => "Bye",
+            S2C::SnapDelta(..) => "SnapDelta",
+        }
+    }
+}
+
 /// Why a game ended for a player who was in it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Farewell {

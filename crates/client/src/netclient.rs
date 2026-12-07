@@ -18,6 +18,54 @@ pub struct NetClient {
     pub link: Option<Link>,
     /// The name and password we came with (to come again on a new connection).
     hello: (String, String),
+    /// Datagrams from the server as they came, each with when (`receiver`).
+    inbox: std::sync::mpsc::Receiver<(Instant, Vec<u8>)>,
+    /// Tells the receiving thread to stop.
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Drop for NetClient {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Takes the server's datagrams in as they come, on a thread of its own, and notes when
+/// each came. The game takes them at its next frame, which may be long after (a slow
+/// frame, a map being built): the time a snapshot came must be the network's, not the
+/// frame's, or every hitch of the game reads as a hitch of the network (a higher
+/// interpolation delay, «Bad network»).
+fn receiver(
+    sock: UdpSocket,
+    server: SocketAddr,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> std::sync::mpsc::Receiver<(Instant, Vec<u8>)> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _ = sock.set_read_timeout(Some(std::time::Duration::from_millis(100)));
+    let _ = std::thread::Builder::new()
+        .name("net-in".into())
+        .spawn(move || {
+            let mut buf = [0u8; 8192];
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                match sock.recv_from(&mut buf) {
+                    Ok((n, from)) if from == server => {
+                        if tx.send((Instant::now(), buf[..n].to_vec())).is_err() {
+                            return;
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                        ) => {}
+                    // (an ICMP «port unreachable» from a server not up yet, on some
+                    // systems an error on the next receive: keep listening)
+                    Err(_) => std::thread::sleep(std::time::Duration::from_millis(5)),
+                }
+            }
+        });
+    rx
 }
 
 /// (Testing) how bad to make the network: set from the command line before connecting.
@@ -56,8 +104,15 @@ impl NetClient {
             "[::]:0"
         };
         let sock = UdpSocket::bind(bind).map_err(|e| e.to_string())?;
-        sock.set_nonblocking(true).map_err(|e| e.to_string())?;
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let inbox = receiver(
+            sock.try_clone().map_err(|e| e.to_string())?,
+            server,
+            stop.clone(),
+        );
         let mut c = NetClient {
+            inbox,
+            stop,
             sock,
             server,
             chan: Channel::new(),
@@ -152,37 +207,36 @@ impl NetClient {
     }
 
     pub fn poll(&mut self) -> Vec<S2C> {
+        self.poll_timed().into_iter().map(|(_, m)| m).collect()
+    }
+
+    /// Everything the server sent since the last call, each with how long ago (s) it
+    /// came (by the receiving thread's clock, not the game's frames).
+    pub fn poll_timed(&mut self) -> Vec<(f64, S2C)> {
         let now = self.started.elapsed().as_secs_f64();
         self.pump_out(now);
-        let mut datagrams = Vec::new();
-        let mut buf = [0u8; 8192];
-        loop {
-            match self.sock.recv_from(&mut buf) {
-                Ok((n, from)) => {
-                    if from != self.server {
-                        continue;
-                    }
-                    match &mut self.link {
-                        Some(l) => l.receive(now, buf[..n].to_vec()),
-                        None => datagrams.push(buf[..n].to_vec()),
-                    }
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
-                Err(_) => break,
+        // (s since `started`)
+        let mut datagrams: Vec<(f64, Vec<u8>)> = Vec::new();
+        while let Ok((at, d)) = self.inbox.try_recv() {
+            let at = at.duration_since(self.started).as_secs_f64();
+            match &mut self.link {
+                Some(l) => l.receive(at, d),
+                None => datagrams.push((at, d)),
             }
         }
         if let Some(l) = &mut self.link {
-            datagrams.extend(l.received_due(now));
+            datagrams.extend(l.received_due_at(now));
         }
         let mut out = Vec::new();
-        for d in datagrams {
+        for (at, d) in datagrams {
             if let Some(msgs) = self.chan.receive::<S2C>(&d) {
                 // (bare acks do not count: a server that has dropped us still answers
                 // those)
                 if !msgs.is_empty() {
                     self.last_recv = Instant::now();
                 }
-                out.extend(msgs);
+                let ago = (now - at).max(0.0);
+                out.extend(msgs.into_iter().map(|m| (ago, m)));
             }
         }
         out
@@ -227,6 +281,103 @@ impl ServerInfo {
     }
 }
 
+/// What to say about the public list: how many of its servers answered, or why there
+/// are none (it could not be reached, or holds only other versions' servers); and
+/// whether that is a problem. Nothing while it is still being asked.
+pub fn catalog_line(
+    c: &CatalogState,
+    age: f32,
+    answered: impl Fn(&[String]) -> usize,
+) -> Option<(String, bool)> {
+    use toon_shared::lang::t;
+    use toon_shared::tr;
+    match c {
+        CatalogState::Off | CatalogState::Asking => None,
+        CatalogState::Failed(why) => Some((
+            tr!(
+                "Загальний каталог недоступний: {why}",
+                "The public list cannot be reached: {why}"
+            ),
+            true,
+        )),
+        CatalogState::Got(l) => {
+            let n = l.servers.len();
+            let others = if l.newer > 0 {
+                tr!(
+                    " · ще {} — новішої версії гри: онови гру",
+                    " · {} more of a newer version: update the game",
+                    l.newer
+                )
+            } else if l.older > 0 {
+                tr!(
+                    " · ще {} — старішої версії (сервери ще не оновлено)",
+                    " · {} more of an older version (not updated yet)",
+                    l.older
+                )
+            } else {
+                String::new()
+            };
+            let got = answered(&l.servers);
+            if n == 0 {
+                let none = t(
+                    "У загальному каталозі немає серверів цієї версії гри",
+                    "The public list has no servers of this game's version",
+                );
+                return Some((format!("{none}{others}"), true));
+            }
+            // (servers that have not answered in a couple of seconds will not)
+            if got == 0 && age > 2.5 {
+                return Some((
+                    tr!(
+                        "Каталог: {n}, але жоден не відповів (UDP заблоковано? брандмауер, VPN, той самий роутер)",
+                        "Public list: {n}, but none answered (UDP blocked? a firewall, a VPN, the same router)"
+                    ),
+                    true,
+                ));
+            }
+            Some((
+                tr!(
+                    "Каталог: {got} з {n}{others}",
+                    "Public list: {got} of {n}{others}"
+                ),
+                l.newer > 0,
+            ))
+        }
+    }
+}
+
+#[cfg(test)]
+mod catalog_tests {
+    use super::*;
+    use toon_server::master::Catalog;
+
+    /// An empty list is never left unexplained.
+    #[test]
+    fn an_empty_list_says_why() {
+        assert_eq!(catalog_line(&CatalogState::Asking, 1.0, |_| 0), None);
+        let failed = CatalogState::Failed("TLS".into());
+        let (text, bad) = catalog_line(&failed, 1.0, |_| 0).unwrap();
+        assert!(bad && text.contains("TLS"), "{text}");
+        let newer = CatalogState::Got(Catalog {
+            servers: vec![],
+            newer: 2,
+            older: 0,
+        });
+        let (text, bad) = catalog_line(&newer, 3.0, |_| 0).unwrap();
+        assert!(bad && text.contains('2'), "{text}");
+        let silent = CatalogState::Got(Catalog {
+            servers: vec!["1.2.3.4:27015".into()],
+            newer: 0,
+            older: 0,
+        });
+        assert_eq!(catalog_line(&silent, 1.0, |_| 0).map(|l| l.1), Some(false));
+        let (text, bad) = catalog_line(&silent, 3.0, |_| 0).unwrap();
+        assert!(bad && text.contains("UDP"), "{text}");
+        let fine = catalog_line(&silent, 3.0, |_| 1).unwrap();
+        assert!(!fine.1, "{fine:?}");
+    }
+}
+
 /// Non-blocking server browser: sends info queries and collects replies.
 pub struct Browser {
     sock: Option<UdpSocket>,
@@ -237,6 +388,19 @@ pub struct Browser {
     /// background threads: looking up a domain can take seconds.
     /// (and when each was asked, for its ping).
     asked: std::sync::Arc<std::sync::Mutex<Vec<(SocketAddr, String, Instant)>>>,
+    /// What the public list said (filled by a background thread).
+    catalog: std::sync::Arc<std::sync::Mutex<CatalogState>>,
+}
+
+/// The public list, as far as the browser got with it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum CatalogState {
+    /// None asked (no list's address in the settings).
+    #[default]
+    Off,
+    Asking,
+    Got(toon_server::master::Catalog),
+    Failed(String),
 }
 
 impl Browser {
@@ -251,6 +415,7 @@ impl Browser {
             sent: Instant::now(),
             results: Vec::new(),
             asked: Default::default(),
+            catalog: Default::default(),
         }
     }
 
@@ -260,6 +425,7 @@ impl Browser {
         self.results.clear();
         // a fresh list: answers to an earlier refresh still being looked up are dropped
         self.asked = Default::default();
+        self.catalog = Default::default();
         self.sent = Instant::now();
         let Some(s) = &self.sock else { return };
         for a in addrs {
@@ -277,11 +443,19 @@ impl Browser {
         }
         let master = master.trim().to_string();
         if let (false, Ok(sock)) = (master.is_empty(), s.try_clone()) {
-            let asked = self.asked.clone();
+            let (asked, catalog) = (self.asked.clone(), self.catalog.clone());
+            if let Ok(mut c) = catalog.lock() {
+                *c = CatalogState::Asking;
+            }
             std::thread::spawn(move || {
-                let Ok(list) = toon_server::master::fetch_list(&master) else {
-                    return;
-                };
+                let got = toon_server::master::fetch_list(&master);
+                let list = got.as_ref().map(|c| c.servers.clone()).unwrap_or_default();
+                if let Ok(mut c) = catalog.lock() {
+                    *c = match got {
+                        Ok(l) => CatalogState::Got(l),
+                        Err(e) => CatalogState::Failed(e),
+                    };
+                }
                 for a in list {
                     let Ok(sa) = a.parse::<SocketAddr>() else {
                         continue;
@@ -298,6 +472,23 @@ impl Browser {
             });
         }
         let _ = s.send_to(QUERY_MAGIC, ("255.255.255.255", DEFAULT_PORT));
+    }
+
+    /// What the public list said so far.
+    pub fn catalog(&self) -> CatalogState {
+        self.catalog.lock().map(|c| c.clone()).unwrap_or_default()
+    }
+
+    /// A line on the public list for under the servers (and whether it tells of a
+    /// problem), once there is something to say: why it is empty, or how many it gave.
+    pub fn catalog_line(&self) -> Option<(String, bool)> {
+        let answered = |servers: &[String]| {
+            self.results
+                .iter()
+                .filter(|r| servers.contains(&r.addr))
+                .count()
+        };
+        catalog_line(&self.catalog(), self.age(), answered)
     }
 
     /// Seconds since the last refresh (servers that have not answered by now are down).
@@ -376,8 +567,8 @@ mod tests {
     }
 
     /// A game whose server went silent comes again on a new connection (`again`) as the
-    /// same player; while one plays, another with the secret is told so, in words the game
-    /// knows to try again on.
+    /// same player, straight away; another with the secret takes the place from one that
+    /// plays, which is told why (and not to come back by itself).
     #[test]
     fn a_new_connection_comes_back_as_the_same_player() {
         let _ = PLAYER_SECRET.set([0x51; 16]);
@@ -409,27 +600,28 @@ mod tests {
             .unwrap();
         assert!(kept > 0.0, "the server says it keeps a place");
         // the network went away for a while
-        std::thread::sleep(Duration::from_millis(3500));
+        std::thread::sleep(Duration::from_millis(500));
         let mut second = first.again().unwrap();
         let got = talk(&mut second, 1.5);
         assert_eq!(welcomed(&got), Some(id), "the same player");
         assert!(got.iter().any(|m| matches!(m, S2C::TeamSet(Team::Axis))));
         // a third while the second plays
         let mut third = second.again().unwrap();
-        let mut why = None;
+        let (mut why, mut took) = (None, None);
         let t = Instant::now();
-        while why.is_none() && t.elapsed() < Duration::from_secs(2) {
+        while (why.is_none() || took.is_none()) && t.elapsed() < Duration::from_secs(2) {
             second.flush();
-            let _ = second.poll();
-            third.flush();
-            why = third.poll().into_iter().find_map(|m| match m {
-                S2C::Reject(r) => Some(r),
+            why = why.or(second.poll().into_iter().find_map(|m| match m {
+                S2C::Bye(toon_shared::protocol::Farewell::Kicked(r)) => Some(r),
                 _ => None,
-            });
+            }));
+            third.flush();
+            took = took.or(welcomed(&third.poll()));
             std::thread::sleep(Duration::from_millis(15));
         }
-        let why = why.expect("turned away");
-        assert!(crate::game::playing_elsewhere(&why), "{why}");
+        assert_eq!(took, Some(id), "the third takes the place");
+        let why = why.expect("the second is told");
+        assert!(!crate::game::playing_elsewhere(&why), "{why}");
         server.shutdown();
     }
 }

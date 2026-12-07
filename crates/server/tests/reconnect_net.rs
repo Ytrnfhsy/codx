@@ -1,7 +1,7 @@
-//! Coming back over real UDP: a game that went silent (it crashed) gives its place up to a
-//! new connection with the same secret, which gets the same player back; while that one
-//! plays, a third with the secret is turned away; one that left of its own accord has no
-//! place kept.
+//! Coming back over real UDP: a new connection with the same secret takes the player's
+//! place at once and gets the same player back, whether the old game crashed (silent) or
+//! still plays (it is told why and let go); one that left of its own accord has no place
+//! kept.
 
 use std::net::UdpSocket;
 use std::time::{Duration, Instant};
@@ -84,7 +84,7 @@ fn rejected(got: &[S2C]) -> Option<String> {
 }
 
 #[test]
-fn a_crashed_game_comes_back_and_a_live_one_keeps_its_place() {
+fn a_game_come_again_takes_its_place_at_once() {
     let port = 27950 + (std::process::id() % 40) as u16;
     let cfg = ServerConfig {
         ready_check: false,
@@ -111,8 +111,9 @@ fn a_crashed_game_comes_back_and_a_live_one_keeps_its_place() {
     let got = first.talk(1.5);
     let id = welcomed(&got).expect("first welcomed");
 
-    std::thread::sleep(Duration::from_millis(3500));
-    // the game started again: the same secret, the same player, its team without asking
+    // it crashed and was started again half a second later: the same secret from a new
+    // address, the same player straight away, its team without asking
+    std::thread::sleep(Duration::from_millis(500));
     let mut second = Client::new(port);
     second.hello();
     let got = second.talk(1.5);
@@ -123,23 +124,35 @@ fn a_crashed_game_comes_back_and_a_live_one_keeps_its_place() {
         "its team back"
     );
 
-    // while it plays, another game with the secret is turned away
+    // while it plays, the same player's game on another computer takes the place over:
+    // the one playing is told why and let go (not `Lost`, which would come back by itself)
     let mut third = Client::new(port);
     third.hello();
-    let mut got = Vec::new();
+    let (mut got, mut told) = (Vec::new(), Vec::new());
     let t = Instant::now();
     while t.elapsed() < Duration::from_millis(1500) {
         second.flush();
-        let _ = second.poll();
+        told.extend(second.poll());
         third.flush();
         got.extend(third.poll());
         std::thread::sleep(Duration::from_millis(15));
     }
-    let why = rejected(&got).expect("turned away");
+    assert_eq!(rejected(&got), None);
+    assert_eq!(
+        welcomed(&got),
+        Some(id),
+        "the same player on the new computer"
+    );
+    let bye = told.iter().find_map(|m| match m {
+        S2C::Bye(Farewell::Kicked(why)) => Some(why.clone()),
+        _ => None,
+    });
+    let why = bye.expect("the game taken over is told");
     assert!(
-        why.contains("вже в грі") || why.contains("already"),
+        why.contains("іншого вікна") || why.contains("another window"),
         "{why}"
     );
+    let mut second = third;
 
     // leaving of its own accord keeps no place: coming in again is a new start (no team)
     second.chan.send_reliable(&C2S::Disconnect);

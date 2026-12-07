@@ -22,7 +22,11 @@ tiny_http = "0.12"
 # admin session tokens from the OS's secure random source
 getrandom = "0.2"
 # self-update from GitHub Releases
-ureq = { version = "2", default-features = false, features = ["tls", "native-certs"] }
+ureq = { version = "2", default-features = false, features = ["tls"] }
+# its certificates: Mozilla's roots built in, and the system's on top (`outbound`)
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+webpki-roots = "0.26"
+rustls-native-certs = "0.7"
 self-replace = "1"
 
 [lints]

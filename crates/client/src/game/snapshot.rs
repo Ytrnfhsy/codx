@@ -2,17 +2,38 @@
 
 use super::*;
 
-/// The interpolation delay a frame later: towards the most the last few seconds' snapshots
-/// needed (`need`) and a little more, quickly up, slowly (20 ms a second) down, within
+/// How fast the interpolation delay goes up and down (s a second): while it changes, the
+/// others are shown that much slower or faster (10% and 2%), never in a jerk.
+const INTERP_UP: f32 = 0.1;
+const INTERP_DOWN: f32 = 0.02;
+/// Over how long what snapshots needed is taken (s), and the share of them covered: one
+/// late snapshot in a while (a lost burst, a hiccup) is not worth showing everybody later
+/// for seconds.
+const NEED_WINDOW: f64 = 5.0;
+const NEED_COVERED: f32 = 0.98;
+
+/// The interpolation delay a frame later: towards what the last few seconds' snapshots
+/// needed (`need`) and a little more, gently (`INTERP_UP`, `INTERP_DOWN`), within
 /// `MIN_INTERP`..`MAX_INTERP`; as it was without any yet.
 pub(super) fn next_interp(cur: f32, need: Option<f32>, dt: f32) -> f32 {
     let Some(need) = need else { return cur };
     let target = (need + 0.01).clamp(MIN_INTERP, MAX_INTERP);
     if target > cur {
-        cur + (target - cur) * (dt * 6.0).min(1.0)
+        (cur + dt * INTERP_UP).min(target)
     } else {
-        (cur - dt * 0.02).max(target)
+        (cur - dt * INTERP_DOWN).max(target)
     }
+}
+
+/// What the snapshots lately needed, all but the latest few in a hundred (`NEED_COVERED`).
+pub(super) fn covered_need(needs: impl Iterator<Item = f32>) -> Option<f32> {
+    let mut v: Vec<f32> = needs.collect();
+    if v.is_empty() {
+        return None;
+    }
+    v.sort_by(f32::total_cmp);
+    let k = ((v.len() as f32 * NEED_COVERED) as usize).min(v.len() - 1);
+    Some(v[k])
 }
 
 impl GameClient {
@@ -22,18 +43,18 @@ impl GameClient {
     }
 
     /// Follows how the snapshots come: as far in the past as the newest one has lately
-    /// had to be waited for, and a little more (`MIN_INTERP`..`MAX_INTERP`). Up quickly
-    /// (players would otherwise stop where the last snapshot left them), down slowly.
+    /// had to be waited for, but for the odd one, and a little more
+    /// (`MIN_INTERP`..`MAX_INTERP`); gently, both ways.
     fn adapt_interp(&mut self, dt: f32) {
         let now = self.now;
         while self
             .interp_need
             .front()
-            .is_some_and(|(t, _)| *t < now - 3.0)
+            .is_some_and(|(t, _)| *t < now - NEED_WINDOW)
         {
             self.interp_need.pop_front();
         }
-        let need = self.interp_need.iter().map(|(_, n)| *n).reduce(f32::max);
+        let need = covered_need(self.interp_need.iter().map(|(_, n)| *n));
         self.interp = next_interp(self.interp, need, dt);
         self.netstat.interp.push(self.interp);
     }
@@ -55,19 +76,22 @@ impl GameClient {
         }
         // how far the shown time had run past the newest snapshot by the time this one
         // came: what the delay has to cover
+        // (all of it counted to when it came, not to the frame that took it in: the game's
+        // own hitches are not the network's)
+        let at = self.arrived;
         if self.have_clock {
             let newest = self.latest_tick as f64 * TICK_DT as f64;
-            let need = (self.now + self.clock_offset - newest) as f32;
-            self.interp_need.push_back((self.now, need));
+            let need = (at + self.clock_offset - newest) as f32;
+            self.interp_need.push_back((at, need));
         }
         self.latest_tick = s.tick;
         if let Some(t) = self.netstat.last_snapshot {
-            self.netstat.gaps.push((self.now - t) as f32);
+            self.netstat.gaps.push((at - t) as f32);
         }
-        self.netstat.last_snapshot = Some(self.now);
+        self.netstat.last_snapshot = Some(at);
         let st = s.tick as f64 * TICK_DT as f64;
-        self.netq.snapshot(self.now, st);
-        let target = st - self.now;
+        self.netq.snapshot(at, st);
+        let target = st - at;
         if !self.have_clock || (target - self.clock_offset).abs() > 0.25 {
             self.clock_offset = target;
             self.have_clock = true;

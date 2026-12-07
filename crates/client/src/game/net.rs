@@ -108,8 +108,9 @@ impl GameClient {
     /// server kept our place) we go on as we were; otherwise as anyone who just came in.
     fn rejoined(&mut self, net: NetClient, msgs: Vec<S2C>) {
         self.net = net;
-        // (a new connection tells everything afresh)
+        // (a new connection tells everything afresh; what it sent so far came now)
         self.snaps.clear();
+        self.arrived = self.now;
         self.rejoin = Rejoin::default();
         let mut rest = msgs.into_iter();
         if let Some(S2C::Welcome {

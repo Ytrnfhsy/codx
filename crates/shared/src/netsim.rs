@@ -84,13 +84,19 @@ impl Wire {
 
     /// The datagrams that have arrived by `now`, in the order they arrive.
     pub fn due(&mut self, now: f64) -> Vec<Vec<u8>> {
+        self.due_at(now).into_iter().map(|(_, d)| d).collect()
+    }
+
+    /// The same, each with when it arrived (s).
+    pub fn due_at(&mut self, now: f64) -> Vec<(f64, Vec<u8>)> {
         let mut out = Vec::new();
         let t = (now * 1e6) as u64;
         while let Some(e) = self.queue.first_entry() {
             if e.key().0 > t {
                 break;
             }
-            out.push(e.remove());
+            let at = e.key().0 as f64 / 1e6;
+            out.push((at, e.remove()));
         }
         out
     }
@@ -285,6 +291,11 @@ impl Link {
     /// What has reached us by `now`.
     pub fn received_due(&mut self, now: f64) -> Vec<Vec<u8>> {
         self.inn.due(now)
+    }
+
+    /// The same, each with when it reached us (s).
+    pub fn received_due_at(&mut self, now: f64) -> Vec<(f64, Vec<u8>)> {
+        self.inn.due_at(now)
     }
 
     /// `c2s`: the datagram holds client messages.

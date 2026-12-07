@@ -263,9 +263,11 @@ impl miniquad::EventHandler for WindowWatch {
 
 /// The game's main loop: one frame of the current screen, then the frame is shown.
 async fn amain(args: Args) {
+    let frame_hitch = args.frame_hitch;
     let mut app = load(args).await;
     let mut screen = first_screen(&mut app);
     let mut frame_start = Instant::now();
+    let mut hitched = Instant::now();
     let mut fps_window = (Instant::now(), 0u32);
     let mut worst_frame = 0.0f32;
     let mut fullscreen_now = app.settings.fullscreen;
@@ -406,6 +408,11 @@ async fn amain(args: Args) {
         frame_start = Instant::now();
         next_frame().await;
         clock::frame_done();
+        // (testing: a slow machine's hitch, once a second)
+        if frame_hitch > 0.0 && hitched.elapsed().as_secs_f64() >= 1.0 {
+            hitched = Instant::now();
+            std::thread::sleep(std::time::Duration::from_secs_f64(frame_hitch / 1000.0));
+        }
         if let Some(p) = &mut profiling {
             let present = frame_start.elapsed().as_secs_f64() * 1000.0;
             let frame = last_shown.elapsed().as_secs_f64() * 1000.0;

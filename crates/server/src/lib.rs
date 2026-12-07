@@ -15,6 +15,7 @@ pub mod interact;
 pub mod master;
 pub mod nav;
 pub mod netserver;
+pub mod outbound;
 pub mod party;
 pub mod pickups;
 pub mod registry;

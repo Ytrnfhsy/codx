@@ -1,7 +1,7 @@
 //! How good the network is: in full under the scoreboard, a sign on the HUD when bad.
 
 use super::*;
-use crate::game::netq::{NetFigures, BAD_JITTER, BAD_LOSS, BAD_PING};
+use crate::game::netq::NetFigures;
 
 /// A share as a percentage with one decimal, written the language's way ("1,5" / "1.5").
 fn pct(x: f32) -> String {
@@ -29,16 +29,7 @@ pub fn net_line(f: &NetFigures) -> String {
 /// What is worst, in a few words (for the sign).
 pub fn worst(f: &NetFigures) -> String {
     // each figure against its mark: the one furthest past it
-    let over = [
-        (f.ping / BAD_PING, 0),
-        (f.down / BAD_LOSS, 1),
-        (f.up / BAD_LOSS, 2),
-        (f.jitter / BAD_JITTER, 3),
-    ]
-    .into_iter()
-    .max_by(|a, b| a.0.total_cmp(&b.0))
-    .map_or(0, |o| o.1);
-    match over {
+    match f.worst() {
         0 => tr!("пінг {} мс", "ping {} ms", (f.ping * 1000.0).round()),
         1 => tr!("втрати ↓{}%", "loss ↓{}%", pct(f.down)),
         2 => tr!("втрати ↑{}%", "loss ↑{}%", pct(f.up)),

@@ -781,7 +781,7 @@ An example: [`server.example.json`](../server.example.json). The main fields:
 | `bots`, `bot_skill` | fill with bots up to N players; difficulty 0..1 (0.1 easy, 0.4 normal, 0.7 hard, 1 veteran) |
 | `spawn_protection` | seconds of invulnerability after respawning (0 = off) |
 | `max_rewind` | how many seconds lag compensation rewinds hits at most (0.4 by default; 0-1). A trade-off: more, and players with a high ping need not lead a moving target, but those they shoot die "behind cover already" more often; less, the other way round. 0.4 s covers a ping of ~250 ms and ~150 ms of interpolation |
-| `reconnect` | how many seconds to keep the place of a player whose connection dropped (not one who left): `{"br": 60, "team": 120}` (0-600; 0: keep nothing). In TDM and Sabotage the player leaves the field while their team, scoreboard row and score wait for them (they drop the bomb); in a battle royale, only while the round runs and they are alive, they stand where they were and can be shot. Back with the same player key (see "What records are kept under"), they go on as they were; not in time, in a team mode they are removed, in a battle royale they are out. If a game with that key is still on the server, a new connection is turned away ("already in the game"); if it has been silent over 3 s, the new one takes its place |
+| `reconnect` | how many seconds to keep the place of a player whose connection dropped (not one who left): `{"br": 60, "team": 120}` (0-600; 0: keep nothing). In TDM and Sabotage the player leaves the field while their team, scoreboard row and score wait for them (they drop the bomb); in a battle royale, only while the round runs and they are alive, they stand where they were and can be shot. Back with the same player key (see "What records are kept under"), they go on as they were; not in time, in a team mode they are removed, in a battle royale they are out. A new connection with the same key takes the place at once: the old game (crashed, or in another window or on another computer) is told "you joined this game from another window or computer" |
 | `postmatch_time` | seconds between matches: the final killcam, the results and the best moments (5–90, 20 by default) |
 | `min_players` | how many players a match needs to start (until then, warm-up) |
 | `ready_check`, `ready_timeout` | wait for everybody's "Ready", but not for ever: once somebody is ready the rest get `ready_timeout` seconds (30), and with nobody ready twice as long (0: wait for everyone); the battle royale lobby has no countdown and waits until everybody is ready |
@@ -841,7 +841,7 @@ offers to join again.
 **Network quality.** Under the scoreboard (Tab): your network over the last 5 s: ping, the share
 of packets lost from the server (↓) and to it (↑, counted by the server and told with its
 ping), jitter (how unevenly snapshots come) and how far behind other players are shown. When
-something is past its mark (a ping over 150 ms, over 2% lost either way, or jitter over 30 ms),
+something is past its mark (a ping over 150 ms, over 3% lost either way, or jitter over 30 ms),
 a red "Bad network" sign at the top says what is worst.
 
 ### Docker
