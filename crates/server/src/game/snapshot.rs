@@ -79,9 +79,10 @@ impl Game {
                     id: p.id,
                     team: p.team,
                     alive: p.alive,
-                    pos: p.body.pos.to_array(),
-                    yaw: p.yaw,
-                    pitch: p.pitch,
+                    // on the grid deltas tell (1.6 cm, 1/65536 of a turn)
+                    pos: toon_shared::delta::grid_pos(p.body.pos.to_array()),
+                    yaw: toon_shared::delta::grid_angle(p.yaw),
+                    pitch: toon_shared::delta::grid_angle(p.pitch),
                     stance: p.body.stance.to_u8()
                         // only teammates see the shield: it must not give away enemies
                         | if p.alive && p.team == my_team && !self.mode.solo() && p.protected_until > self.time { stance_bits::PROTECTED } else { 0 }

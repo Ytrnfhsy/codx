@@ -297,7 +297,7 @@ fn nonsense_acks_get_everything_told() {
 /// a battle royale of 64 and a team deathmatch of 6 on 6.
 #[test]
 fn deltas_are_smaller() {
-    for (mode, secs, most) in [(Mode::Br, 40.0, 0.6), (Mode::Tdm, 20.0, 0.75)] {
+    for (mode, secs, most) in [(Mode::Br, 40.0, 0.35), (Mode::Tdm, 20.0, 0.6)] {
         let clients = play(mode, 5, secs, 5, 0.0, 0);
         let (full, delta) = clients
             .iter()

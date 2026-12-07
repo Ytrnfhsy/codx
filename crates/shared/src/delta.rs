@@ -49,12 +49,55 @@ pub struct Head {
     pub overtime: bool,
 }
 
+/// Players' positions go on a grid of 1/64 m (1.6 cm) and their look on one of 1/65536
+/// of a turn, so that a step is told in a byte or two (`PlayerDelta`). The server puts
+/// them there itself (`grid_pos`, `grid_angle`), so a snapshot put together is exactly
+/// the one made.
+pub const POS_STEPS: f32 = 64.0;
+const ANGLE_STEP: f32 = std::f32::consts::TAU / 65536.0;
+
+fn pos_q(v: f32) -> i32 {
+    if v.is_finite() {
+        (v * POS_STEPS).round() as i32
+    } else {
+        0
+    }
+}
+
+fn pos_of(q: i32) -> f32 {
+    q as f32 / POS_STEPS
+}
+
+fn angle_q(a: f32) -> i32 {
+    if a.is_finite() {
+        (a / ANGLE_STEP).round() as i32
+    } else {
+        0
+    }
+}
+
+fn angle_of(q: i32) -> f32 {
+    q as f32 * ANGLE_STEP
+}
+
+/// A player's position on the grid deltas tell (a broken one: the origin).
+pub fn grid_pos(p: V3) -> V3 {
+    p.map(|v| pos_of(pos_q(v)))
+}
+
+/// An angle on the grid deltas tell (turned into -π..π first, so it stays exact).
+pub fn grid_angle(a: f32) -> f32 {
+    angle_of(angle_q(crate::wrap_angle(a)))
+}
+
 /// One player against the same player in the base: what changed (a new one: everything).
+/// Position and look in grid steps (`POS_STEPS`), from the base's (a new one: from 0) —
+/// small numbers, a byte each for a step of up to 2 m.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PlayerDelta {
     pub id: u8,
-    pub pos: Option<V3>,
-    pub look: Option<(f32, f32)>,
+    pub pos: Option<[i32; 3]>,
+    pub look: Option<(i32, i32)>,
     /// Everything else, which seldom changes.
     pub rest: Option<PlayerRest>,
 }
@@ -156,11 +199,21 @@ pub fn diff(base: Option<(u32, &Snapshot)>, new: &Snapshot) -> SnapDelta {
     let mut players = Vec::new();
     for p in &new.players {
         let old = b.and_then(|b| b.players.iter().find(|o| o.id == p.id));
+        let pos = p.pos.map(pos_q);
+        let was = old.map_or([0; 3], |o| o.pos.map(pos_q));
+        let look = (angle_q(p.yaw), angle_q(p.pitch));
+        let looked = old.map_or((0, 0), |o| (angle_q(o.yaw), angle_q(o.pitch)));
         let d = PlayerDelta {
             id: p.id,
-            pos: (old.map(|o| o.pos) != Some(p.pos)).then_some(p.pos),
-            look: (old.map(|o| (o.yaw, o.pitch)) != Some((p.yaw, p.pitch)))
-                .then_some((p.yaw, p.pitch)),
+            pos: (old.is_none() || pos != was).then(|| {
+                [
+                    pos[0].wrapping_sub(was[0]),
+                    pos[1].wrapping_sub(was[1]),
+                    pos[2].wrapping_sub(was[2]),
+                ]
+            }),
+            look: (old.is_none() || look != looked)
+                .then(|| (look.0.wrapping_sub(looked.0), look.1.wrapping_sub(looked.1))),
             rest: changed(old.map(rest_of).as_ref(), &rest_of(p)),
         };
         if old.is_none() || d.pos.is_some() || d.look.is_some() || d.rest.is_some() {
@@ -250,12 +303,13 @@ pub fn apply(base: Option<&Snapshot>, d: &SnapDelta) -> Option<Snapshot> {
     for p in &d.players {
         match players.iter_mut().find(|o| o.id == p.id) {
             Some(o) => {
-                if let Some(pos) = p.pos {
-                    o.pos = pos;
+                if let Some(step) = p.pos {
+                    let was = o.pos.map(pos_q);
+                    o.pos = [0, 1, 2].map(|k| pos_of(was[k].wrapping_add(step[k])));
                 }
-                if let Some((yaw, pitch)) = p.look {
-                    o.yaw = yaw;
-                    o.pitch = pitch;
+                if let Some((dy, dp)) = p.look {
+                    o.yaw = angle_of(angle_q(o.yaw).wrapping_add(dy));
+                    o.pitch = angle_of(angle_q(o.pitch).wrapping_add(dp));
                 }
                 if let Some(r) = &p.rest {
                     set_rest(o, r);
@@ -268,9 +322,9 @@ pub fn apply(base: Option<&Snapshot>, d: &SnapDelta) -> Option<Snapshot> {
                     id: p.id,
                     team: r.team,
                     alive: r.alive,
-                    pos,
-                    yaw,
-                    pitch,
+                    pos: pos.map(pos_of),
+                    yaw: angle_of(yaw),
+                    pitch: angle_of(pitch),
                     stance: 0,
                     weapon: r.weapon,
                     flags: 0,
