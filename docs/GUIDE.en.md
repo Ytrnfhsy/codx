@@ -967,6 +967,7 @@ Three ways, all with the same commands:
 | `givebomb <id\|name>` | give the bomb to a living player (Sabotage) |
 | `give bomb [here\|<id\|name>]` | the same; `here` (or nothing) is whoever typed it in the game |
 | `drop [here\|<id\|name>]` | a supply crate lands 5 m in front of the player (battle royale) |
+| `boom [metres\|<x> <z>]` | an explosion N m (8 by default) in front of whoever typed it, or at a point of the map (to try destruction) |
 | `down <id\|name> [here\|<id\|name>]` | knock a player (a bot) of your own squad down, lying 1.5 m in front of you |
 | `bring <id\|name> [metres]` | put a player N m (3 by default) in front of you |
 | `bots passive on\|off` | bots walk about but never shoot or throw |
