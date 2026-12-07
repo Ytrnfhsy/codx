@@ -171,6 +171,9 @@ pub struct Game {
     pub nav: Nav,
     /// The map played before (with its world and routes), in case the rotation returns.
     spare_map: Option<(Map, World, Nav)>,
+    /// The rotation's next map, being built aside while this match is on (the island's
+    /// routes take seconds: built in the match change they would stop the server).
+    next_built: Option<(MapId, std::thread::JoinHandle<(Map, World, Nav)>)>,
     /// When each door was last worked.
     pub door_used: std::collections::HashMap<u16, f64>,
     pub mode: Mode,
@@ -298,6 +301,7 @@ impl Game {
             world,
             nav,
             spare_map: None,
+            next_built: None,
             door_used: Default::default(),
             mode,
             players: (0..MAX_PLAYERS).map(|_| None).collect(),
