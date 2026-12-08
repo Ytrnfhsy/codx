@@ -67,7 +67,7 @@ fn the_master_sends_a_squad_to_a_server_that_fits() {
     }
     let mp = port(0);
     let master = format!("127.0.0.1:{mp}");
-    std::thread::spawn(move || toon_server::master::run_master("127.0.0.1", mp));
+    std::thread::spawn(move || toon_server::master::run_master_with("127.0.0.1", mp, true));
     let (tp, bp) = (port(1), port(2));
     let _tdm = server("tdm", "depot", tp, &master);
     let _br = server("br", "island", bp, &master);

@@ -107,7 +107,7 @@ fn handle(ctx: &mut Ctx, mut req: Request) {
     let url = full_url.split('?').next().unwrap_or("/").to_string();
     let ip = req
         .remote_addr()
-        .map(|a| a.ip().to_string())
+        .map(|a| a.ip().to_canonical().to_string())
         .unwrap_or_default();
     // HEAD (curl -I, health checks) is answered like GET; the body is left out
     let method = match req.method() {

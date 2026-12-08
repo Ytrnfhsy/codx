@@ -146,7 +146,7 @@ impl Game {
                 pick(OUTDATED)
             ));
         }
-        let ip = addr.ip().to_string();
+        let ip = addr.ip().to_canonical().to_string();
         if let Some(b) = self.bans.find(&ip) {
             return Err(tr!(
                 "Тебе заблоковано на цьому сервері: {}",
@@ -170,7 +170,7 @@ impl Game {
         tag: u64,
     ) -> Result<u8, String> {
         self.entry_checks(addr, password, version, game)?;
-        let ip = addr.ip().to_string();
+        let ip = addr.ip().to_canonical().to_string();
         if self.humans() + self.held_seats(tag) >= self.max_players() {
             return Err(t("Сервер заповнений", "The server is full").into());
         }

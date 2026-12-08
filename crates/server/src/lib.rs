@@ -108,10 +108,17 @@ pub fn start(cfg: ServerConfig, cfg_path: Option<PathBuf>) -> Result<ServerHandl
     // the public list: announced while `public` is on (the admin can switch it)
     let public = Arc::new(AtomicBool::new(cfg.public == Some(true)));
     let master = cfg.master.trim().to_string();
+    let public_addr = cfg.public_addr.clone();
     let mut game = game::Game::new(cfg);
     *game.status.lock().unwrap_or_else(|e| e.into_inner()) = netserver::info_json(&game);
     if !master.is_empty() {
-        master::announcer(master, port, public.clone(), game.status.clone());
+        master::announcer(
+            master,
+            port,
+            public_addr,
+            public.clone(),
+            game.status.clone(),
+        );
     }
     game.public = public;
     game.cfg_path = cfg_path;

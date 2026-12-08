@@ -18,7 +18,8 @@ fn usage() {
   --map <карта>       wreck | site | depot | market | cargo | island
   --mode <режим>      tdm | sab | br (королівська битва, на карті island)
   --public <yes|no>   показувати сервер у загальному каталозі гри (запам'ятовується)
-  --master [порт]     запустити не гру, а загальний каталог серверів (TCP, типово 27900)
+  --master [порт]     запустити не гру, а загальний каталог серверів (TCP, типово 27900);
+                      з --allow-private бере й сервери з локальних адрес (каталог для однієї мережі)
   --check-update      показати, чи вийшла новіша версія, і вийти
   --update            завантажити новішу версію сервера з GitHub замість цієї й вийти
                       (потім перезапусти сервер; гравцям гра запропонує оновитися сама)
@@ -54,7 +55,10 @@ fn main() {
                 .get(i + 1)
                 .and_then(|p| p.parse().ok())
                 .unwrap_or(toon_shared::consts::MASTER_PORT);
-            if let Err(e) = toon_server::master::run_master("::", port) {
+            // (`--allow-private`: a list for one local network, servers at private
+            // addresses listed too)
+            let private = args.iter().any(|a| a == "--allow-private");
+            if let Err(e) = toon_server::master::run_master_with("::", port, private) {
                 eprintln!("Не вдалося запустити каталог: {e}");
                 std::process::exit(1);
             }

@@ -60,6 +60,12 @@ type List = Arc<Mutex<HashMap<SocketAddr, Listed>>>;
 /// proxy that reaches "localhost" over either finds it; on a system without IPv6 it falls
 /// back to IPv4 alone.)
 pub fn run_master(bind: &str, port: u16) -> Result<(), String> {
+    run_master_with(bind, port, false)
+}
+
+/// `run_master`; `allow_private`: servers at loopback and private addresses are listed
+/// too (a list for one local network, or tests on one machine).
+pub fn run_master_with(bind: &str, port: u16, allow_private: bool) -> Result<(), String> {
     let at = |b: &str| {
         if b.contains(':') {
             format!("[{b}]:{port}")
@@ -84,7 +90,7 @@ pub fn run_master(bind: &str, port: u16) -> Result<(), String> {
         // (each on its own thread: checking a server can take a couple of seconds)
         let _ = std::thread::Builder::new()
             .name("master-req".into())
-            .spawn(move || handle(&list, &parties, req));
+            .spawn(move || handle(&list, &parties, req, allow_private));
     }
     Ok(())
 }
@@ -111,26 +117,80 @@ pub fn base_url(master: &str) -> String {
 
 /// Where a request came from. Behind a proxy or a Cloudflare tunnel on this machine, the
 /// address it passes on (Cloudflare's own header first: it cannot be set by the sender).
+/// (On a socket for IPv6 and IPv4 at once an IPv4 client shows as "::ffff:a.b.c.d": every
+/// address is put in its plain form first, or 127.0.0.1 would not read as this machine.)
 fn client_ip(req: &Request) -> Option<IpAddr> {
     let direct = req.remote_addr()?.ip();
-    if direct.is_loopback() {
-        let header = |name: &'static str| -> Option<IpAddr> {
-            req.headers()
-                .iter()
-                .find(|h| h.field.equiv(name))
-                .and_then(|h| h.value.as_str().split(',').next()?.trim().parse().ok())
-        };
-        if let Some(ip) = header("CF-Connecting-IP")
-            .or_else(|| header("X-Real-IP"))
-            .or_else(|| header("X-Forwarded-For"))
-        {
-            return Some(ip);
-        }
-    }
-    Some(direct)
+    Some(origin(direct, |name| {
+        req.headers()
+            .iter()
+            .find(|h| h.field.as_str().as_str().eq_ignore_ascii_case(name))
+            .map(|h| h.value.as_str().to_string())
+    }))
 }
 
-fn handle(list: &List, parties: &Mutex<crate::party::Parties>, mut req: Request) {
+/// `client_ip` from the connection's address and the request's headers.
+fn origin(direct: IpAddr, header: impl Fn(&str) -> Option<String>) -> IpAddr {
+    let direct = direct.to_canonical();
+    if direct.is_loopback() {
+        let ip = |name: &str| -> Option<IpAddr> {
+            let v = header(name)?;
+            let ip: IpAddr = v.split(',').next()?.trim().parse().ok()?;
+            Some(ip.to_canonical())
+        };
+        if let Some(ip) = ip("CF-Connecting-IP")
+            .or_else(|| ip("X-Real-IP"))
+            .or_else(|| ip("X-Forwarded-For"))
+        {
+            return ip;
+        }
+    }
+    direct
+}
+
+/// An address anybody on the internet can reach: not this machine, not a private
+/// network's (10.x, 172.16-31.x, 192.168.x, 100.64-127.x, fc00::/7), not link-local.
+pub fn is_public(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(a) => {
+            let [x, y, ..] = a.octets();
+            !(a.is_loopback()
+                || a.is_private()
+                || a.is_link_local()
+                || a.is_unspecified()
+                || a.is_broadcast()
+                || a.is_documentation()
+                || x == 100 && (64..128).contains(&y)
+                || x == 0)
+        }
+        IpAddr::V6(a) => {
+            !(a.is_loopback()
+                || a.is_unspecified()
+                || a.is_unique_local()
+                || a.is_unicast_link_local())
+        }
+    }
+}
+
+/// The address a server announces itself at: the one it asked for (`public_addr`: an
+/// IP, or IP:port), else the one its announcement came from, with its port.
+fn listed_at(from: IpAddr, port: u16, asked: Option<&str>) -> Result<SocketAddr, String> {
+    let Some(a) = asked.map(str::trim).filter(|a| !a.is_empty()) else {
+        return Ok(SocketAddr::new(from.to_canonical(), port));
+    };
+    let addr = a
+        .parse::<SocketAddr>()
+        .or_else(|_| a.parse::<IpAddr>().map(|ip| SocketAddr::new(ip, port)))
+        .map_err(|_| format!("public_addr «{a}» is not an IP address (or IP:port)"))?;
+    Ok(SocketAddr::new(addr.ip().to_canonical(), addr.port()))
+}
+
+fn handle(
+    list: &List,
+    parties: &Mutex<crate::party::Parties>,
+    mut req: Request,
+    allow_private: bool,
+) {
     let url = req.url().split('?').next().unwrap_or("/").to_string();
     match (req.method().clone(), url.as_str()) {
         // the main lobby's squads
@@ -165,7 +225,35 @@ fn handle(list: &List, parties: &Mutex<crate::party::Parties>, mut req: Request)
                 return json_resp(req, 400, json!({"error": "port?"}));
             };
             let protocol = v["protocol"].as_u64().unwrap_or(0) as u16;
-            let addr = SocketAddr::new(ip, port as u16);
+            let addr = match listed_at(ip, port as u16, v["public_addr"].as_str()) {
+                Ok(a) => a,
+                Err(e) => {
+                    return json_resp(
+                        req,
+                        200,
+                        json!({"listed": false, "code": "bad_addr", "error": e}),
+                    )
+                }
+            };
+            // (players out on the internet could not reach it: no use listing it)
+            if !allow_private && !is_public(addr.ip()) {
+                return json_resp(
+                    req,
+                    200,
+                    json!({
+                        "listed": false,
+                        "addr": addr.to_string(),
+                        "code": "private",
+                        "error": format!(
+                            "{} is not an internet address (this machine or a private network): \
+                             the list sees the server so when both are on one machine or one \
+                             network. Set \"public_addr\" in server.json to the server's \
+                             public IP",
+                            addr.ip()
+                        ),
+                    }),
+                );
+            }
             // (only the few fields the list shows, and nothing long)
             let mut info = json!({});
             for k in ["name", "map_id", "mode_id", "state"] {
@@ -184,12 +272,15 @@ fn handle(list: &List, parties: &Mutex<crate::party::Parties>, mut req: Request)
             let fresh = {
                 let mut l = list.lock().unwrap();
                 l.retain(|_, s| s.last.elapsed() < FORGET_AFTER);
-                let mine = l.keys().filter(|a| a.ip() == ip && **a != addr).count();
+                let mine = l
+                    .keys()
+                    .filter(|a| a.ip() == addr.ip() && **a != addr)
+                    .count();
                 if mine >= PER_IP {
                     return json_resp(
                         req,
                         429,
-                        json!({"listed": false, "error": "too many servers from this address"}),
+                        json!({"listed": false, "code": "too_many", "error": "too many servers from this address"}),
                     );
                 }
                 l.get(&addr)
@@ -200,7 +291,7 @@ fn handle(list: &List, parties: &Mutex<crate::party::Parties>, mut req: Request)
                 return json_resp(
                     req,
                     200,
-                    json!({"listed": false, "addr": addr.to_string(), "error": "no answer over UDP"}),
+                    json!({"listed": false, "addr": addr.to_string(), "code": "no_answer", "error": "no answer over UDP"}),
                 );
             }
             let mut l = list.lock().unwrap();
@@ -265,6 +356,7 @@ fn answers(addr: SocketAddr) -> bool {
             return false;
         }
         while let Ok((n, from)) = s.recv_from(&mut buf) {
+            let from = SocketAddr::new(from.ip().to_canonical(), from.port());
             if from == addr && n >= 4 && &buf[..4] == QUERY_REPLY_MAGIC {
                 return true;
             }
@@ -276,7 +368,15 @@ fn answers(addr: SocketAddr) -> bool {
 /// A game server's announcements while `on`, to `master` ("host:port"): every 10 s, and
 /// as soon as what the list shows of it (`status`: mode, players, match) changes.
 /// It says in the console when it gets on the list, and when the master cannot reach it.
-pub fn announcer(master: String, port: u16, on: Arc<AtomicBool>, status: Arc<Mutex<Value>>) {
+/// `public_addr`: the address to be listed at, when the list would see another (empty:
+/// the one the announcement comes from).
+pub fn announcer(
+    master: String,
+    port: u16,
+    public_addr: String,
+    on: Arc<AtomicBool>,
+    status: Arc<Mutex<Value>>,
+) {
     let _ = std::thread::Builder::new()
         .name("announce".into())
         .spawn(move || {
@@ -301,9 +401,11 @@ pub fn announcer(master: String, port: u16, on: Arc<AtomicBool>, status: Arc<Mut
                 } else if due {
                     said = Some((info.clone(), Instant::now()));
                     let url = format!("{}/announce", base_url(&master));
-                    let body =
-                        json!({ "port": port, "protocol": PROTOCOL_VERSION, "info": info })
-                            .to_string();
+                    let mut body = json!({ "port": port, "protocol": PROTOCOL_VERSION, "info": info });
+                    if !public_addr.trim().is_empty() {
+                        body["public_addr"] = json!(public_addr.trim());
+                    }
+                    let body = body.to_string();
                     let result = crate::outbound::agent(Duration::from_secs(10))
                         .post(&url)
                         .set("Content-Type", "application/json")
@@ -318,10 +420,21 @@ pub fn announcer(master: String, port: u16, on: Arc<AtomicBool>, status: Arc<Mut
                                 "[master] ✓ сервер у загальному каталозі ({master}) як {}",
                                 result.as_ref().and_then(|v| v["addr"].as_str()).unwrap_or("?")
                             ),
-                            (Some(v), _) => println!(
-                                "[master] ⚠ каталог не може достукатися до сервера ({}): відкрий UDP-порт {port} у брандмауері / на роутері",
-                                v["error"].as_str().unwrap_or("?")
-                            ),
+                            (Some(v), _) => {
+                                let why = v["error"].as_str().unwrap_or("?");
+                                match v["code"].as_str() {
+                                    Some("private") => println!(
+                                        "[master] ⚠ каталог не взяв сервер: бачить його за адресою {}, а це не інтернет-адреса (та сама машина чи локальна мережа). Вкажи публічну IP сервера в \"public_addr\" у server.json ({why})",
+                                        v["addr"].as_str().unwrap_or("?")
+                                    ),
+                                    Some("bad_addr") => println!(
+                                        "[master] ⚠ каталог не взяв сервер: {why}"
+                                    ),
+                                    _ => println!(
+                                        "[master] ⚠ каталог не може достукатися до сервера ({why}): відкрий UDP-порт {port} у брандмауері / на роутері"
+                                    ),
+                                }
+                            }
                             (None, _) => println!(
                                 "[master] ⚠ каталог {master} недоступний, спробую ще"
                             ),
@@ -410,5 +523,84 @@ mod tests {
         assert!(read_list("<html>502 Bad Gateway</html>").is_err());
         assert!(read_list("{}").is_err());
         assert_eq!(read_list(r#"{"servers": []}"#).unwrap(), Catalog::default());
+    }
+
+    #[test]
+    fn only_internet_addresses_are_public() {
+        let public = |a: &str| is_public(a.parse().unwrap());
+        for a in [
+            "8.8.8.8",
+            "::ffff:8.8.8.8",
+            "2a01:4f8::1",
+            "172.32.0.1",
+            "100.128.0.1",
+        ] {
+            assert!(public(a), "{a}");
+        }
+        for a in [
+            "127.0.0.1",
+            "::ffff:127.0.0.1",
+            "::1",
+            "10.1.2.3",
+            "172.16.0.1",
+            "192.168.1.5",
+            "::ffff:192.168.1.5",
+            "100.64.0.1",
+            "169.254.1.1",
+            "0.0.0.0",
+            "fd00::1",
+            "fe80::1",
+        ] {
+            assert!(!public(a), "{a}");
+        }
+    }
+
+    #[test]
+    fn the_listed_address_is_the_plain_one_or_the_one_asked_for() {
+        let mapped: IpAddr = "::ffff:203.0.113.9".parse().unwrap();
+        assert_eq!(
+            listed_at(mapped, 27015, None).unwrap().to_string(),
+            "203.0.113.9:27015"
+        );
+        assert_eq!(
+            listed_at(mapped, 27015, Some("198.51.100.7"))
+                .unwrap()
+                .to_string(),
+            "198.51.100.7:27015"
+        );
+        assert_eq!(
+            listed_at(mapped, 27015, Some("198.51.100.7:27100"))
+                .unwrap()
+                .to_string(),
+            "198.51.100.7:27100"
+        );
+        assert!(listed_at(mapped, 27015, Some("my.host")).is_err());
+    }
+
+    /// On a socket for IPv6 and IPv4 at once a proxy on this machine comes as
+    /// "::ffff:127.0.0.1": its header still names the one it passes on.
+    #[test]
+    fn a_proxy_on_this_machine_is_seen_through_its_mapped_address() {
+        let from_proxy = |direct: &str, cf: Option<&str>| {
+            origin(direct.parse().unwrap(), |name| {
+                (name == "CF-Connecting-IP")
+                    .then(|| cf.map(String::from))
+                    .flatten()
+            })
+            .to_string()
+        };
+        assert_eq!(
+            from_proxy("::ffff:127.0.0.1", Some("203.0.113.9")),
+            "203.0.113.9"
+        );
+        assert_eq!(from_proxy("127.0.0.1", Some("203.0.113.9")), "203.0.113.9");
+        assert_eq!(from_proxy("::1", Some("::ffff:203.0.113.9")), "203.0.113.9");
+        // no header: this machine, in its plain form
+        assert_eq!(from_proxy("::ffff:127.0.0.1", None), "127.0.0.1");
+        // from elsewhere a header proves nothing
+        assert_eq!(
+            from_proxy("::ffff:198.51.100.7", Some("203.0.113.9")),
+            "198.51.100.7"
+        );
     }
 }
