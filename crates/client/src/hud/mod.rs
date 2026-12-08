@@ -404,6 +404,35 @@ impl GameClient {
 
         // state banners
         match self.state {
+            // the battle royale's warm-up on the island: how long until the plane
+            MatchState::Warmup if self.mode == Mode::Br => {
+                let left = self.time_left.ceil() as i32;
+                let title = if left > 0 {
+                    tr!(
+                        "Розминка · літак через {}:{:02}",
+                        "Warm-up · the plane in {}:{:02}",
+                        left / 60,
+                        left % 60
+                    )
+                } else {
+                    t(
+                        "Розминка — чекаємо гравців",
+                        "Warm-up — waiting for players",
+                    )
+                    .into()
+                };
+                ui.centered(&title, cx, 112.0, 26, ACCENT);
+                ui.centered(
+                    t(
+                        "Пістолет, одразу знову в грі, нічого не йде в рахунок",
+                        "A pistol, straight back after a death, nothing counts",
+                    ),
+                    cx,
+                    138.0,
+                    16,
+                    MUTED,
+                );
+            }
             MatchState::Warmup => {
                 ui.centered(
                     t(

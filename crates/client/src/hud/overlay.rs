@@ -340,14 +340,13 @@ impl GameClient {
                     self.net.send(toon_shared::protocol::C2S::Leaderboards);
                     self.overlay = Overlay::Leaders;
                 }
-                if ui.button_colored(
-                    t("Відключитися", "Disconnect"),
-                    x + 24.0,
-                    y + 314.0,
-                    bw,
-                    46.0,
-                    BAD,
-                ) {
+                // (out of the round, or it is over: back to the lobby; else leaving it)
+                let leave = if again {
+                    t("У лобі", "To the lobby")
+                } else {
+                    t("Покинути матч", "Leave the match")
+                };
+                if ui.button_colored(leave, x + 24.0, y + 314.0, bw, 46.0, BAD) {
                     return Some(HudAction::Leave);
                 }
                 // out of the round: a new match elsewhere, now
