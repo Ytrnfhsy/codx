@@ -160,6 +160,14 @@ pub struct Sab {
     pub overtime_end: f64,
 }
 
+/// Places kept for a squad from the main lobby while the rest of it comes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SeatHold {
+    pub tag: u64,
+    pub seats: usize,
+    pub until: f64,
+}
+
 pub struct Game {
     pub cfg: ServerConfig,
     /// Live movement/weapon tuning (sent to clients).
@@ -225,6 +233,8 @@ pub struct Game {
     shot_seq: u32,
     /// Battle royale lobby: spots around the spawn points (worked out on first use).
     lobby_spots: Option<Vec<Spawn>>,
+    /// Places kept for the rest of squads on their way here (`on_squad`).
+    pub seat_holds: Vec<SeatHold>,
     /// The same rings round each team's base spawns (a team can outnumber its spawn
     /// points: nobody should start inside a teammate).
     base_spots: [Option<Vec<Spawn>>; 2],
@@ -343,6 +353,7 @@ impl Game {
             shots_prev: Vec::new(),
             shot_seq: 0,
             lobby_spots: None,
+            seat_holds: Vec::new(),
             base_spots: [None, None],
             spawn_rng: Rng::new(0x5a3d),
             ready_deadline: None,

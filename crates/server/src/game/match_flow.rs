@@ -20,7 +20,10 @@ impl Game {
         } else {
             self.players.iter().flatten().any(|p| !p.is_bot())
         };
+        // (a battle royale waits a while for the rest of a squad on its way)
+        let waits = self.mode == Mode::Br && !self.seat_holds.is_empty();
         self.can_start(playing, humans)
+            && !waits
             && (!self.cfg.ready_check
                 || self.unready() == 0
                 || self.ready_deadline.is_some_and(|t| self.time >= t))
@@ -521,6 +524,7 @@ impl Game {
     }
 
     pub(super) fn update_state(&mut self, dt: f32) {
+        self.expire_seat_holds();
         match self.state {
             MatchState::Warmup => {
                 self.update_ready_deadline();

@@ -71,6 +71,8 @@ pub struct Player {
     pub lobby_wait: bool,
     /// The squad they came with from the main lobby (0 = none).
     pub party_tag: u64,
+    /// Strangers may fill their squad's empty places (the main lobby's setting).
+    pub squad_fill: bool,
     /// When they last pinged.
     pub last_ping: f64,
     /// Battle royale: knocked down (crawling, `hp` bleeds out) and who did it.
@@ -315,6 +317,7 @@ impl Player {
             party: 0,
             lobby_wait: false,
             party_tag: 0,
+            squad_fill: true,
             last_ping: f64::NEG_INFINITY,
             squad: 0,
             downed: false,

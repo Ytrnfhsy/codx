@@ -92,6 +92,19 @@ pub static PLAYER_SECRET: std::sync::OnceLock<[u8; 16]> = std::sync::OnceLock::n
 pub static PLAYER_KEY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// The squad we come with from the main lobby (0 = on our own): told to the server.
 pub static PARTY_TAG: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// How many are in that squad.
+pub static PARTY_SIZE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+
+/// The squad we come with, as the server is told it (`None`: on our own).
+pub fn squad_msg() -> Option<C2S> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let tag = PARTY_TAG.load(Relaxed);
+    (tag != 0).then(|| C2S::Squad {
+        tag,
+        size: PARTY_SIZE.load(Relaxed).clamp(1, 4),
+        fill: true,
+    })
+}
 /// The main lobby found this server for us: we come ready to play.
 pub static MATCHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -126,6 +139,10 @@ impl NetClient {
             hello: (name.to_string(), password.to_string()),
         };
         c.chan.send_reliable(&C2S::Lang(toon_shared::lang::get()));
+        // (before `Hello`: the places kept for the squad are ours)
+        if let Some(m) = squad_msg() {
+            c.chan.send_reliable(&m);
+        }
         c.chan.send_reliable(&C2S::Hello {
             name: name.to_string(),
             password: password.to_string(),

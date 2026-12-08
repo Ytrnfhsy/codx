@@ -37,6 +37,9 @@ pub struct Ping {
     pub claimed: Option<u8>,
 }
 
+/// How long the places of a squad's rest are kept for them (seconds).
+pub const SEAT_HOLD: f64 = 30.0;
+
 impl Game {
     /// Something lying on the ground, a crate or a car, by entity id: what it is and where.
     fn markable(&self, ent: u16) -> Option<(PingWhat, Vec3)> {
@@ -436,6 +439,52 @@ impl Game {
         self.tidy_parties();
     }
 
+    /// One of a squad from the main lobby (`C2S::Squad`): with the others of it, and the
+    /// places for those still on their way kept for them a while (`SEAT_HOLD`).
+    pub fn on_squad(&mut self, id: u8, tag: u64, size: u8, fill: bool) {
+        if let Some(p) = self.pm(id) {
+            p.squad_fill = fill;
+        }
+        self.on_party_tag(id, tag);
+        if tag == 0 {
+            return;
+        }
+        let here = self
+            .players
+            .iter()
+            .flatten()
+            .filter(|p| !p.is_bot() && p.party_tag == tag)
+            .count();
+        let missing = (size.clamp(1, 4) as usize).saturating_sub(here);
+        let until = self.time + SEAT_HOLD;
+        match self.seat_holds.iter_mut().find(|h| h.tag == tag) {
+            // (the first of them to come set how long)
+            Some(h) => h.seats = missing,
+            None if missing > 0 => self.seat_holds.push(crate::game::SeatHold {
+                tag,
+                seats: missing,
+                until,
+            }),
+            None => {}
+        }
+        self.seat_holds.retain(|h| h.seats > 0);
+    }
+
+    /// Places kept for squads on their way (but for squad `tag`'s own).
+    pub fn held_seats(&self, tag: u64) -> usize {
+        self.seat_holds
+            .iter()
+            .filter(|h| h.tag != tag || tag == 0)
+            .map(|h| h.seats)
+            .sum()
+    }
+
+    /// Places kept too long are given up.
+    pub fn expire_seat_holds(&mut self) {
+        let time = self.time;
+        self.seat_holds.retain(|h| h.until > time && h.seats > 0);
+    }
+
     /// A player is gone: their squad and asks with them.
     pub fn party_forget(&mut self, id: u8) {
         self.party_asks.retain(|(a, b)| *a != id && *b != id);
@@ -536,9 +585,22 @@ impl Game {
                 None => groups.push((party, vec![h])),
             }
         }
+        // (a squad that said no strangers keeps its empty places)
+        let closed: Vec<bool> = groups
+            .iter()
+            .map(|g| {
+                g.1.iter()
+                    .any(|&m| self.p(m).is_some_and(|p| !p.squad_fill))
+            })
+            .collect();
         let mut groups: Vec<Vec<u8>> = groups.into_iter().map(|g| g.1).collect();
         for id in alone.into_iter().chain(bots.iter().copied()) {
-            match groups.iter_mut().find(|g| g.len() < size) {
+            let room = groups
+                .iter_mut()
+                .enumerate()
+                .find(|(k, g)| g.len() < size && !closed.get(*k).copied().unwrap_or(false))
+                .map(|(_, g)| g);
+            match room {
                 Some(g) => g.push(id),
                 None => groups.push(vec![id]),
             }

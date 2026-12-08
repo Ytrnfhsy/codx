@@ -1052,8 +1052,8 @@ impl GameClient {
         }
         // with a squad from the main lobby: the server keeps it together
         let tag = crate::netclient::PARTY_TAG.load(std::sync::atomic::Ordering::Relaxed);
-        if tag != 0 {
-            g.net.send(C2S::PartyTag(tag));
+        if let Some(m) = crate::netclient::squad_msg() {
+            g.net.send(m);
         }
         // the battle royale: straight into the lobby (watching is a button there); come
         // with a squad, straight onto its team

@@ -322,3 +322,66 @@ fn a_squad_from_the_main_lobby_stays_together() {
         "the squad was split between the teams"
     );
 }
+
+#[test]
+fn places_are_kept_for_a_squad_on_its_way() {
+    let mut cfg = ServerConfig {
+        ready_check: false,
+        min_players: 1,
+        data_dir: std::env::temp_dir()
+            .join("tw-seat-hold")
+            .to_string_lossy()
+            .into(),
+        ..Default::default()
+    };
+    cfg.br.squad = 3;
+    cfg.br.bots = 0;
+    cfg.br.max_players = 3;
+    let mut g = Game::new(cfg);
+    g.change_map(MapId::Island, Mode::Br);
+    let v = toon_shared::consts::PROTOCOL_VERSION;
+    let game = toon_shared::consts::GAME_VERSION;
+    let uk = toon_shared::lang::Lang::Uk;
+    let come = |g: &mut Game, port: u16, tag: u64| {
+        let addr = format!("127.0.0.1:{port}").parse().unwrap();
+        let id = g.connect_squad(addr, "П", "", v, game, uk, tag)?;
+        if tag != 0 {
+            // (as the network does: the squad was told before `Hello`)
+            g.on_squad(id, tag, 3, false);
+        }
+        g.handle(id, C2S::JoinTeam(None));
+        Ok::<u8, String>(id)
+    };
+    // the first of a squad of three: two places kept
+    let a = come(&mut g, 5801, 9).unwrap();
+    assert_eq!(g.held_seats(0), 2);
+    assert!(
+        come(&mut g, 5802, 0).is_err(),
+        "a stranger took a kept place"
+    );
+    // the second takes one of them
+    let b = come(&mut g, 5803, 9).unwrap();
+    assert_eq!(g.held_seats(0), 1);
+    // the battle royale waits for the third...
+    for _ in 0..(20.0 / TICK_DT) as usize {
+        g.tick(TICK_DT);
+    }
+    assert_eq!(g.state, toon_shared::protocol::MatchState::Warmup);
+    // ...but not for ever: the place goes to whoever comes
+    for _ in 0..(11.0 / TICK_DT) as usize {
+        g.tick(TICK_DT);
+    }
+    assert_eq!(g.held_seats(0), 0);
+    let x = come(&mut g, 5804, 0).unwrap();
+    // in the round the squad keeps its empty place (no strangers, they said)
+    for _ in 0..(20.0 / TICK_DT) as usize {
+        g.tick(TICK_DT);
+        if g.br.running {
+            break;
+        }
+    }
+    assert!(g.br.running);
+    let squad = |id: u8| g.p(id).unwrap().squad;
+    assert_eq!(squad(a), squad(b));
+    assert_ne!(squad(x), squad(a));
+}

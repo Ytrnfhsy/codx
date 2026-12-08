@@ -96,8 +96,26 @@ impl Game {
         game: &str,
         lang: Lang,
     ) -> Result<u8, String> {
+        self.connect_squad(addr, name, password, version, game, lang, 0)
+    }
+
+    /// `connect_as` for one of a squad from the main lobby (`tag`, 0 = none): the places
+    /// kept for its rest are theirs to take.
+    #[allow(clippy::too_many_arguments)]
+    pub fn connect_squad(
+        &mut self,
+        addr: SocketAddr,
+        name: &str,
+        password: &str,
+        version: u16,
+        game: &str,
+        lang: Lang,
+        tag: u64,
+    ) -> Result<u8, String> {
         // a refusal is written in the newcomer's language
-        let id = toon_shared::lang::with(lang, || self.admit(addr, name, password, version, game))?;
+        let id = toon_shared::lang::with(lang, || {
+            self.admit(addr, name, password, version, game, tag)
+        })?;
         if let Some(p) = self.pm(id) {
             p.lang = lang;
         }
@@ -149,10 +167,11 @@ impl Game {
         password: &str,
         version: u16,
         game: &str,
+        tag: u64,
     ) -> Result<u8, String> {
         self.entry_checks(addr, password, version, game)?;
         let ip = addr.ip().to_string();
-        if self.humans() >= self.max_players() {
+        if self.humans() + self.held_seats(tag) >= self.max_players() {
             return Err(t("Сервер заповнений", "The server is full").into());
         }
         // make room by removing a bot if needed

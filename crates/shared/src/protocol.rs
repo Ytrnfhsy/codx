@@ -168,6 +168,15 @@ pub enum C2S {
         id: u16,
         action: crate::interact::Action,
     },
+    /// Came with a squad from the main lobby, sent before `Hello` (and again after it):
+    /// its number (the same for all of it), how many are in it, and whether strangers may
+    /// fill its empty places. The server keeps it together (one squad, or one team) and
+    /// holds places for the rest of it a while.
+    Squad {
+        tag: u64,
+        size: u8,
+        fill: bool,
+    },
 }
 
 impl C2S {
