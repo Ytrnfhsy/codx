@@ -21,6 +21,9 @@ const OUTLINE_FADE: (f32, f32) = (170.0, 260.0);
 /// Fog on the small maps.
 pub const ARENA_FOG: (f32, f32) = (55.0, 230.0);
 
+/// The largest piece (m) paint on the ground is drawn in (`boxes_mesh`).
+const DECAL_CELL: f32 = 4.0;
+
 /// Mesh of a set of map boxes (with outlines if `outlines`).
 pub fn boxes_mesh<'a>(
     boxes: impl Iterator<Item = &'a MapBox>,
@@ -50,25 +53,41 @@ pub fn boxes_mesh<'a>(
             decal_layer = (decal_layer + 1) % 4;
             let y = b.max.y + 0.002 + decal_layer as f32 * 0.001;
             let col = crate::mesh::shade(c, Vec3::Y);
-            m.decals.add_quad_ex(
-                [
-                    vec3(b.min.x, y, b.min.z),
-                    vec3(b.min.x, y, b.max.z),
-                    vec3(b.max.x, y, b.max.z),
-                    vec3(b.max.x, y, b.min.z),
-                ],
-                col,
-                Vec3::Y,
-                crate::textures::material_for(b.color),
-            );
             // its layer for the shader (paint higher up lies over paint lower down)
             let layer = 1.0
                 + (b.max.y.max(0.0) * 100.0).round().min(12.0) * 0.5
                 + decal_layer as f32 * 0.12;
-            if let Some(ch) = m.decals.chunks.last_mut() {
-                let n = ch.verts.len();
-                for v in &mut ch.verts[n - 4..] {
-                    v.normal.w = -layer;
+            // in pieces of `DECAL_CELL` at most: the shader draws paint nearer by the
+            // square of the distance at each corner, and in between a big sheet takes the
+            // far corners' (metres) where it should take a near point's (centimetres),
+            // and lies over the sleepers, pads and outlines on it
+            let (nx, nz) = (
+                (size.x / DECAL_CELL).ceil().max(1.0) as usize,
+                (size.z / DECAL_CELL).ceil().max(1.0) as usize,
+            );
+            for i in 0..nx {
+                let x0 = b.min.x + size.x * i as f32 / nx as f32;
+                let x1 = b.min.x + size.x * (i + 1) as f32 / nx as f32;
+                for k in 0..nz {
+                    let z0 = b.min.z + size.z * k as f32 / nz as f32;
+                    let z1 = b.min.z + size.z * (k + 1) as f32 / nz as f32;
+                    m.decals.add_quad_ex(
+                        [
+                            vec3(x0, y, z0),
+                            vec3(x0, y, z1),
+                            vec3(x1, y, z1),
+                            vec3(x1, y, z0),
+                        ],
+                        col,
+                        Vec3::Y,
+                        crate::textures::material_for(b.color),
+                    );
+                    if let Some(ch) = m.decals.chunks.last_mut() {
+                        let n = ch.verts.len();
+                        for v in &mut ch.verts[n - 4..] {
+                            v.normal.w = -layer;
+                        }
+                    }
                 }
             }
             continue;
@@ -950,5 +969,52 @@ impl Level {
             out.push(&t.near.fill);
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use toon_shared::map::Mat;
+
+    /// A sheet of paint over half the yard is drawn in pieces no bigger than
+    /// `DECAL_CELL`, still covering all of it: drawn whole, the shader's pull towards
+    /// the camera (by the distance squared, at each corner) laid it metres over what
+    /// stands on it.
+    #[test]
+    fn big_paint_is_drawn_in_small_pieces() {
+        let b = MapBox {
+            min: vec3(-50.0, 0.0, -40.0),
+            max: vec3(50.0, 0.03, 40.0),
+            color: [196, 168, 116],
+            solid: false,
+            visible: true,
+            mat: Mat::default(),
+            shade: 0,
+        };
+        let m = boxes_mesh([b].iter(), 1, true);
+        let verts: Vec<_> = m
+            .decals
+            .chunks
+            .iter()
+            .flat_map(|c| c.verts.iter())
+            .collect();
+        assert!(!verts.is_empty());
+        let mut area = 0.0;
+        for q in verts.chunks(4) {
+            let (lo, hi) = q.iter().fold(
+                (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+                |(lo, hi), v| (lo.min(v.position), hi.max(v.position)),
+            );
+            let s = hi - lo;
+            assert!(
+                s.x <= DECAL_CELL + 1e-3 && s.z <= DECAL_CELL + 1e-3,
+                "a piece {s}"
+            );
+            area += s.x * s.z;
+            // (each piece keeps the paint's layer for the shader)
+            assert!(q.iter().all(|v| v.normal.w < -0.5));
+        }
+        assert!((area - 100.0 * 80.0).abs() < 1.0, "covers {area} m²");
     }
 }
