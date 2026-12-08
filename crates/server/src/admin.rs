@@ -78,6 +78,7 @@ pub const HELP: &str = "Команди:
   givebomb <id|ім'я> — дати бомбу гравцю (Саботаж)
   give bomb [here|<id|ім'я>] — те саме; here — тому, хто ввів команду в грі
   drop [here|<id|ім'я>]      — скидання припасів приземлиться за 5 м перед гравцем (королівська битва)
+  boom [метри | <x> <z>]     — вибух за N м (типово 8) перед тим, хто ввів команду, або в точці карти (руйнування)
   down <id|ім'я|mate> [here|<id|ім'я>] — збити гравця (бота із загону; mate — першого напарника) і покласти пораненим поруч
   bring <id|ім'я|mate> [метри] — поставити гравця (mate — свого напарника) за N м (типово 3) перед тим, хто ввів команду (мінус — позаду)
   bots passive on|off        — боти ходять, але не стріляють і не кидають гранат
@@ -171,6 +172,40 @@ fn testing(g: &mut Game, caller: Option<u8>, line: &str) -> Option<String> {
             };
             let d = g.br_drop_at(at);
             format!("Скидання #{d} приземляється за 5 м перед гравцем")
+        }
+        "boom" => {
+            let num = |k: usize| {
+                rest.get(k)
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .filter(|v| v.is_finite())
+            };
+            // `boom x z`: on the ground at that point; `boom [m]`: in front of the caller
+            let at = if let (Some(x), Some(z)) = (num(0), num(1)) {
+                let y = g.world.floor_below(glam::vec3(x, 500.0, z), 1000.0);
+                let Some(y) = y else {
+                    return Some("Там немає землі".into());
+                };
+                glam::vec3(x, y, z)
+            } else {
+                let id = match who(g, None) {
+                    Ok(id) => id,
+                    Err(e) => return Some(e),
+                };
+                match ahead(g, id, num(0).unwrap_or(8.0)) {
+                    Some(at) => at,
+                    None => return Some("Гравця не знайдено".into()),
+                }
+            };
+            let at = at + glam::vec3(0.0, 0.5, 0.0);
+            g.explode(
+                at,
+                6.0,
+                0.0,
+                caller,
+                toon_shared::weapons::Cause::World,
+                true,
+            );
+            format!("Вибух: {:.0} {:.0} {:.0}", at.x, at.y, at.z)
         }
         "down" => {
             if g.mode != Mode::Br || !g.br.running {

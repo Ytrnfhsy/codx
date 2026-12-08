@@ -126,6 +126,7 @@ impl Game {
     }
 
     pub fn start_match(&mut self) {
+        self.build_next_aside();
         self.scores = [0, 0];
         self.round = 0;
         self.match_started = true;
@@ -327,14 +328,15 @@ impl Game {
         // (the map put aside is kept whole)
         self.wreck.reset(&mut self.map, &mut self.world);
         if self.map.id != map || self.map.boxes.is_empty() {
-            let built = match self.spare_map.take() {
-                Some(b) if b.0.id == map => b,
-                _ => {
-                    let m = maps::build(map);
-                    let w = World::from_map(&m);
-                    let n = Nav::build(&m, &w);
-                    (m, w, n)
-                }
+            let aside = self
+                .next_built
+                .take()
+                .filter(|b| b.0 == map)
+                .and_then(|b| b.1.join().ok());
+            let built = match (self.spare_map.take(), aside) {
+                (Some(b), _) if b.0.id == map => b,
+                (_, Some(b)) => b,
+                _ => build_map(map),
             };
             let old_map = std::mem::replace(&mut self.map, built.0);
             let old_world = std::mem::replace(&mut self.world, built.1);
@@ -480,6 +482,28 @@ impl Game {
         self.broadcast(S2C::MatchSummary(summary));
     }
 
+    /// Starts building the rotation's next map aside, unless it is this one or the one
+    /// kept from before (built already) or is being built.
+    fn build_next_aside(&mut self) {
+        let (next, _) = self.peek_next();
+        let ready = next == self.map.id
+            || self.spare_map.as_ref().is_some_and(|b| b.0.id == next)
+            || self.next_built.as_ref().is_some_and(|b| b.0 == next);
+        if ready {
+            return;
+        }
+        self.next_built = std::thread::Builder::new()
+            .name("next map".into())
+            .spawn(move || build_map(next))
+            .ok()
+            .map(|h| (next, h));
+    }
+
+    /// The map being built aside, and whether it is done.
+    pub fn next_built(&self) -> Option<(MapId, bool)> {
+        self.next_built.as_ref().map(|b| (b.0, b.1.is_finished()))
+    }
+
     /// The map and mode that come after this match.
     pub fn peek_next(&self) -> (MapId, Mode) {
         let i = (self.rotation_idx + 1) % self.cfg.rotation.len().max(1);
@@ -591,4 +615,12 @@ impl Game {
             _ => (self.state_end - self.time).max(0.0) as f32,
         }
     }
+}
+
+/// A map with its world and the bots' routes.
+fn build_map(map: MapId) -> (Map, World, Nav) {
+    let m = maps::build(map);
+    let w = World::from_map(&m);
+    let n = Nav::build(&m, &w);
+    (m, w, n)
 }
