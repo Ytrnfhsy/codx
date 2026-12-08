@@ -418,6 +418,11 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
 
         // ---- simulate
         game.tick(TICK_DT);
+        // (what the public list is told: once a second is plenty)
+        if game.tick.is_multiple_of((1.0 / TICK_DT).round() as u32) {
+            let info = info_json(&game);
+            *game.status.lock().unwrap_or_else(|e| e.into_inner()) = info;
+        }
 
         // ---- kicks
         for (id, bye) in std::mem::take(&mut game.kicked) {

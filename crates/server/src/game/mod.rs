@@ -245,6 +245,8 @@ pub struct Game {
     pub registry: crate::registry::Registry,
     /// On the public server list (shared with the announcing thread).
     pub public: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// What the public list is told (`info_json`, kept fresh by the network loop).
+    pub status: std::sync::Arc<std::sync::Mutex<serde_json::Value>>,
     /// Players to disconnect (id, reason) — handled by the network layer.
     pub kicked: Vec<(u8, Farewell)>,
     /// (Benchmarks) bots count as players who watch: what they may see and the loot near
@@ -352,6 +354,7 @@ impl Game {
             br_stats,
             registry,
             public: Default::default(),
+            status: Default::default(),
             kicked: Vec::new(),
             everyone_watches: false,
             bots_passive: false,

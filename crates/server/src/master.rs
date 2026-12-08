@@ -1,9 +1,11 @@
 //! The public server list.
 //!
 //! * The master (`toon-server --master`) keeps the list: game servers announce themselves
-//!   to it over HTTP every minute, and it puts one on the list only after asking it over
-//!   UDP itself (so it is a real Toon Warfare server and can be reached from outside).
-//!   A server it has not heard from for three minutes drops off.
+//!   to it over HTTP every 10 seconds (and as soon as their mode, players or match change),
+//!   and it puts one on the list only after asking it over UDP itself (so it is a real Toon
+//!   Warfare server and can be reached from outside; asked again once a minute).
+//!   A server it has not heard from for three minutes drops off. What a server says of
+//!   itself (mode, players, state) lets the master find one for a squad.
 //! * A game server with `"public": true` announces itself to its `master`.
 //! * The game's server browser asks the master for the list and then each server for its
 //!   name, map and players, as it does any other.
@@ -18,8 +20,10 @@ use std::time::{Duration, Instant};
 use tiny_http::{Header, Method, Request, Response, Server};
 use toon_shared::consts::{PROTOCOL_VERSION, QUERY_MAGIC, QUERY_REPLY_MAGIC};
 
-/// How often a game server says it is still there.
-const ANNOUNCE_EVERY: Duration = Duration::from_secs(60);
+/// How often a game server says it is still there (and what it is doing).
+const ANNOUNCE_EVERY: Duration = Duration::from_secs(10);
+/// A listed server is asked over UDP again after this long.
+const CHECK_EVERY: Duration = Duration::from_secs(60);
 /// A server not heard from for this long drops off the list.
 const FORGET_AFTER: Duration = Duration::from_secs(180);
 /// At most this many servers from one address.
@@ -28,6 +32,25 @@ const PER_IP: usize = 8;
 struct Listed {
     last: Instant,
     protocol: u16,
+    /// When it last answered over UDP.
+    checked: Instant,
+    /// What it said of itself (`netserver::info_json`; empty from an older server).
+    info: Value,
+}
+
+impl Listed {
+    fn seen(&self, addr: &SocketAddr) -> crate::party::Seen {
+        let i = &self.info;
+        crate::party::Seen {
+            addr: addr.to_string(),
+            protocol: self.protocol as u64,
+            mode: i["mode_id"].as_str().unwrap_or("").to_string(),
+            players: i["players"].as_u64().unwrap_or(0),
+            max: i["max_players"].as_u64().unwrap_or(0),
+            state: i["state"].as_str().unwrap_or("").to_string(),
+            password: i["password"].as_bool().unwrap_or(false),
+        }
+    }
 }
 
 type List = Arc<Mutex<HashMap<SocketAddr, Listed>>>;
@@ -118,10 +141,17 @@ fn handle(list: &List, parties: &Mutex<crate::party::Parties>, mut req: Request)
             let mut body = String::new();
             let _ = req.as_reader().take(4096).read_to_string(&mut body);
             let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+            let servers: Vec<crate::party::Seen> = {
+                let l = list.lock().unwrap_or_else(|e| e.into_inner());
+                l.iter()
+                    .filter(|(_, s)| s.last.elapsed() < FORGET_AFTER)
+                    .map(|(a, s)| s.seen(a))
+                    .collect()
+            };
             let answer = parties
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .call(ip, &v, &[]);
+                .call(ip, &v, &servers);
             json_resp(req, 200, answer)
         }
         (Method::Post, "/announce") => {
@@ -136,7 +166,22 @@ fn handle(list: &List, parties: &Mutex<crate::party::Parties>, mut req: Request)
             };
             let protocol = v["protocol"].as_u64().unwrap_or(0) as u16;
             let addr = SocketAddr::new(ip, port as u16);
-            {
+            // (only the few fields the list shows, and nothing long)
+            let mut info = json!({});
+            for k in ["name", "map_id", "mode_id", "state"] {
+                if let Some(s) = v["info"][k].as_str() {
+                    info[k] = json!(s.chars().take(64).collect::<String>());
+                }
+            }
+            for k in ["players", "bots", "max_players"] {
+                if let Some(n) = v["info"][k].as_u64() {
+                    info[k] = json!(n.min(255));
+                }
+            }
+            if let Some(b) = v["info"]["password"].as_bool() {
+                info["password"] = json!(b);
+            }
+            let fresh = {
                 let mut l = list.lock().unwrap();
                 l.retain(|_, s| s.last.elapsed() < FORGET_AFTER);
                 let mine = l.keys().filter(|a| a.ip() == ip && **a != addr).count();
@@ -147,22 +192,32 @@ fn handle(list: &List, parties: &Mutex<crate::party::Parties>, mut req: Request)
                         json!({"listed": false, "error": "too many servers from this address"}),
                     );
                 }
-            }
-            // a real server, reachable from outside?
-            if !answers(addr) {
+                l.get(&addr)
+                    .is_some_and(|s| s.protocol == protocol && s.checked.elapsed() < CHECK_EVERY)
+            };
+            // a real server, reachable from outside? (asked again once a minute)
+            if !fresh && !answers(addr) {
                 return json_resp(
                     req,
                     200,
                     json!({"listed": false, "addr": addr.to_string(), "error": "no answer over UDP"}),
                 );
             }
-            list.lock().unwrap().insert(
+            let mut l = list.lock().unwrap();
+            let checked = match l.get(&addr) {
+                Some(s) if fresh => s.checked,
+                _ => Instant::now(),
+            };
+            l.insert(
                 addr,
                 Listed {
                     last: Instant::now(),
                     protocol,
+                    checked,
+                    info,
                 },
             );
+            drop(l);
             json_resp(req, 200, json!({"listed": true, "addr": addr.to_string()}))
         }
         (Method::Get, "/servers") | (Method::Head, "/servers") => {
@@ -170,7 +225,13 @@ fn handle(list: &List, parties: &Mutex<crate::party::Parties>, mut req: Request)
             l.retain(|_, s| s.last.elapsed() < FORGET_AFTER);
             let servers: Vec<Value> = l
                 .iter()
-                .map(|(a, s)| json!({"addr": a.to_string(), "protocol": s.protocol}))
+                .map(|(a, s)| {
+                    // (older games read only the address and the protocol)
+                    let mut v = s.info.clone();
+                    v["addr"] = json!(a.to_string());
+                    v["protocol"] = json!(s.protocol);
+                    v
+                })
                 .collect();
             json_resp(req, 200, json!({ "servers": servers }))
         }
@@ -212,19 +273,37 @@ fn answers(addr: SocketAddr) -> bool {
     false
 }
 
-/// A game server's announcements: every minute while `on`, to `master` ("host:port").
+/// A game server's announcements while `on`, to `master` ("host:port"): every 10 s, and
+/// as soon as what the list shows of it (`status`: mode, players, match) changes.
 /// It says in the console when it gets on the list, and when the master cannot reach it.
-pub fn announcer(master: String, port: u16, on: Arc<AtomicBool>) {
+pub fn announcer(master: String, port: u16, on: Arc<AtomicBool>, status: Arc<Mutex<Value>>) {
     let _ = std::thread::Builder::new()
         .name("announce".into())
         .spawn(move || {
             // (the first time, give the game a moment to answer the master's check)
             std::thread::sleep(Duration::from_secs(2));
             let mut last: Option<bool> = None;
+            // what was said last time, and when
+            let mut said: Option<(Value, Instant)> = None;
             loop {
-                if on.load(Ordering::Relaxed) {
+                let info = status.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                let shown = |i: &Value| {
+                    ["mode_id", "map_id", "players", "max_players", "state", "password"]
+                        .map(|k| i[k].clone())
+                };
+                let due = said.as_ref().is_none_or(|(i, at)| {
+                    at.elapsed() >= ANNOUNCE_EVERY
+                        || (shown(i) != shown(&info) && at.elapsed() >= Duration::from_secs(2))
+                });
+                if !on.load(Ordering::Relaxed) {
+                    last = None;
+                    said = None;
+                } else if due {
+                    said = Some((info.clone(), Instant::now()));
                     let url = format!("{}/announce", base_url(&master));
-                    let body = json!({ "port": port, "protocol": PROTOCOL_VERSION }).to_string();
+                    let body =
+                        json!({ "port": port, "protocol": PROTOCOL_VERSION, "info": info })
+                            .to_string();
                     let result = crate::outbound::agent(Duration::from_secs(10))
                         .post(&url)
                         .set("Content-Type", "application/json")
@@ -249,10 +328,8 @@ pub fn announcer(master: String, port: u16, on: Arc<AtomicBool>) {
                         }
                         last = listed;
                     }
-                } else {
-                    last = None;
                 }
-                std::thread::sleep(ANNOUNCE_EVERY);
+                std::thread::sleep(Duration::from_secs(1));
             }
         });
 }
