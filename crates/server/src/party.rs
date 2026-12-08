@@ -53,8 +53,9 @@ const PINGS_KEPT: usize = 32;
 const FRIENDS_ASKED: usize = 50;
 /// The oldest game the squads here are for: older ones are asked to update.
 pub const OLDEST_PROTOCOL: u64 = 59;
-/// What an older game is told (it shows the first 60 characters, so short, in both).
-pub const UPDATE_THE_GAME: &str = "Онови гру: кнопка «Оновити» вгорі / Update the game";
+/// What an older game is told. Those games cut it at byte 60 with `String::truncate`, which
+/// panics inside a letter (a Cyrillic letter is two bytes), so it must fit in 60 bytes whole.
+pub const UPDATE_THE_GAME: &str = "Онови гру (кнопка «Оновити») / Update";
 
 pub const MODES: [&str; 3] = ["br", "tdm", "sab"];
 
@@ -786,8 +787,8 @@ mod tests {
             assert_eq!(r["error"], UPDATE_THE_GAME);
         }
         assert!(ps.people.is_empty(), "an older game got into the lobby");
-        // (they show 60 characters of it)
-        assert!(UPDATE_THE_GAME.chars().count() <= 60);
+        // (they cut it at byte 60 and would fall over inside a letter: v0.23.2 did)
+        assert!(UPDATE_THE_GAME.len() <= 60);
         assert!(call(&mut ps, &a, "Ann", json!({}))["error"].is_null());
     }
 
