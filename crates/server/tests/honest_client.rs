@@ -43,6 +43,10 @@ struct Run {
     /// The way up held back this long (s) this often (s), then let through at once (as
     /// a wireless link does now and then).
     held_up: (f64, f64),
+    /// How much faster than the real one the game's clock and its running go (a cheat).
+    hurry: f32,
+    /// The game's clock (its stamps).
+    clock: f64,
 }
 
 impl Run {
@@ -101,6 +105,8 @@ impl Run {
             tick_every: TICK_DT as f64,
             stall: (0.0, f64::MAX),
             held_up: (0.0, f64::MAX),
+            hurry: 1.0,
+            clock: 0.0,
         }
     }
 
@@ -114,7 +120,8 @@ impl Run {
             ..Default::default()
         };
         p.life = p.life.wrapping_add(1);
-        p.move_budget = p.move_budget_cap(sprint);
+        p.move_grace = p.move_grace_full(sprint);
+        p.move_over = 0.0;
         self.life = p.life;
         self.body = p.body;
     }
@@ -138,7 +145,8 @@ impl Run {
             }
         }
         let t = self.g.tuning.movement.clone();
-        self.body.step(&self.g.world, inp, &t, dt);
+        self.clock += (dt * self.hurry) as f64;
+        self.body.step(&self.g.world, inp, &t, dt * self.hurry);
         // (the game: no sooner than a 30th of a second after the last one)
         if self.now - self.last_send >= 1.0 / 30.0 {
             self.last_send = self.now;
@@ -172,7 +180,7 @@ impl Run {
                     interp_ms: 100,
                     snap_ack: 0,
                     fixed: self.fixed,
-                    at: self.now,
+                    at: self.clock,
                 },
             ));
         }
@@ -457,4 +465,57 @@ fn one_disagreement_is_one_correction() {
     let rep = r.report("one jump ahead");
     eprintln!("{rep}");
     assert_eq!(r.fixes.iter().sum::<u32>(), 1, "{rep}");
+}
+
+/// Standing still saves no time up: five seconds on the spot, then 6 m at once (less than
+/// a second's sprint, which the old budget kept for anyone who had stood a second) is
+/// put back.
+#[test]
+fn standing_still_saves_no_jump() {
+    let mut r = Run::new(29);
+    let still = MoveInput {
+        want_stance: Stance::Stand,
+        ..Default::default()
+    };
+    while r.now < 5.0 {
+        let dt = r.dt();
+        r.frame(dt, &still);
+    }
+    r.body.pos.x += 6.0;
+    r.body.pos.y =
+        r.g.world
+            .ground(r.body.pos.x, r.body.pos.z)
+            .unwrap_or(r.body.pos.y)
+            + 0.5;
+    while r.now < 7.0 {
+        let dt = r.dt();
+        r.frame(dt, &still);
+    }
+    let rep = r.report("6 m after standing");
+    eprintln!("{rep}");
+    assert_eq!(r.fixes[fix::BUDGET as usize], 1, "{rep}");
+}
+
+/// A client whose clock runs half as fast again (and who runs half as fast again with
+/// it) gets no more than our clock gives: put back, again and again.
+#[test]
+fn a_hurried_clock_gives_no_more_time() {
+    let mut r = Run::new(31);
+    r.hurry = 1.5;
+    let mut yaw = 0.0f32;
+    while r.now < 20.0 {
+        let dt = r.dt();
+        yaw += 0.1 * dt;
+        let inp = MoveInput {
+            forward: 1.0,
+            sprint: true,
+            yaw,
+            want_stance: Stance::Stand,
+            ..Default::default()
+        };
+        r.frame(dt, &inp);
+    }
+    let n = r.fixes[fix::BUDGET as usize];
+    eprintln!("hurried clock: {n} corrections for speed");
+    assert!(n >= 5, "hurried clock: {n} corrections for speed");
 }

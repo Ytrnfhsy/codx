@@ -156,7 +156,8 @@ impl Game {
         p.body.pos = at;
         p.body.vel = vel * 0.5;
         p.body.stance = toon_shared::physics::Stance::Stand;
-        p.move_budget = p.move_budget_cap(sprint);
+        p.move_grace = p.move_grace_full(sprint);
+        p.move_over = 0.0;
         // (what the game sent from its seat meanwhile is from before this)
         p.fix_n = p.fix_n.wrapping_add(1);
         let (life, n) = (p.life, p.fix_n);

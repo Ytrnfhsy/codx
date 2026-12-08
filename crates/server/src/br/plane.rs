@@ -165,7 +165,8 @@ impl Game {
         p.life = p.life.wrapping_add(1);
         p.protected_until = 0.0;
         p.history.clear();
-        p.move_budget = p.move_budget_cap(self.tuning.max_sprint_speed());
+        p.move_grace = p.move_grace_full(self.tuning.max_sprint_speed());
+        p.move_over = 0.0;
         p.last_damage = -100.0;
         p.progress = 0.0;
         let life = p.life;

@@ -6,13 +6,10 @@ impl Game {
     // ---------------------------------------------------------------- tick
 
     /// The server fell behind by `late` seconds (its loop, not the game's clock): the
-    /// players' movement budgets get that time too, over their top for once, as what
-    /// they sent meanwhile comes in at once.
+    /// clients' clocks went on meanwhile, and what they sent comes in at once.
     pub fn catch_up(&mut self, late: f32) {
-        let sprint = self.tuning.max_sprint_speed();
         for p in self.players.iter_mut().flatten() {
-            let more = p.move_speed(sprint) * late;
-            p.move_budget = (p.move_budget + more).min(p.move_budget_cap(sprint) + more);
+            p.move_ahead = (p.move_ahead - late).max(-MOVE_BEHIND_MAX);
         }
     }
 
@@ -59,8 +56,7 @@ impl Game {
         let br_round = self.br.running;
         let br_warmup = self.br_warmup();
         for p in self.players.iter_mut().flatten() {
-            p.move_budget =
-                (p.move_budget + p.move_speed(sprint) * dt).min(p.move_budget_cap(sprint));
+            p.move_grace = (p.move_grace - p.move_speed(sprint) * dt).max(0.0);
             p.chat_budget = (p.chat_budget + dt * CHAT_PER_SEC).min(CHAT_BUDGET_MAX);
             p.item_budget = (p.item_budget + dt * ITEM_PER_SEC).min(ITEM_BUDGET_MAX);
             p.use_budget = (p.use_budget + dt * USE_PER_SEC).min(USE_BUDGET_MAX);

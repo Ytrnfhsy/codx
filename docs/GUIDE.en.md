@@ -861,8 +861,10 @@ ping), jitter (how unevenly snapshots come) and how far behind other players are
 something is past its mark (a ping over 150 ms, over 3% lost either way, or jitter over 30 ms),
 a red "Bad network" sign at the top says what is worst.
 
-**Position corrections.** The server checks you could have got where you say (the speed over the
-last second, walls, a jump's height, the parachute) and puts you back if not; the view glides to
+**Position corrections.** The server checks you could have got where you say (walls, a jump's height,
+the parachute, and speed: no further than the fastest run goes in the time between your inputs
+by the game's clock, a clock that may not run faster than the server's; standing still saves up
+nothing for a dash) and puts you back if not; the view glides to
 the corrected place in a tenth of a second. If it happened, a line under the network figures in
 Tab says "The server put you back: N times (why) · at most X m". An honest game is not put back,
 even after the network or the server stalling for up to a second. The admin sees each correction

@@ -20,6 +20,8 @@ impl Game {
         // in a car the car moves you: only where you look counts
         let seated = !self.cars.is_empty() && self.seat_of(id).is_some();
         let world = &self.world;
+        let now = self.time;
+        let sprint = self.tuning.max_sprint_speed();
         let Some(p) = self.players[id as usize].as_mut() else {
             return;
         };
@@ -36,6 +38,8 @@ impl Game {
         if inp.pitch.is_finite() {
             p.pitch = inp.pitch.clamp(-1.55, 1.55);
         }
+        // (every input, whatever it is from: the time between them)
+        let time = p.move_time(inp.at, now);
         if !p.alive || inp.life != p.life {
             return;
         }
@@ -72,11 +76,16 @@ impl Game {
         let dh = vec3(new.x - old.x, 0.0, new.z - old.z).length();
         let dy = (new.y - old.y).abs();
         let skydiving = p.body.chute != toon_shared::physics::Chute::None;
+        // as far as the fastest goes in the time since the last input; what goes further
+        // comes out of a quarter of a metre (paid back by going slower) and where the
+        // server put them
+        let by_time = p.move_speed(sprint) * time;
+        let allowed = by_time + p.move_grace + (MOVE_OVER_MAX - p.move_over).max(0.0);
         // (why it is refused, if it is: `fix::*`)
         let mut why = None;
         if frozen && dh > 0.05 {
             why = Some(fix::FROZEN);
-        } else if dh > p.move_budget + 0.25 {
+        } else if dh > allowed {
             why = Some(fix::BUDGET);
         } else if skydiving && dy > 8.0 {
             why = Some(fix::CHUTE);
@@ -124,7 +133,7 @@ impl Game {
                     off,
                     fix::name(why),
                     dh,
-                    p.move_budget + 0.25,
+                    allowed,
                     new.y - old.y,
                     stance,
                     if skydiving { ", parachute" } else { "" }
@@ -133,7 +142,10 @@ impl Game {
             self.outbox
                 .push((Dest::One(id), S2C::Correction { pos, life, why, n }, true));
         } else {
-            p.move_budget = (p.move_budget - dh).max(0.0);
+            let over = dh - by_time;
+            let from_grace = over.clamp(0.0, p.move_grace);
+            p.move_grace -= from_grace;
+            p.move_over = (p.move_over + over - from_grace).max(0.0);
             p.moved += dh;
             p.body.pos = new;
             // (the client's word for its speed: finite and no faster than anything moves

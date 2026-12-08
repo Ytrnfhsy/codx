@@ -102,7 +102,18 @@ pub struct Player {
     /// The newest snapshot the client says it has put together (its tick; 0: none): the
     /// next ones are told against it if the connection still keeps it (`delta::Sender`).
     pub snap_ack: u32,
-    pub move_budget: f32,
+    /// What may be moved besides the time between inputs (m): where the server put
+    /// them, the client may not be yet (`MOVE_GRACE_SECS`; going over a second).
+    pub move_grace: f32,
+    /// The client's clock on its last input (`InputState::at`; `None`: none yet on this
+    /// connection) and ours then.
+    pub move_at: Option<(f64, f64)>,
+    /// How far the client's stamps have run ahead of our clock (s, `MOVE_AHEAD_MAX` at
+    /// most; behind by `MOVE_BEHIND_MAX` at most).
+    pub move_ahead: f32,
+    /// How far they have gone beyond the time between inputs, not yet paid back (m,
+    /// `MOVE_OVER_MAX` at most).
+    pub move_over: f32,
     /// Corrections sent to this player, by why (`fix::*`).
     pub fixes: [u32; fix::COUNT],
     /// The last correction's number (`S2C::Correction::n`): until the client says it
@@ -251,6 +262,8 @@ impl Player {
         self.interp = fresh.interp;
         self.up_loss = fresh.up_loss;
         self.clock_off = fresh.clock_off;
+        self.move_at = fresh.move_at;
+        self.move_ahead = fresh.move_ahead;
         self.missed = fresh.missed;
         self.lying = fresh.lying;
         self.rcon = fresh.rcon;
@@ -344,7 +357,10 @@ impl Player {
             br_out_at: 0.0,
             last_seq: 0,
             snap_ack: 0,
-            move_budget: 2.0,
+            move_grace: 2.0,
+            move_at: None,
+            move_ahead: 0.0,
+            move_over: 0.0,
             fixes: Default::default(),
             moved: 0.0,
             fix_n: 0,
@@ -467,9 +483,27 @@ impl Player {
         }
     }
 
-    /// The movement budget's top for now (m).
-    pub fn move_budget_cap(&self, sprint: f32) -> f32 {
-        self.move_speed(sprint) * MOVE_BUDGET_SECS
+    /// What may be moved where the server put a player (m, `move_grace`).
+    pub fn move_grace_full(&self, sprint: f32) -> f32 {
+        self.move_speed(sprint) * MOVE_GRACE_SECS
+    }
+
+    /// An input stamped `at` on the client's clock came at `now` on ours: the time it
+    /// may have moved for since the last one (s). The client's clock gives it, as long as
+    /// its stamps keep with ours.
+    pub fn move_time(&mut self, at: f64, now: f64) -> f32 {
+        if !at.is_finite() {
+            return 0.0;
+        }
+        let Some((last_at, last_now)) = self.move_at.replace((at, now)) else {
+            return 0.0;
+        };
+        let theirs = ((at - last_at) as f32).clamp(0.0, MOVE_GAP_MAX);
+        let ours = (now - last_now).max(0.0) as f32;
+        let ahead = (self.move_ahead - ours).max(-MOVE_BEHIND_MAX) + theirs;
+        let over = (ahead - MOVE_AHEAD_MAX).max(0.0);
+        self.move_ahead = ahead - over;
+        theirs - over
     }
 
     /// What this player's records are kept under: the installation's number, or the name

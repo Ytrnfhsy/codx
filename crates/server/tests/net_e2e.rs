@@ -196,7 +196,7 @@ fn join_move_and_shoot_over_udp() {
                 interp_ms: 100,
                 snap_ack: snaps.ack(),
                 fixed,
-                at: f64::NAN,
+                at: t0.elapsed().as_secs_f64(),
             }));
             if can_move && !walking && !fired {
                 let eye = body.pos + glam::vec3(0.0, STAND_EYE, 0.0);
