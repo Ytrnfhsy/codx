@@ -1,6 +1,7 @@
 //! Players coming and going: names, admission, the welcome, leaving.
 
 use super::*;
+use toon_shared::protocol::fix;
 
 impl Game {
     /// Who a real player is, from what their client gave: records are kept under the
@@ -361,6 +362,25 @@ impl Game {
         }
         if !p.is_bot() {
             self.registry.leave(&p.stats_key());
+            // (how their movement went: what an admin looks at after «it jerks»)
+            let fixes: u32 = p.fixes.iter().sum();
+            eprintln!(
+                "[move] {}: moved {:.0} m, put back {fixes} times{}",
+                p.name,
+                p.moved,
+                if fixes > 0 {
+                    let by: Vec<String> = p
+                        .fixes
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, n)| **n > 0)
+                        .map(|(w, n)| format!("{} {n}", fix::name(w as u8)))
+                        .collect();
+                    format!(" ({})", by.join(", "))
+                } else {
+                    String::new()
+                }
+            );
             let text = match reason {
                 Some(r) => format!("{} покинув гру ({r})", p.name),
                 None => format!("{} покинув гру", p.name),

@@ -189,7 +189,7 @@ impl Game {
                 self.alive = true;
                 self.weapon = loadout.primary;
             }
-            S2C::Correction { pos, life } => {
+            S2C::Correction { pos, life, .. } => {
                 if life == self.life {
                     self.corrections += 1;
                     self.body.pos = Vec3::from_array(pos);

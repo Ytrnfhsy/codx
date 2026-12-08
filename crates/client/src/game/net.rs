@@ -267,10 +267,17 @@ impl GameClient {
                     }
                 }
             }
-            S2C::Correction { pos, life } => {
-                self.netstat.corrections += 1;
+            S2C::Correction { pos, life, why } => {
                 if life == self.life {
                     let new = Vec3::from_array(pos);
+                    if why != fix::PLACED {
+                        let off = (self.body.pos - new).length();
+                        let n = &mut self.netstat;
+                        n.corrections += 1;
+                        n.fixes[(why as usize).min(n.fixes.len() - 1)] += 1;
+                        n.fix_metres += off;
+                        n.fix_most = n.fix_most.max(off);
+                    }
                     // small corrections glide instead of teleporting the view
                     let err = self.body.pos - new;
                     if err.length() < 2.0 {

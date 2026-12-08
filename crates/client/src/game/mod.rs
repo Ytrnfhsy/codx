@@ -265,8 +265,12 @@ pub struct NetStat {
     /// last snapshot left them (nothing newer to move them towards yet).
     pub frames: u64,
     pub starved: u64,
-    /// Our position put back by the server.
+    /// Our position put back by the server, by why (`fix::*`), and how far (m): all of
+    /// them, and the biggest.
     pub corrections: u64,
+    pub fixes: [u64; fix::COUNT],
+    pub fix_metres: f32,
+    pub fix_most: f32,
     /// Snapshots that came after a newer one (dropped), and the shot effects in them not
     /// seen before (shown all the same).
     pub stale: u64,
@@ -291,6 +295,22 @@ pub struct NetStat {
 }
 
 impl NetStat {
+    /// The corrections by why, those that came up: "speed 3, wall 1".
+    pub fn fixes_by_why(&self) -> String {
+        let v: Vec<String> = self
+            .fixes
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| **n > 0)
+            .map(|(why, n)| format!("{} {n}", fix::name(why as u8)))
+            .collect();
+        if v.is_empty() {
+            "-".into()
+        } else {
+            v.join(", ")
+        }
+    }
+
     /// The report's lines on what came through and how.
     pub fn lines(&self) -> Vec<String> {
         let mut g = self.gaps.clone();
@@ -320,7 +340,13 @@ impl NetStat {
                 "snapshot deltas told against one we did not have (dropped): {}",
                 self.unbuilt
             ),
-            format!("our position put back by the server: {} times", self.corrections),
+            format!(
+                "our position put back by the server: {} times ({}), {:.1} m in all, the biggest {:.2} m",
+                self.corrections,
+                self.fixes_by_why(),
+                self.fix_metres,
+                self.fix_most
+            ),
             {
                 let mut v = self.interp.clone();
                 v.sort_by(f32::total_cmp);

@@ -163,6 +163,7 @@ impl Game {
             S2C::Correction {
                 pos: at.to_array(),
                 life,
+                why: toon_shared::protocol::fix::PLACED,
             },
         );
     }

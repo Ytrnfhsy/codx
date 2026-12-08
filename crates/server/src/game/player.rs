@@ -103,6 +103,10 @@ pub struct Player {
     /// next ones are told against it if the connection still keeps it (`delta::Sender`).
     pub snap_ack: u32,
     pub move_budget: f32,
+    /// Corrections sent to this player, by why (`fix::*`).
+    pub fixes: [u32; fix::COUNT],
+    /// How far they have moved, all lives (m).
+    pub moved: f32,
     pub history: VecDeque<HistEntry>,
     pub rcon: bool,
     pub rcon_fails: u32,
@@ -337,6 +341,8 @@ impl Player {
             last_seq: 0,
             snap_ack: 0,
             move_budget: 2.0,
+            fixes: Default::default(),
+            moved: 0.0,
             history: VecDeque::new(),
             rcon: false,
             rcon_fails: 0,
