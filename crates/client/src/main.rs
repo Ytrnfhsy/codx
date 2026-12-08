@@ -373,12 +373,21 @@ async fn amain(args: Args) {
                 _ => false,
             };
             if in_killcam || clock::now() - start > args.shot_after as f64 {
-                get_screen_data().export_png(path);
-                println!("screenshot saved: {path}");
-                if let Screen::Game(g) = &mut screen {
-                    g.disconnect();
+                let file = if args.shot_frames > 1 {
+                    let (stem, ext) = path.rsplit_once('.').unwrap_or((path.as_str(), "png"));
+                    format!("{stem}_{}.{ext}", args.shots_taken)
+                } else {
+                    path.clone()
+                };
+                get_screen_data().export_png(&file);
+                println!("screenshot saved: {file}");
+                args.shots_taken += 1;
+                if args.shots_taken >= args.shot_frames {
+                    if let Screen::Game(g) = &mut screen {
+                        g.disconnect();
+                    }
+                    break;
                 }
-                break;
             }
         }
 
