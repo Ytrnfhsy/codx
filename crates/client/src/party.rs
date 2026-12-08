@@ -86,6 +86,7 @@ impl PartyClient {
                         body["name"] = json!(m.name);
                         body["skin"] = json!(m.skin);
                         body["busy"] = json!(m.busy);
+                        body["protocol"] = json!(toon_shared::consts::PROTOCOL_VERSION);
                     }
                     let answer = toon_server::party::call_master(&master, &body);
                     let mut v = v2.lock().unwrap_or_else(|e| e.into_inner());

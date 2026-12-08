@@ -48,6 +48,7 @@ fn party(master: &str, token: &str, name: &str, op: Value) -> Value {
     let mut v = op;
     v["token"] = json!(token);
     v["name"] = json!(name);
+    v["protocol"] = json!(toon_shared::consts::PROTOCOL_VERSION);
     call_master(master, &v).expect("the master answers")
 }
 
