@@ -107,8 +107,14 @@ fn a_team_player_who_drops_is_off_the_field_and_comes_back_with_the_score() {
     let p = g.p(me).unwrap();
     assert!(p.away_until.is_none());
     assert_eq!((p.team, p.kills, p.score), (Team::Allies, 5, 500));
-    run(&mut g, 5.0);
-    assert!(g.p(me).unwrap().alive, "spawns again as usual");
+    // (alive at some point: a bot may well shoot them again within the 5 s)
+    let mut spawned = false;
+    for _ in 0..(5.0 / TICK_DT) as usize {
+        g.tick(TICK_DT);
+        g.outbox.clear();
+        spawned |= g.p(me).unwrap().alive;
+    }
+    assert!(spawned, "spawns again as usual");
 }
 
 #[test]
