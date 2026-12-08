@@ -105,6 +105,9 @@ pub struct Player {
     pub move_budget: f32,
     /// Corrections sent to this player, by why (`fix::*`).
     pub fixes: [u32; fix::COUNT],
+    /// The last correction's number (`S2C::Correction::n`): until the client says it
+    /// has it, its positions are from before it.
+    pub fix_n: u16,
     /// How far they have moved, all lives (m).
     pub moved: f32,
     pub history: VecDeque<HistEntry>,
@@ -243,6 +246,7 @@ impl Player {
         let fresh = Player::new(self.id, String::new(), Some(addr), 0.0);
         self.addr = Some(addr);
         self.last_seq = fresh.last_seq;
+        self.fix_n = fresh.fix_n;
         self.ping = fresh.ping;
         self.interp = fresh.interp;
         self.up_loss = fresh.up_loss;
@@ -343,6 +347,7 @@ impl Player {
             move_budget: 2.0,
             fixes: Default::default(),
             moved: 0.0,
+            fix_n: 0,
             history: VecDeque::new(),
             rcon: false,
             rcon_fails: 0,
@@ -452,6 +457,21 @@ impl Player {
 }
 
 impl Player {
+    /// The fastest this player may move now (m/s): a gliding parachute outruns any
+    /// sprint; `sprint` is the tuning's fastest sprint.
+    pub fn move_speed(&self, sprint: f32) -> f32 {
+        if self.body.chute != toon_shared::physics::Chute::None {
+            toon_shared::physics::FREEFALL_GLIDE * 1.3
+        } else {
+            sprint * 1.2
+        }
+    }
+
+    /// The movement budget's top for now (m).
+    pub fn move_budget_cap(&self, sprint: f32) -> f32 {
+        self.move_speed(sprint) * MOVE_BUDGET_SECS
+    }
+
     /// What this player's records are kept under: the installation's number, or the name
     /// for those without one.
     pub fn stats_key(&self) -> String {

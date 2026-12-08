@@ -78,6 +78,7 @@ fn random_msg(rng: &mut Rng, life: u16, seq: &mut u32) -> C2S {
                 slot: rng.below(256) as u8,
                 interp_ms: rng.below(65536) as u16,
                 snap_ack: rng.below(u32::MAX as usize) as u32,
+                fixed: rng.below(3) as u16,
                 at: wild_f64(rng),
             })
         }

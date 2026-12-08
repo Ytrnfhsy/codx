@@ -187,6 +187,7 @@ fn duel(net: Net, interp: f64, back: f64, seed: u64, cap: f32) -> Duel {
                     slot: 0,
                     interp_ms: (interp * 1000.0) as u16,
                     snap_ack: 0,
+                    fixed: 0,
                     at: clock(c),
                 }));
                 // one datagram: what is due again, what is new; lost or not as a whole

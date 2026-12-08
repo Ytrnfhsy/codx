@@ -270,6 +270,7 @@ fn coming_back_starts_the_connection_again() {
             slot: 0,
             interp_ms: 100,
             snap_ack: 0,
+            fixed: 0,
             at,
         })
     };

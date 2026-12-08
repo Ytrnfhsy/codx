@@ -358,6 +358,9 @@ pub struct InputState {
     /// The newest snapshot the client has put together (its tick; 0: none): the next
     /// ones are told against it (`delta`).
     pub snap_ack: u32,
+    /// The last correction taken (`S2C::Correction::n`): positions sent before it are
+    /// from where the client no longer is, and are not judged.
+    pub fixed: u16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -847,6 +850,8 @@ pub enum S2C {
         life: u16,
         /// Why (`fix::*`).
         why: u8,
+        /// Its number (the client says it back in `InputState::fixed`).
+        n: u16,
     },
     Kill {
         killer: Option<u8>,

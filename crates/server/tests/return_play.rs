@@ -38,6 +38,8 @@ struct Game {
     t0: Instant,
     shift: f64,
     seq: u32,
+    /// The last correction's number.
+    fixed: u16,
     rcon_seq: u32,
     id: Option<u8>,
     nonce: u64,
@@ -83,6 +85,7 @@ impl Game {
             shift,
             seq: 0,
             rcon_seq: 0,
+            fixed: 0,
             id: None,
             nonce: 0,
             life: 0,
@@ -189,7 +192,8 @@ impl Game {
                 self.alive = true;
                 self.weapon = loadout.primary;
             }
-            S2C::Correction { pos, life, .. } => {
+            S2C::Correction { pos, life, n, .. } => {
+                self.fixed = n;
                 if life == self.life {
                     self.corrections += 1;
                     self.body.pos = Vec3::from_array(pos);
@@ -290,6 +294,7 @@ impl Game {
                 // (how far behind it shows the others: since the newest snapshot came)
                 interp_ms: self.snap_at.elapsed().as_millis().min(1000) as u16,
                 snap_ack: self.snaps.ack(),
+                fixed: self.fixed,
                 at: self.clock(),
             });
             self.chan.send_unreliable(&input);

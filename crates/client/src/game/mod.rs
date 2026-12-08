@@ -522,6 +522,8 @@ pub struct GameClient {
     protection_dropped: bool,
     /// Camera-only offset that eases out stair steps, stance changes and server corrections.
     cam_smooth: Vec3,
+    /// The last correction's number, said back to the server with each input.
+    pub fixed: u16,
     pub last_fire: f64,
     pub stamina: f32,
     /// Ran out of breath: no sprinting until some stamina is back (or Shift is let go),
@@ -903,6 +905,7 @@ impl GameClient {
             switch_dur: 0.5,
             protection_dropped: false,
             cam_smooth: Vec3::ZERO,
+            fixed: 0,
             last_fire: -10.0,
             stamina: Tuning::default().movement.sprint_time,
             winded: false,

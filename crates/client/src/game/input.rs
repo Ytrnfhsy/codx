@@ -1198,6 +1198,7 @@ impl GameClient {
                 interp_ms: (self.interp * 1000.0).round() as u16,
                 snap_ack: self.snaps.ack(),
                 at: crate::clock::now(),
+                fixed: self.fixed,
             }));
             self.net.flush();
         }

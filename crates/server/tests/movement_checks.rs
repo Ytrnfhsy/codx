@@ -60,6 +60,7 @@ fn send(g: &mut Game, me: u8, seq: &mut u32, pos: Vec3, on_ground: bool) {
             slot: 0,
             interp_ms: 100,
             snap_ack: 0,
+            fixed: g.p(me).unwrap().fix_n,
             at: f64::NAN,
         }),
     );
@@ -237,6 +238,7 @@ fn a_kick_off_a_wall_breaks_the_fall() {
                     slot: 0,
                     interp_ms: 100,
                     snap_ack: 0,
+                    fixed: g.p(me).unwrap().fix_n,
                     at: f64::NAN,
                 }),
             );

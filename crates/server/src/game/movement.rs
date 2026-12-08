@@ -39,6 +39,11 @@ impl Game {
         if !p.alive || inp.life != p.life {
             return;
         }
+        // sent before the game took our last correction: from where it no longer is (one
+        // correction, not one for each input already on its way)
+        if inp.fixed != p.fix_n {
+            return;
+        }
         if p.fall_life != p.life {
             // a new life starts on its feet, wherever it is
             p.fall_life = p.life;
@@ -102,7 +107,8 @@ impl Game {
             }
         }
         if let Some(why) = why {
-            let life = p.life;
+            p.fix_n = p.fix_n.wrapping_add(1);
+            let (life, n) = (p.life, p.fix_n);
             let pos = p.body.pos.to_array();
             let off = (new - old).length();
             p.fixes[why as usize] += 1;
@@ -125,7 +131,7 @@ impl Game {
                 );
             }
             self.outbox
-                .push((Dest::One(id), S2C::Correction { pos, life, why }, true));
+                .push((Dest::One(id), S2C::Correction { pos, life, why, n }, true));
         } else {
             p.move_budget = (p.move_budget - dh).max(0.0);
             p.moved += dh;

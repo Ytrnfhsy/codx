@@ -115,6 +115,7 @@ fn land_after(uptime: f64) {
                     slot: 0,
                     interp_ms: 100,
                     snap_ack: 0,
+                    fixed: g.p(id).unwrap().fix_n,
                     at: f64::NAN,
                 }),
             );

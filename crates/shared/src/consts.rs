@@ -87,8 +87,10 @@ pub const SAB_EXPLOSION_RADIUS: f32 = 12.0;
 
 /// What a client may do over time, each a budget that refills (the server's checks on
 /// what clients say and ask for):
-/// how far a player may move ahead of the server's clock (m)…
-pub const MOVE_BUDGET_MAX: f32 = 3.0;
+/// how far a player may move ahead of the server's clock: this many seconds at their
+/// fastest (a second covers a hiccup of the server or the network: what comes after it
+/// in one go is honest running, not a jump)…
+pub const MOVE_BUDGET_SECS: f32 = 1.0;
 /// …chat lines (at most this many at once, refilling this many a second)…
 pub const CHAT_BUDGET_MAX: f32 = 5.0;
 pub const CHAT_PER_SEC: f32 = 0.5;

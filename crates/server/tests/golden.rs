@@ -169,6 +169,7 @@ impl Human {
                 slot: 0,
                 interp_ms: 100,
                 snap_ack: 0,
+                fixed: g.p(self.id).map_or(0, |p| p.fix_n),
                 at: f64::NAN,
             }),
         );

@@ -205,9 +205,18 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
     let mut next_net_report = 30.0;
     // players taken over by a new connection with their secret
     let mut taken_over: Vec<(u8, SocketAddr)> = Vec::new();
+    let mut last_pass = 0.0;
 
     while !stop.load(Ordering::Relaxed) {
         let now = start.elapsed().as_secs_f64();
+        // a pass later than its tick (a slow tick, the machine busy elsewhere): the
+        // players ran on meanwhile, their budgets too, before what they sent is judged
+        let late = (now - last_pass) as f32 - TICK_DT;
+        last_pass = now;
+        if late > 0.005 {
+            prof::time("late passes (ms)", late as f64 * 1000.0);
+            game.catch_up(late);
+        }
 
         // ---- receive
         let receive = prof::scope("net: receive");
