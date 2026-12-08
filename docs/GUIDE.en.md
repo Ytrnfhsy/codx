@@ -213,19 +213,39 @@ installs updates by itself (see [Updates](#updates)). Builds of a release tag ar
 ### Playing
 
 * **The main lobby**: the game starts in the lobby. At the top the mode (battle royale, team
-  deathmatch, sabotage), in the middle your character on a podium (drag it round, the wheel
-  brings it closer), on the right your name, character, "Servers by hand", "Host a server",
-  settings. On the left the **squad**: everybody in the lobby just now (through the public
-  list), with "Invite"; point at a name to see its tag (`Oleh #a3f9`; namesakes show theirs
-  anyway), the same for an installation of the game: yours is on the right, tell it to your friends so they do not mix you up with a
-  namesake; the invited player sees "Invitations" and presses ✓. Up to 4 in a squad,
-  the leader (★) picks the mode, the others press "READY". The leader's **"PLAY"**: the game
-  finds a server with that mode, room for the whole squad, no password and the same version:
-  the closest, rather one with people on it (in the battle royale one still warming up, not in
-  the middle of a match); the squad follows the leader by itself and ends up together on the
-  server (one squad, in the team modes one team), ready for the match. No such server: "Play
-  with bots on a server of your own". "Disconnect" in the game leads back to the main lobby, the
-  squad stays.
+  deathmatch, sabotage), in the middle your character and squad on podiums (drag it round, the
+  wheel brings it closer), on the right your name, character, "Servers by hand", "Host a
+  server", settings. On the left the **squad** (up to 4; it works through the public list):
+  * who is in it: ★ the leader, "ready / not ready", "in a match", "no connection" (the game
+    closed or the internet went: in 8 s the lead passes to the next one, in 2 minutes they drop
+    out of the squad; back sooner, they are still in it) and their ping to the closest server;
+  * the leader has ★ (make leader) and ✕ (put out of the squad) next to each; "+" adds a friend;
+  * the **squad code** (`ABC-123`): tell it to a friend, they type it into "A friend's code" and
+    press "Join" (no more than 5 tries a minute, so it cannot be guessed);
+  * **"Fill with strangers"** (the leader decides): on, other players take the squad's empty
+    places on the server; off, a **closed squad** plays with as many as it has;
+  * the **"Friends"** tab (kept on this computer: who is in the lobby, in a match, offline) and
+    **"In the lobby"** (everybody in the lobby now), with "Invite". Only somebody in the lobby
+    can be asked; whoever went into a match before answering sees it when back. Invitations show
+    as a bar at the top of any page of the menu: "Accept" / "No", for 60 s.
+
+  Point at a name to see its tag (`Oleh #a3f9`; namesakes show theirs anyway), the same for an
+  installation of the game: yours is on the right. The leader picks the mode, the others press
+  **"READY"**. The leader's **"PLAY"**: the list looks for a server for the whole squad: that
+  mode, the same version, no password, room for all, in the battle royale one still warming up;
+  of several, the one whose worst ping in the squad is lowest, rather one with people on it.
+  While it looks, everybody in the squad sees "Searching… 0:23": the leader can "Cancel", the
+  others "Leave the squad". Somebody not ready yet: the search waits up to 30 s. A server found:
+  the squad goes there by itself and ends up together (one squad, in the team modes one team);
+  the server keeps places for those on their way for 30 s. Nothing in 30 s: "No server with
+  room" and "Play with bots on a server of your own".
+* **In a match**: `Esc`, "Leave the match" leads back to the lobby, the squad stays. Out of a
+  battle royale or the round over: `Enter` or "Play again" (the squad looks for a new match at
+  once) or "To the lobby".
+* Without the public list (none set, or down) "PLAY" asks the known servers itself and picks
+  the closest; there is no squad then.
+* An older version of the game sees "Update the game" from a newer list or server: the Update
+  button in the menu.
 * **Join by hand**: "Servers by hand", then enter a name and the server's address (`IP:port`, the default
   port is `27015`, a domain name works too) → "Connect". "Find servers" lists your favourites,
   the public server list, the local network and recent servers.
@@ -867,7 +887,10 @@ In the game, "Find servers" shows, besides favourites, recent servers and the lo
   itself (`party_token` in the settings; game servers never see it); everything done with a
   squad takes it. A squad's code (6 characters, `XXX-XXX`) lets anybody in while there is room;
   no more than 5 tries at a code a minute from a player and 10 from one IP, invitations no more
-  often than every 2 s and 20 a minute.
+  often than every 2 s and 20 a minute. Nobody in a match is sent an invitation; one sent
+  before waits until they are back. Friends are kept in the game only (up to 50): the list just
+  says where they are. The game always says its protocol version; an older one is told "Update
+  the game".
 * **For a server's owner.** On its first start in a console the server asks "Add to the list?
   [Y/n]" and keeps the answer in `server.json` (`"public": true/false`). Started as a service
   (no console) it asks nothing and stays off the list until you set `"public": true`, start it
