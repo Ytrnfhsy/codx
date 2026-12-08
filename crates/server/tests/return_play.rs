@@ -67,6 +67,9 @@ struct Game {
     fired_by: HashMap<u8, u32>,
     /// Bots brought so far (each to another spot).
     brought: usize,
+    /// What happened lately (the server's answers to commands, the match's state), told
+    /// when something fails.
+    log: std::collections::VecDeque<String>,
 }
 
 impl Game {
@@ -105,6 +108,7 @@ impl Game {
             snaps: Default::default(),
             fired_by: HashMap::new(),
             brought: 0,
+            log: Default::default(),
         };
         g.sock
             .set_read_timeout(Some(Duration::from_millis(2)))
@@ -198,6 +202,9 @@ impl Game {
                         self.snap_at = Instant::now();
                     }
                     self.tick = s.tick;
+                    if s.state != self.state {
+                        self.note(format!("state: {:?} -> {:?}", self.state, s.state));
+                    }
                     self.state = s.state;
                     if s.me.alive && self.alive && s.me.hp < self.hp {
                         self.hurt += self.hp - s.me.hp;
@@ -223,6 +230,16 @@ impl Game {
                 }
             }
             S2C::Scoreboard(rows) => self.rows = rows,
+            S2C::RconReply(r) => self.note(format!("rcon: {r}")),
+            S2C::Kill {
+                victim_name,
+                killer_name,
+                cause,
+                ..
+            } => self.note(format!(
+                "kill: {killer_name} [{}] {victim_name}",
+                cause.name()
+            )),
             S2C::HitConfirm { .. } => self.hits += 1,
             S2C::InteractResult { id, refused, .. } => self.results.push((id, refused)),
             S2C::Reject(r) => panic!("turned away: {r}"),
@@ -363,39 +380,99 @@ impl Game {
         true
     }
 
-    /// An enemy bot on its feet (another team; in a battle royale another squad), other
-    /// than `but`.
-    fn a_bot(&self, but: Option<u8>) -> Option<u8> {
-        let me = self.rows.iter().find(|r| Some(r.id) == self.id)?;
+    fn note(&mut self, line: String) {
+        self.log.push_back(line);
+        while self.log.len() > 60 {
+            self.log.pop_front();
+        }
+    }
+
+    /// An enemy bot still in the game, other than `but`: in a team mode on its feet on
+    /// another team; in a battle royale in the round (landed, or still on the plane:
+    /// `bring` makes it jump) and in another squad. Or why there is none.
+    fn a_bot(&self, but: Option<u8>) -> Result<u8, String> {
+        let me = self
+            .rows
+            .iter()
+            .find(|r| Some(r.id) == self.id)
+            .ok_or("we are not on the scoreboard (yet)")?;
+        let bots: Vec<&ScoreRow> = self.rows.iter().filter(|r| r.bot).collect();
+        if bots.is_empty() {
+            return Err("no bots on the server".into());
+        }
+        let enemy = |r: &&&ScoreRow| {
+            if self.mode == Mode::Br {
+                me.squad == 0 || r.squad != me.squad
+            } else {
+                r.team != me.team
+            }
+        };
+        let in_game = |r: &&&ScoreRow| {
+            if self.mode == Mode::Br {
+                r.place == 0
+            } else {
+                r.alive
+            }
+        };
+        bots.iter()
+            .filter(enemy)
+            .filter(in_game)
+            .find(|r| Some(r.id) != but)
+            .map(|r| r.id)
+            .ok_or_else(|| {
+                let enemies = bots.iter().filter(enemy).count();
+                if enemies == 0 {
+                    format!("all {} bots are on our side", bots.len())
+                } else if self.mode == Mode::Br {
+                    format!("all {enemies} enemy bots are out of the round")
+                } else {
+                    format!("none of the {enemies} enemy bots is alive just now")
+                }
+            })
+    }
+
+    /// The bots as the scoreboard has them, for a failure's message.
+    fn bots_table(&self) -> String {
         self.rows
             .iter()
-            .find(|r| {
-                r.bot
-                    && r.alive
-                    && Some(r.id) != but
-                    && if self.mode == Mode::Br {
-                        me.squad == 0 || r.squad != me.squad
-                    } else {
-                        r.team != me.team
-                    }
+            .filter(|r| r.bot)
+            .map(|r| {
+                let seen = self
+                    .players
+                    .get(&r.id)
+                    .map_or("not seen".to_string(), |p| format!("seen at {:.1?}", p.pos));
+                format!(
+                    "  {} {:?} squad {} alive {} place {} ({seen})",
+                    r.id, r.team, r.squad, r.alive, r.place
+                )
             })
-            .map(|r| r.id)
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     /// An enemy bot brought a few metres in front of us (or behind: a wall may be in
-    /// front) and seen (tries a few).
+    /// front) and seen. Waits for one to be there (a team mode's bots come back after a
+    /// death, a battle royale's may still be on the plane), 40 s at most; then says what
+    /// was missing.
     fn bring_bot(&mut self, but: Option<u8>, extra: &str) -> (u8, f32) {
-        for _ in 0..10 {
+        let t = Instant::now();
+        let mut why: Vec<String> = Vec::new();
+        while t.elapsed() < Duration::from_secs(40) {
             // (each try somewhere else: one spot may stay behind something)
             self.brought += 1;
             let m = [3, -3, 5, -5, 4, -4][self.brought % 6];
             self.run(0.5, 0.0);
-            let Some(bot) = self.a_bot(but) else {
-                continue;
+            let bot = match self.a_bot(but) {
+                Ok(b) => b,
+                Err(e) => {
+                    why.push(e);
+                    continue;
+                }
             };
             self.rcon(&format!("{extra}bring {bot} {m}"));
             // (seen, on its feet, about as high as we stand: not in the water, where
             // nobody shoots, nor up on a rock)
+            let me_y = self.body.pos.y;
             if self.until(1.5, |g| {
                 g.players
                     .get(&bot)
@@ -403,8 +480,26 @@ impl Game {
             }) {
                 return (bot, m as f32);
             }
+            why.push(match self.players.get(&bot) {
+                None => format!("bot {bot} brought {m} m off but not seen (out of sight?)"),
+                Some(p) if !p.alive => format!("bot {bot} brought but not alive"),
+                Some(p) => format!(
+                    "bot {bot} brought {m} m off but {:+.1} m above us (water? a rock?)",
+                    p.pos[1] - me_y
+                ),
+            });
         }
-        panic!("no enemy bot to bring");
+        why.dedup();
+        panic!(
+            "no enemy bot to bring in 40 s ({:?}, we stand at {:.1?}, alive {}).\n\
+             What was missing, try by try:\n  {}\nThe bots:\n{}\nLately:\n  {}",
+            self.mode,
+            self.body.pos,
+            self.alive,
+            why.join("\n  "),
+            self.bots_table(),
+            self.log.iter().cloned().collect::<Vec<_>>().join("\n  ")
+        );
     }
 }
 
