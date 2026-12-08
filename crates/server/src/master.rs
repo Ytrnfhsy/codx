@@ -121,7 +121,7 @@ fn handle(list: &List, parties: &Mutex<crate::party::Parties>, mut req: Request)
             let answer = parties
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .call(ip, &v);
+                .call(ip, &v, &[]);
             json_resp(req, 200, answer)
         }
         (Method::Post, "/announce") => {
