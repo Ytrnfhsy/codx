@@ -32,6 +32,8 @@ struct Conn {
     closing: Option<f64>,
     /// Language announced before `Hello`.
     lang: toon_shared::lang::Lang,
+    /// The squad from the main lobby announced before `Hello` (tag, size, fill).
+    squad: Option<(u64, u8, bool)>,
     /// Bytes sent and received up to the last tick (the profiler counts each tick's).
     counted: (u64, u64),
     /// The snapshots sent lately, to tell the next ones against (`delta`).
@@ -263,6 +265,7 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
                         snaps: Default::default(),
                         chan: Channel::new(),
                         lang: Default::default(),
+                        squad: None,
                         id: None,
                         last_recv: now,
                         closing: None,
@@ -328,19 +331,23 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
                         let joined = match back {
                             Some((id, r)) => r.map(|_| id),
                             None => game
-                                .connect_as(
+                                .connect_squad(
                                     addr,
                                     &name,
                                     &password,
                                     version,
                                     &client_game,
                                     conn.lang,
+                                    conn.squad.map_or(0, |s| s.0),
                                 )
                                 .inspect(|&id| game.set_identity(id, key, secret)),
                         };
                         match joined {
                             Ok(id) => {
                                 conn.id = Some(id);
+                                if let Some((tag, size, fill)) = conn.squad {
+                                    game.on_squad(id, tag, size, fill);
+                                }
                                 // a game of this protocol: it opens squeezed datagrams
                                 conn.chan.compress = true;
                             }
@@ -352,6 +359,7 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
                         }
                     }
                     (None, C2S::Lang(l)) => conn.lang = l,
+                    (None, C2S::Squad { tag, size, fill }) => conn.squad = Some((tag, size, fill)),
                     (None, C2S::Disconnect) => {}
                     (None, _) => {
                         // a client still playing on a connection this server already
@@ -418,6 +426,11 @@ pub fn run(socket: UdpSocket, mut game: Game, admin_rx: Receiver<AdminMsg>, stop
 
         // ---- simulate
         game.tick(TICK_DT);
+        // (what the public list is told: once a second is plenty)
+        if game.tick.is_multiple_of((1.0 / TICK_DT).round() as u32) {
+            let info = info_json(&game);
+            *game.status.lock().unwrap_or_else(|e| e.into_inner()) = info;
+        }
 
         // ---- kicks
         for (id, bye) in std::mem::take(&mut game.kicked) {

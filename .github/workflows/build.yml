@@ -21,7 +21,18 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxi-dev libgl1-mesa-dev
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --release
+      # (the whole output kept: a failure's message is there to read afterwards, every
+      # failure, not only the first)
+      - name: Tests
+        run: |
+          set -o pipefail
+          cargo test --release --no-fail-fast 2>&1 | tee test-output.log
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output
+          path: test-output.log
+          retention-days: 14
 
   # Every platform only for a release tag or when started by hand: on ordinary pushes the
   # tests are enough, and each build's archives would fill the Actions storage

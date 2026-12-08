@@ -5,7 +5,7 @@ use toon_server::config::ServerConfig;
 use toon_server::game::Game;
 use toon_shared::consts::TICK_DT;
 use toon_shared::map::MapId;
-use toon_shared::protocol::{MarkAt, PartyCmd, PingWhat, C2S};
+use toon_shared::protocol::{MarkAt, PingWhat, C2S};
 use toon_shared::{Mode, Team};
 
 fn join(g: &mut Game, port: u16, name: &str, team: Option<Team>) -> u8 {
@@ -22,7 +22,7 @@ fn join(g: &mut Game, port: u16, name: &str, team: Option<Team>) -> u8 {
 }
 
 #[test]
-fn friends_from_the_lobby_land_in_one_squad() {
+fn friends_from_the_main_lobby_land_in_one_squad() {
     let mut cfg = ServerConfig {
         ready_check: false,
         data_dir: std::env::temp_dir()
@@ -33,30 +33,26 @@ fn friends_from_the_lobby_land_in_one_squad() {
     };
     cfg.br.squad = 2;
     cfg.br.bots = 3;
+    cfg.br.warmup = 2.0;
     let mut g = Game::new(cfg);
     g.change_map(MapId::Island, Mode::Br);
     // they came in this order: by the order alone 0+1 and 2+3 would be together
     let ids: Vec<u8> = (0..4)
         .map(|k| join(&mut g, 5700 + k, &format!("Гравець{k}"), None))
         .collect();
-    let lobby = g
-        .lobby_for(ids[0])
-        .expect("the lobby is open before the match");
-    assert_eq!(lobby.size, 2);
-    // 0 asks 3, 3 says yes; 1 asks 2, 2 says no
-    g.handle(ids[0], C2S::Party(PartyCmd::Ask(ids[3])));
-    assert_eq!(g.lobby_for(ids[3]).unwrap().asking_me, vec![ids[0]]);
-    g.handle(ids[3], C2S::Party(PartyCmd::Accept(ids[0])));
-    g.handle(ids[1], C2S::Party(PartyCmd::Ask(ids[2])));
-    g.handle(ids[2], C2S::Party(PartyCmd::Decline(ids[1])));
-    let l = g.lobby_for(ids[1]).unwrap();
-    assert!(l.i_asked.is_empty(), "a declined ask stays: {l:?}");
-    assert!(l.parties.contains(&vec![ids[0], ids[3]]), "{:?}", l.parties);
-    // a third one cannot squeeze into a full duo
-    g.handle(ids[1], C2S::Party(PartyCmd::Ask(ids[0])));
-    g.handle(ids[0], C2S::Party(PartyCmd::Accept(ids[1])));
+    // 0 and 3 came as a squad from the main lobby
+    for k in [0, 3] {
+        g.handle(
+            ids[k],
+            C2S::Squad {
+                tag: 7,
+                size: 2,
+                fill: true,
+            },
+        );
+    }
     let party = |g: &Game, k: usize| g.players[ids[k] as usize].as_ref().unwrap().party;
-    assert_eq!(party(&g, 1), 0, "the duo took a third");
+    assert!(party(&g, 0) != 0 && party(&g, 0) == party(&g, 3));
     // the round
     for _ in 0..(12.0 / TICK_DT) as usize {
         g.tick(TICK_DT);
@@ -78,8 +74,7 @@ fn friends_from_the_lobby_land_in_one_squad() {
         squad(1),
         squad(2)
     );
-    // the lobby closes once the match is on, the squad is kept for the next one
-    assert!(g.lobby_for(ids[0]).is_none());
+    // the squad is kept for the next match
     assert_ne!(party(&g, 0), 0);
 }
 
@@ -213,7 +208,7 @@ fn pings_go_to_our_side_only() {
 }
 
 #[test]
-fn back_to_the_lobby_in_the_middle_of_a_match() {
+fn the_battle_royale_warms_up_on_the_island() {
     let mut cfg = ServerConfig {
         ready_check: true,
         data_dir: std::env::temp_dir()
@@ -223,26 +218,53 @@ fn back_to_the_lobby_in_the_middle_of_a_match() {
         ..Default::default()
     };
     cfg.br.bots = 3;
+    cfg.br.warmup = 6.0;
     let mut g = Game::new(cfg);
     g.change_map(MapId::Island, Mode::Br);
     let a = join(&mut g, 5721, "А", None);
     let b = join(&mut g, 5722, "Б", None);
-    // nobody is on the island before the match, and no countdown starts it
-    for _ in 0..(5.0 / TICK_DT) as usize {
+    for _ in 0..(1.0 / TICK_DT) as usize {
+        g.tick(TICK_DT);
+    }
+    // on the island with a pistol, the plane counted down (nobody presses «Ready»)
+    let p = g.p(a).unwrap();
+    assert!(p.alive, "not on the island in the warm-up");
+    assert_eq!(p.weapons[0].id, toon_shared::weapons::WeaponId::Fort17);
+    assert!(p.is_empty(1) && !p.is_empty(0));
+    let left = g.time_left();
+    assert!((4.0..=5.5).contains(&left), "{left}");
+    assert!(g.snapshot_for(a).ready.is_none());
+    // a death in the warm-up: back at once, and it counts for nothing
+    g.kill(
+        a,
+        Some(b),
+        toon_shared::weapons::Cause::Weapon(toon_shared::weapons::WeaponId::Fort17),
+        false,
+    );
+    let wall = g.map.center();
+    g.explode(
+        vec3(wall.x, 1.0, wall.y),
+        6.0,
+        0.0,
+        Some(b),
+        toon_shared::weapons::Cause::World,
+        true,
+    );
+    for _ in 0..(0.7 / TICK_DT) as usize {
         g.tick(TICK_DT);
     }
     assert!(
-        !g.p(a).unwrap().alive,
-        "a player spawned on the island in the lobby"
+        g.p(a).unwrap().alive,
+        "not back after a death in the warm-up"
     );
-    assert!(
-        g.snapshot_for(a).ready.unwrap().3 == 0,
-        "a countdown in the lobby"
+    assert!(g.pickups.is_empty(), "the warm-up left guns about");
+    let key = g.p(b).unwrap().stats_key();
+    assert_eq!(
+        g.registry.fight(&key).kills,
+        0,
+        "a warm-up kill went in the records"
     );
-    assert!(!g.br.running);
-    // everybody ready: off they go
-    g.handle(a, C2S::Ready(true));
-    g.handle(b, C2S::Ready(true));
+    // the plane: the island as new, everybody's numbers from nought
     for _ in 0..(15.0 / TICK_DT) as usize {
         g.tick(TICK_DT);
         if g.br.running {
@@ -250,14 +272,16 @@ fn back_to_the_lobby_in_the_middle_of_a_match() {
         }
     }
     assert!(g.br.running, "the match did not start");
-    assert!(g.lobby_for(a).is_none());
+    assert!(g.wreck.log.is_empty(), "the warm-up's damage stayed");
+    for id in [a, b] {
+        let p = g.p(id).unwrap();
+        assert!(p.in_plane && !p.alive);
+        assert_eq!((p.kills, p.deaths), (0, 0));
+    }
     // one goes back to the lobby: out of the round, waiting for the next match
     g.handle(a, C2S::ToLobby);
-    let l = g.lobby_for(a).expect("no lobby for the one who went back");
-    assert!(l.running);
-    assert!(g.lobby_for(b).is_none());
     let p = g.p(a).unwrap();
-    assert!(!p.alive && !p.in_plane);
+    assert!(!p.alive && !p.in_plane && p.lobby_wait);
 }
 
 #[test]
@@ -321,4 +345,67 @@ fn a_squad_from_the_main_lobby_stays_together() {
         team(ids[3]),
         "the squad was split between the teams"
     );
+}
+
+#[test]
+fn places_are_kept_for_a_squad_on_its_way() {
+    let mut cfg = ServerConfig {
+        ready_check: false,
+        min_players: 1,
+        data_dir: std::env::temp_dir()
+            .join("tw-seat-hold")
+            .to_string_lossy()
+            .into(),
+        ..Default::default()
+    };
+    cfg.br.squad = 3;
+    cfg.br.bots = 0;
+    cfg.br.max_players = 3;
+    let mut g = Game::new(cfg);
+    g.change_map(MapId::Island, Mode::Br);
+    let v = toon_shared::consts::PROTOCOL_VERSION;
+    let game = toon_shared::consts::GAME_VERSION;
+    let uk = toon_shared::lang::Lang::Uk;
+    let come = |g: &mut Game, port: u16, tag: u64| {
+        let addr = format!("127.0.0.1:{port}").parse().unwrap();
+        let id = g.connect_squad(addr, "П", "", v, game, uk, tag)?;
+        if tag != 0 {
+            // (as the network does: the squad was told before `Hello`)
+            g.on_squad(id, tag, 3, false);
+        }
+        g.handle(id, C2S::JoinTeam(None));
+        Ok::<u8, String>(id)
+    };
+    // the first of a squad of three: two places kept
+    let a = come(&mut g, 5801, 9).unwrap();
+    assert_eq!(g.held_seats(0), 2);
+    assert!(
+        come(&mut g, 5802, 0).is_err(),
+        "a stranger took a kept place"
+    );
+    // the second takes one of them
+    let b = come(&mut g, 5803, 9).unwrap();
+    assert_eq!(g.held_seats(0), 1);
+    // the battle royale waits for the third...
+    for _ in 0..(20.0 / TICK_DT) as usize {
+        g.tick(TICK_DT);
+    }
+    assert_eq!(g.state, toon_shared::protocol::MatchState::Warmup);
+    // ...but not for ever: the place goes to whoever comes
+    for _ in 0..(11.0 / TICK_DT) as usize {
+        g.tick(TICK_DT);
+    }
+    assert_eq!(g.held_seats(0), 0);
+    let x = come(&mut g, 5804, 0).unwrap();
+    // in the round the squad keeps its empty place (no strangers, they said)
+    for _ in 0..(20.0 / TICK_DT) as usize {
+        g.tick(TICK_DT);
+        if g.br.running {
+            break;
+        }
+    }
+    assert!(g.br.running);
+    let squad = |id: u8| g.p(id).unwrap().squad;
+    assert_eq!(squad(a), squad(b));
+    assert_ne!(squad(x), squad(a));
 }

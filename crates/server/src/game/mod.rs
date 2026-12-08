@@ -160,6 +160,14 @@ pub struct Sab {
     pub overtime_end: f64,
 }
 
+/// Places kept for a squad from the main lobby while the rest of it comes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SeatHold {
+    pub tag: u64,
+    pub seats: usize,
+    pub until: f64,
+}
+
 pub struct Game {
     pub cfg: ServerConfig,
     /// Live movement/weapon tuning (sent to clients).
@@ -206,8 +214,6 @@ pub struct Game {
     /// Pings up now, and the id of the last one.
     pub pings: Vec<crate::social::Ping>,
     pub next_ping: u16,
-    /// Lobby requests: (who asks, whom).
-    pub party_asks: Vec<(u8, u8)>,
     ent_wrapped: bool,
     pub uav_until: [f64; 2],
     /// Enemies bots have just spotted: (where, when, the team that saw them) — what a
@@ -225,6 +231,8 @@ pub struct Game {
     shot_seq: u32,
     /// Battle royale lobby: spots around the spawn points (worked out on first use).
     lobby_spots: Option<Vec<Spawn>>,
+    /// Places kept for the rest of squads on their way here (`on_squad`).
+    pub seat_holds: Vec<SeatHold>,
     /// The same rings round each team's base spawns (a team can outnumber its spawn
     /// points: nobody should start inside a teammate).
     base_spots: [Option<Vec<Spawn>>; 2],
@@ -245,6 +253,8 @@ pub struct Game {
     pub registry: crate::registry::Registry,
     /// On the public server list (shared with the announcing thread).
     pub public: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// What the public list is told (`info_json`, kept fresh by the network loop).
+    pub status: std::sync::Arc<std::sync::Mutex<serde_json::Value>>,
     /// Players to disconnect (id, reason) — handled by the network layer.
     pub kicked: Vec<(u8, Farewell)>,
     /// (Benchmarks) bots count as players who watch: what they may see and the loot near
@@ -329,7 +339,6 @@ impl Game {
             next_ent: 1,
             pings: Vec::new(),
             next_ping: 0,
-            party_asks: Vec::new(),
             ent_wrapped: false,
             uav_until: [0.0; 2],
             intel: Vec::new(),
@@ -341,6 +350,7 @@ impl Game {
             shots_prev: Vec::new(),
             shot_seq: 0,
             lobby_spots: None,
+            seat_holds: Vec::new(),
             base_spots: [None, None],
             spawn_rng: Rng::new(0x5a3d),
             ready_deadline: None,
@@ -352,6 +362,7 @@ impl Game {
             br_stats,
             registry,
             public: Default::default(),
+            status: Default::default(),
             kicked: Vec::new(),
             everyone_watches: false,
             bots_passive: false,

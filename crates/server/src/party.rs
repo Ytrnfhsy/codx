@@ -1,29 +1,53 @@
 //! Squads in the main lobby, kept by the public list (`master.rs`): players who have not
 //! picked a server yet find each other there, put a squad together and pick a mode; the
-//! leader's game finds a server and tells the master where, and the others follow.
+//! master finds a server with room for all of it (or the leader picks one) and the squad
+//! goes there together. A squad lives here, not on a game server: it lasts from match to
+//! match, through going back to the lobby and through a crash of the game.
 //!
 //! Everybody talks to it with one call (`POST /party`) a second or two apart, which also
-//! says they are still there; whoever has not called for a while drops out.
+//! says they are still there. Somebody silent for a few seconds is shown as gone (and a
+//! leader who went hands the squad to the next one); after two minutes they drop out.
 //! A player is known by a secret token their game made up (`token`); the others see only
 //! an id made from it (`pid`), so nobody can act in their name.
+//!
+//! Older games know only `invite`, `accept`, `decline`, `leave`, `ready`, `mode` and `go`
+//! and read only some of the answer: those still work as they did, the rest is added.
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
-/// Gone from the lobby after this long without a call.
-const FORGET_AFTER: Duration = Duration::from_secs(20);
+/// Shown as gone (and no longer leading) after this long without a call.
+const AWAY_AFTER: Duration = Duration::from_secs(8);
+/// Out of their squad and the lobby after this long without a call: a game that crashed
+/// and comes back within it finds its squad as it was.
+const FORGET_AFTER: Duration = Duration::from_secs(120);
 /// "Go to this server" is passed on for this long.
 const GO_FOR: Duration = Duration::from_secs(30);
 /// An invitation stands this long.
 const INVITE_FOR: Duration = Duration::from_secs(60);
+/// A search with no server found gives up after this long.
+const SEARCH_FOR: Duration = Duration::from_secs(30);
+/// A note to a player ("you were put out of the squad") stands this long.
+const NOTE_FOR: Duration = Duration::from_secs(20);
 pub const PARTY_MAX: usize = 4;
 const PER_IP: usize = 8;
 const MAX_PEOPLE: usize = 4000;
 /// How many of the others in the lobby a player is shown.
 const ONLINE_SHOWN: usize = 30;
+/// Invitations a player may send: one every this long, and this many a minute.
+const INVITE_GAP: Duration = Duration::from_secs(2);
+const INVITES_A_MINUTE: usize = 20;
+/// Tries at a squad's code a minute: from one player, and from one address (guessing
+/// codes would take years).
+const CODES_A_MINUTE: usize = 5;
+const CODES_A_MINUTE_IP: usize = 10;
+/// The letters a squad's code is made of (none that look like another).
+const CODE_LETTERS: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+/// How many servers' pings a player may tell.
+const PINGS_KEPT: usize = 32;
 
 pub const MODES: [&str; 3] = ["br", "tdm", "sab"];
 
@@ -32,22 +56,66 @@ struct Person {
     name: String,
     skin: u8,
     ready: bool,
-    /// Playing on a server just now (still in the squad).
+    /// Playing on a server just now (still in the squad), and which.
     busy: bool,
+    at: String,
     party: u32,
     seen: Instant,
     ip: IpAddr,
+    /// The protocol their game speaks (0: an older game that does not say).
+    protocol: u64,
     /// Who invited them (pid) and when.
     invites: Vec<(String, Instant)>,
+    /// When they sent their latest invitations, and tried a squad's code.
+    sent: VecDeque<Instant>,
+    tries: VecDeque<Instant>,
+    /// Their ping to servers they asked (address → ms).
+    pings: HashMap<String, u64>,
+    /// Something to tell them (and when it happened).
+    note: Option<(&'static str, Instant)>,
+}
+
+impl Person {
+    fn here(&self) -> bool {
+        self.seen.elapsed() < AWAY_AFTER
+    }
+}
+
+/// What a squad is doing.
+#[derive(Clone, Debug, PartialEq)]
+enum Doing {
+    /// In the lobby (or playing).
+    Idle,
+    /// The master looks for a server for all of it.
+    Searching(Instant),
+    /// Nothing was found (the last search): told until the next one.
+    NothingFound,
 }
 
 struct Party {
     /// Tokens, the leader first.
     members: Vec<String>,
     mode: String,
+    /// Strangers may fill the empty places (a game server's decision, told by the tag).
+    fill: bool,
+    /// The code that lets anybody in (while there is room).
+    code: String,
+    doing: Doing,
     /// Where the leader took the squad: (address, a number that changes each time, when).
     go: Option<(String, u32, Instant)>,
     seq: u32,
+}
+
+/// A game server as the public list knows it (what it last announced).
+#[derive(Clone, Debug, Default)]
+pub struct Seen {
+    pub addr: String,
+    pub protocol: u64,
+    pub mode: String,
+    pub players: u64,
+    pub max: u64,
+    pub state: String,
+    pub password: bool,
 }
 
 #[derive(Default)]
@@ -55,6 +123,8 @@ pub struct Parties {
     people: HashMap<String, Person>,
     parties: HashMap<u32, Party>,
     next: u32,
+    /// Tries at squads' codes from each address lately.
+    ip_tries: HashMap<IpAddr, VecDeque<Instant>>,
 }
 
 /// The id others see a player by.
@@ -78,17 +148,58 @@ fn clean_name(s: &str) -> String {
     }
 }
 
+/// A squad's code as typed: the letters only, upper case ("k7q-2mx" → "K7Q2MX").
+fn clean_code(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_uppercase())
+        .take(12)
+        .collect()
+}
+
+/// A new squad's code: 6 letters.
+fn new_code() -> String {
+    let mut b = [0u8; 6];
+    if getrandom::getrandom(&mut b).is_err() {
+        let n = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(7, |d| d.as_nanos());
+        b.copy_from_slice(&n.to_le_bytes()[..6]);
+    }
+    b.iter()
+        .map(|x| CODE_LETTERS[*x as usize % CODE_LETTERS.len()] as char)
+        .collect()
+}
+
+/// Keeps the times within the last minute, and says whether there are `max` of them.
+fn too_many(times: &mut VecDeque<Instant>, max: usize) -> bool {
+    while times
+        .front()
+        .is_some_and(|t| t.elapsed() > Duration::from_secs(60))
+    {
+        times.pop_front();
+    }
+    times.len() >= max
+}
+
 impl Parties {
     fn new_party(&mut self, token: &str) -> u32 {
         self.next = self.next.wrapping_add(1).max(1);
         while self.parties.contains_key(&self.next) {
             self.next = self.next.wrapping_add(1).max(1);
         }
+        let mut code = new_code();
+        while self.parties.values().any(|p| p.code == code) {
+            code = new_code();
+        }
         self.parties.insert(
             self.next,
             Party {
                 members: vec![token.to_string()],
                 mode: "br".into(),
+                fill: true,
+                code,
+                doing: Doing::Idle,
                 go: None,
                 seq: 0,
             },
@@ -104,9 +215,20 @@ impl Parties {
         let pid = p.party;
         if let Some(party) = self.parties.get_mut(&pid) {
             party.members.retain(|m| m != token);
+            party.doing = Doing::Idle;
             if party.members.is_empty() {
                 self.parties.remove(&pid);
             }
+        }
+    }
+
+    /// Out of their squad into one of their own.
+    fn on_own(&mut self, token: &str) {
+        self.leave_party(token);
+        let p = self.new_party(token);
+        if let Some(me) = self.people.get_mut(token) {
+            me.party = p;
+            me.ready = false;
         }
     }
 
@@ -121,6 +243,22 @@ impl Parties {
             self.leave_party(&t);
             self.people.remove(&t);
         }
+        // a leader who has gone quiet (the game closed or crashed) hands the squad to the
+        // next one still here; they stay in it, and lead no more when they come back
+        let people = &self.people;
+        for party in self.parties.values_mut() {
+            let here = |t: &String| people.get(t).is_some_and(|p| p.here());
+            if !party.members.first().is_some_and(here) {
+                if let Some(k) = party.members.iter().position(here) {
+                    let leader = party.members.remove(k);
+                    party.members.insert(0, leader);
+                }
+            }
+        }
+        self.ip_tries.retain(|_, t| {
+            too_many(t, usize::MAX);
+            !t.is_empty()
+        });
     }
 
     fn token_of(&self, pid: &str) -> Option<String> {
@@ -130,9 +268,76 @@ impl Parties {
             .map(|(t, _)| t.clone())
     }
 
+    fn leads(&self, token: &str) -> bool {
+        let party = self.people.get(token).map(|p| p.party);
+        party
+            .and_then(|p| self.parties.get(&p))
+            .is_some_and(|p| p.members.first().map(String::as_str) == Some(token))
+    }
+
+    /// The squad goes to `addr` (the leader picked it, or the master did): everyone follows,
+    /// and nobody is "ready" any more.
+    fn send_to(&mut self, party: u32, addr: String) {
+        let Some(p) = self.parties.get_mut(&party) else {
+            return;
+        };
+        p.seq = p.seq.wrapping_add(1);
+        p.go = Some((addr, p.seq, Instant::now()));
+        p.doing = Doing::Idle;
+        for m in p.members.clone() {
+            if let Some(p) = self.people.get_mut(&m) {
+                p.ready = false;
+            }
+        }
+    }
+
+    /// The best server for a squad, from what the list knows: its mode and game, no
+    /// password, room for all of it, a battle royale not under way; the one whose worst
+    /// ping in the squad is lowest (when they told their pings), the busier the better.
+    fn pick(&self, party: u32, servers: &[Seen]) -> Option<String> {
+        let p = self.parties.get(&party)?;
+        let members: Vec<&Person> = p
+            .members
+            .iter()
+            .filter_map(|t| self.people.get(t))
+            .collect();
+        let protocol = members.first().map_or(0, |m| m.protocol);
+        let n = members.len() as u64;
+        servers
+            .iter()
+            .filter(|s| s.mode == p.mode && !s.password)
+            .filter(|s| protocol == 0 || s.protocol == protocol)
+            .filter(|s| s.max == 0 || s.players + n <= s.max)
+            .filter(|s| p.mode != "br" || s.state == "Warmup" || s.state == "PreRound")
+            .map(|s| {
+                let told: Vec<u64> = members
+                    .iter()
+                    .filter_map(|m| m.pings.get(&s.addr).copied())
+                    .collect();
+                // (a server nobody in the squad reached comes after any that somebody did)
+                let worst = if told.is_empty() {
+                    if members.iter().any(|m| !m.pings.is_empty()) {
+                        5000
+                    } else {
+                        0
+                    }
+                } else {
+                    told.iter().copied().max().unwrap_or(0) as i64
+                };
+                let mut score = worst - s.players.min(12) as i64 * 15;
+                if s.players == 0 {
+                    score += 150;
+                }
+                (score, s)
+            })
+            .min_by_key(|(score, _)| *score)
+            .map(|(_, s)| s.addr.clone())
+    }
+
     /// One call from a player: `v` has their `token`, `name`, `skin` and an `op` with its
-    /// arguments; the answer is what they see of the lobby (or an error).
-    pub fn call(&mut self, ip: IpAddr, v: &Value) -> Value {
+    /// arguments; the answer is what they see of the lobby (or an error). `servers`: what
+    /// the public list knows of the game servers, to find one for a squad.
+    pub fn call(&mut self, ip: IpAddr, v: &Value, servers: &[Seen]) -> Value {
         self.forget_old();
         let token = v["token"].as_str().unwrap_or("");
         if !(16..=64).contains(&token.len()) || !token.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -153,10 +358,16 @@ impl Parties {
                     skin: 0,
                     ready: false,
                     busy: false,
+                    at: String::new(),
                     party,
                     seen: Instant::now(),
                     ip,
+                    protocol: 0,
                     invites: Vec::new(),
+                    sent: VecDeque::new(),
+                    tries: VecDeque::new(),
+                    pings: HashMap::new(),
+                    note: None,
                 },
             );
         }
@@ -171,14 +382,37 @@ impl Parties {
                 me.skin = s.min(255) as u8;
             }
             me.busy = v["busy"].as_bool().unwrap_or(false);
+            me.at = v["at"]
+                .as_str()
+                .filter(|a| me.busy && a.len() < 128)
+                .unwrap_or("")
+                .to_string();
+            if let Some(p) = v["protocol"].as_u64() {
+                me.protocol = p;
+            }
             me.invites.retain(|i| i.1.elapsed() < INVITE_FOR);
+            me.note = me.note.filter(|n| n.1.elapsed() < NOTE_FOR);
         }
+        // (the leader may have gone and come back: who leads is as `forget_old` left it)
         let my_pid = self.people[&token].pid.clone();
         let my_party = self.people[&token].party;
+        let leader = self.leads(&token);
         let arg = |k: &str| v[k].as_str().unwrap_or("").to_string();
+        let mut notice: Option<&str> = None;
         match v["op"].as_str().unwrap_or("poll") {
             "invite" => {
-                if let Some(to) = self.token_of(&arg("to")).filter(|t| *t != token) {
+                let me = self.people.get_mut(&token).expect("me");
+                let last = me.sent.back().copied();
+                if too_many(&mut me.sent, INVITES_A_MINUTE)
+                    || last.is_some_and(|t| t.elapsed() < INVITE_GAP)
+                {
+                    notice = Some("slow");
+                } else if let Some(to) = self.token_of(&arg("to")).filter(|t| *t != token) {
+                    self.people
+                        .get_mut(&token)
+                        .expect("me")
+                        .sent
+                        .push_back(Instant::now());
                     let to_party = self.people[&to].party;
                     let p = self.people.get_mut(&to).expect("found");
                     if to_party != my_party && !p.invites.iter().any(|i| i.0 == my_pid) {
@@ -198,20 +432,38 @@ impl Parties {
                 let invited = self.people[&token].invites.iter().any(|i| i.0 == from);
                 if let (true, Some(ft)) = (invited, self.token_of(&from)) {
                     let target = self.people[&ft].party;
-                    let room = self
-                        .parties
-                        .get(&target)
-                        .is_some_and(|p| p.members.len() < PARTY_MAX);
-                    if room && target != my_party {
-                        self.leave_party(&token);
-                        if let Some(p) = self.parties.get_mut(&target) {
-                            p.members.push(token.clone());
-                        }
-                        let me = self.people.get_mut(&token).expect("me");
-                        me.party = target;
-                        me.ready = false;
+                    if !self.join(&token, target) {
+                        notice = Some("full");
+                    }
+                    if let Some(me) = self.people.get_mut(&token) {
                         me.invites.retain(|i| i.0 != from);
                     }
+                }
+            }
+            "code" => {
+                // a squad by its code (limited: codes cannot be guessed by trying)
+                let by_ip = self.ip_tries.entry(ip).or_default();
+                let ip_over = too_many(by_ip, CODES_A_MINUTE_IP);
+                let me = self.people.get_mut(&token).expect("me");
+                if ip_over || too_many(&mut me.tries, CODES_A_MINUTE) {
+                    notice = Some("slow");
+                } else {
+                    me.tries.push_back(Instant::now());
+                    self.ip_tries
+                        .entry(ip)
+                        .or_default()
+                        .push_back(Instant::now());
+                    let code = clean_code(&arg("code"));
+                    let target = self
+                        .parties
+                        .iter()
+                        .find(|(_, p)| !code.is_empty() && p.code == code)
+                        .map(|(k, _)| *k);
+                    notice = match target {
+                        None => Some("no such code"),
+                        Some(t) if t == my_party => None,
+                        Some(t) => (!self.join(&token, t)).then_some("full"),
+                    };
                 }
             }
             "leave" => {
@@ -220,11 +472,26 @@ impl Parties {
                     .get(&my_party)
                     .is_some_and(|p| p.members.len() > 1)
                 {
-                    self.leave_party(&token);
-                    let p = self.new_party(&token);
-                    if let Some(me) = self.people.get_mut(&token) {
-                        me.party = p;
-                        me.ready = false;
+                    self.on_own(&token);
+                }
+            }
+            "kick" => {
+                let who = self.token_of(&arg("pid"));
+                if let Some(t) = who.filter(|t| leader && *t != token) {
+                    if self.people[&t].party == my_party {
+                        self.on_own(&t);
+                        if let Some(p) = self.people.get_mut(&t) {
+                            p.note = Some(("kicked", Instant::now()));
+                        }
+                    }
+                }
+            }
+            "lead" => {
+                let who = self.token_of(&arg("pid"));
+                if let (true, Some(t), Some(p)) = (leader, who, self.parties.get_mut(&my_party)) {
+                    if let Some(k) = p.members.iter().position(|m| *m == t) {
+                        let next = p.members.remove(k);
+                        p.members.insert(0, next);
                     }
                 }
             }
@@ -237,30 +504,98 @@ impl Parties {
             "mode" => {
                 let m = arg("mode");
                 if let Some(p) = self.parties.get_mut(&my_party) {
-                    if p.members.first() == Some(&token) && MODES.contains(&m.as_str()) {
+                    if leader && MODES.contains(&m.as_str()) {
                         p.mode = m;
+                        p.doing = Doing::Idle;
                     }
+                }
+            }
+            "fill" => {
+                let on = v["fill"].as_bool().unwrap_or(true);
+                if let (true, Some(p)) = (leader, self.parties.get_mut(&my_party)) {
+                    p.fill = on;
+                }
+            }
+            "pings" => {
+                // {"pings": {"1.2.3.4:27015": 38, ...}}
+                if let (Some(me), Some(map)) = (self.people.get_mut(&token), v["pings"].as_object())
+                {
+                    me.pings = map
+                        .iter()
+                        .filter(|(a, _)| a.len() < 128)
+                        .filter_map(|(a, ms)| Some((a.clone(), ms.as_u64()?.min(9999))))
+                        .take(PINGS_KEPT)
+                        .collect();
+                }
+            }
+            "search" => {
+                // the leader, with everybody here ready
+                let all_ready = self.parties.get(&my_party).is_some_and(|p| {
+                    p.members
+                        .iter()
+                        .skip(1)
+                        .all(|m| self.people.get(m).is_some_and(|x| x.ready && x.here()))
+                });
+                if let (true, Some(p)) = (leader, self.parties.get_mut(&my_party)) {
+                    if all_ready {
+                        p.doing = Doing::Searching(Instant::now());
+                    } else {
+                        notice = Some("not ready");
+                    }
+                }
+            }
+            "cancel" => {
+                if let (true, Some(p)) = (leader, self.parties.get_mut(&my_party)) {
+                    p.doing = Doing::Idle;
                 }
             }
             "go" => {
                 let addr = arg("addr");
-                if let Some(p) = self.parties.get_mut(&my_party) {
-                    if p.members.first() == Some(&token) && !addr.is_empty() && addr.len() < 128 {
-                        p.seq = p.seq.wrapping_add(1);
-                        p.go = Some((addr, p.seq, Instant::now()));
-                    }
-                }
-                // (off they go: nobody is "ready" any more)
-                let members = self.parties.get(&my_party).map(|p| p.members.clone());
-                for m in members.into_iter().flatten() {
-                    if let Some(p) = self.people.get_mut(&m) {
-                        p.ready = false;
-                    }
+                if leader && !addr.is_empty() && addr.len() < 128 {
+                    self.send_to(my_party, addr);
                 }
             }
             _ => {}
         }
-        self.view(&token)
+        // a search on: a server now, or nothing after a while
+        let my_party = self.people[&token].party;
+        if let Some(Doing::Searching(since)) = self.parties.get(&my_party).map(|p| p.doing.clone())
+        {
+            if let Some(addr) = self.pick(my_party, servers) {
+                self.send_to(my_party, addr);
+            } else if since.elapsed() > SEARCH_FOR {
+                if let Some(p) = self.parties.get_mut(&my_party) {
+                    p.doing = Doing::NothingFound;
+                }
+            }
+        }
+        let mut answer = self.view(&token);
+        if let Some(n) = notice {
+            answer["notice"] = json!(n);
+        }
+        answer
+    }
+
+    /// Into squad `target` if there is room (out of theirs).
+    fn join(&mut self, token: &str, target: u32) -> bool {
+        let room = self
+            .parties
+            .get(&target)
+            .is_some_and(|p| p.members.len() < PARTY_MAX);
+        let mine = self.people.get(token).map(|p| p.party);
+        if !room || mine == Some(target) {
+            return mine == Some(target);
+        }
+        self.leave_party(token);
+        if let Some(p) = self.parties.get_mut(&target) {
+            p.members.push(token.to_string());
+            p.doing = Doing::Idle;
+        }
+        if let Some(me) = self.people.get_mut(token) {
+            me.party = target;
+            me.ready = false;
+        }
+        true
     }
 
     /// What a player sees: themselves, their squad, invitations and who else is around.
@@ -269,25 +604,40 @@ impl Parties {
         let party = &self.parties[&me.party];
         let member = |t: &String| {
             let p = &self.people[t];
-            json!({"pid": p.pid, "name": p.name, "skin": p.skin, "ready": p.ready, "busy": p.busy})
+            // (their ping to the best server they asked)
+            let ping = p.pings.values().min().copied();
+            json!({
+                "pid": p.pid, "name": p.name, "skin": p.skin, "ready": p.ready, "busy": p.busy,
+                "here": p.here(), "at": p.at, "ping": ping,
+            })
         };
         let go = party
             .go
             .as_ref()
             .filter(|g| g.2.elapsed() < GO_FOR)
             .map(|g| json!({"addr": g.0, "seq": g.1}));
+        let (state, since) = match &party.doing {
+            Doing::Idle => ("idle", 0.0),
+            Doing::Searching(t) => ("searching", t.elapsed().as_secs_f32()),
+            Doing::NothingFound => ("nothing", 0.0),
+        };
         let invites: Vec<Value> = me
             .invites
             .iter()
-            .filter_map(|(pid, _)| {
+            .filter_map(|(pid, at)| {
                 let t = self.token_of(pid)?;
-                Some(json!({"pid": pid, "name": self.people[&t].name}))
+                let from = &self.people[&t];
+                let p = self.parties.get(&from.party)?;
+                Some(json!({
+                    "pid": pid, "name": from.name, "squad": p.members.len(), "mode": p.mode,
+                    "left": (INVITE_FOR.saturating_sub(at.elapsed())).as_secs(),
+                }))
             })
             .collect();
         let mut online: Vec<&Person> = self
             .people
             .iter()
-            .filter(|(t, p)| *t != token && p.party != me.party && !p.name.is_empty())
+            .filter(|(t, p)| *t != token && p.party != me.party && !p.name.is_empty() && p.here())
             .map(|(_, p)| p)
             .collect();
         online.sort_by_key(|p| p.name.to_lowercase());
@@ -307,10 +657,15 @@ impl Parties {
                 "members": party.members.iter().map(member).collect::<Vec<_>>(),
                 "go": go,
                 "tag": format!("{:x}", me.party as u64 * 2654435761 % 0xffff_ffff),
+                "code": party.code,
+                "fill": party.fill,
+                "state": state,
+                "searching": since,
             },
             "invites": invites,
             "online": online,
-            "in_lobby": self.people.len(),
+            "in_lobby": self.people.values().filter(|p| p.here()).count(),
+            "note": me.note.map(|n| n.0),
         })
     }
 }
@@ -349,7 +704,7 @@ mod tests {
         let mut v = op;
         v["token"] = json!(token);
         v["name"] = json!(name);
-        ps.call("10.0.0.1".parse().unwrap(), &v)
+        ps.call("10.0.0.1".parse().unwrap(), &v, &[])
     }
 
     #[test]
@@ -397,6 +752,179 @@ mod tests {
         assert_eq!(vb["party"]["members"].as_array().unwrap().len(), 1);
         let va = call(&mut ps, &a, "Ann", json!({}));
         assert_eq!(va["party"]["members"].as_array().unwrap().len(), 1);
+    }
+
+    /// Ann and Bob in one squad, Ann leading.
+    fn two(ps: &mut Parties) -> (String, String, String, String) {
+        let (a, b) = ("a".repeat(32), "b".repeat(32));
+        let pa = call(ps, &a, "Ann", json!({}))["me"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let pb = call(ps, &b, "Bob", json!({}))["me"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        call(ps, &a, "Ann", json!({"op": "invite", "to": pb}));
+        call(ps, &b, "Bob", json!({"op": "accept", "from": pa}));
+        (a, b, pa, pb)
+    }
+
+    fn size(v: &Value) -> usize {
+        v["party"]["members"].as_array().unwrap().len()
+    }
+
+    #[test]
+    fn the_leader_puts_out_and_hands_over() {
+        let mut ps = Parties::default();
+        let (a, b, pa, pb) = two(&mut ps);
+        // only the leader puts somebody out, and not themselves
+        call(&mut ps, &b, "Bob", json!({"op": "kick", "pid": pa}));
+        assert_eq!(
+            size(&call(&mut ps, &a, "Ann", json!({"op": "kick", "pid": pa}))),
+            2
+        );
+        // the leader hands the squad over
+        let v = call(&mut ps, &a, "Ann", json!({"op": "lead", "pid": pb}));
+        assert_eq!(v["party"]["leader"], pb);
+        let v = call(&mut ps, &b, "Bob", json!({"op": "kick", "pid": pa}));
+        assert_eq!(size(&v), 1);
+        let v = call(&mut ps, &a, "Ann", json!({}));
+        assert_eq!((size(&v), v["note"].as_str()), (1, Some("kicked")));
+    }
+
+    #[test]
+    fn a_leader_gone_quiet_hands_the_squad_on() {
+        let mut ps = Parties::default();
+        let (a, b, pa, pb) = two(&mut ps);
+        ps.people.get_mut(&a).unwrap().seen -= AWAY_AFTER + Duration::from_secs(1);
+        let v = call(&mut ps, &b, "Bob", json!({}));
+        assert_eq!(v["party"]["leader"], pb);
+        assert_eq!(v["party"]["members"][1]["here"], false);
+        assert_eq!(v["in_lobby"], 1);
+        // back within two minutes: still in the squad, no longer leading it
+        let v = call(&mut ps, &a, "Ann", json!({}));
+        assert_eq!(
+            (size(&v), v["party"]["leader"].as_str()),
+            (2, Some(pb.as_str()))
+        );
+        // gone for good: out of it
+        ps.people.get_mut(&a).unwrap().seen -= FORGET_AFTER;
+        assert_eq!(size(&call(&mut ps, &b, "Bob", json!({}))), 1);
+        assert!(ps.token_of(&pa).is_none());
+    }
+
+    #[test]
+    fn a_squad_by_its_code_and_no_guessing() {
+        let mut ps = Parties::default();
+        let (a, c) = ("a".repeat(32), "c".repeat(32));
+        let code = call(&mut ps, &a, "Ann", json!({}))["party"]["code"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(code.len(), 6);
+        // typed as shown (XXX-XXX), in any case
+        let typed = format!("{}-{}", &code[..3], &code[3..]).to_lowercase();
+        let v = call(&mut ps, &c, "Cid", json!({"op": "code", "code": typed}));
+        assert_eq!((size(&v), v["notice"].as_str()), (2, None));
+        // a wrong one says so, and five tries a minute is all
+        let d = "d".repeat(32);
+        for _ in 0..CODES_A_MINUTE {
+            let v = call(&mut ps, &d, "Dan", json!({"op": "code", "code": "zzzzzz"}));
+            assert_eq!(v["notice"], "no such code");
+        }
+        let v = call(&mut ps, &d, "Dan", json!({"op": "code", "code": code}));
+        assert_eq!((size(&v), v["notice"].as_str()), (1, Some("slow")));
+    }
+
+    #[test]
+    fn invitations_are_not_a_flood() {
+        let mut ps = Parties::default();
+        let (a, b) = ("a".repeat(32), "b".repeat(32));
+        call(&mut ps, &a, "Ann", json!({}));
+        let pb = call(&mut ps, &b, "Bob", json!({}))["me"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(call(&mut ps, &a, "Ann", json!({"op": "invite", "to": pb}))["notice"].is_null());
+        assert_eq!(
+            call(&mut ps, &a, "Ann", json!({"op": "invite", "to": pb}))["notice"],
+            "slow"
+        );
+        ps.people.get_mut(&a).unwrap().sent = (0..INVITES_A_MINUTE)
+            .map(|k| Instant::now() - Duration::from_secs(50 - k as u64))
+            .collect();
+        assert_eq!(
+            call(&mut ps, &a, "Ann", json!({"op": "invite", "to": pb}))["notice"],
+            "slow"
+        );
+        ps.people.get_mut(&a).unwrap().sent.clear();
+        assert!(call(&mut ps, &a, "Ann", json!({"op": "invite", "to": pb}))["notice"].is_null());
+    }
+
+    #[test]
+    fn the_master_finds_a_server_for_the_squad() {
+        let mut ps = Parties::default();
+        let (a, b, _, _) = two(&mut ps);
+        let server = |addr: &str, mode: &str, players: u64, state: &str| Seen {
+            addr: addr.into(),
+            protocol: 0,
+            mode: mode.into(),
+            players,
+            max: 16,
+            state: state.into(),
+            password: false,
+        };
+        let list = vec![
+            server("tdm:1", "tdm", 3, "Live"),
+            server("full:1", "br", 15, "Warmup"),
+            server("flying:1", "br", 6, "Live"),
+            server("empty:1", "br", 0, "Warmup"),
+            server("busy:1", "br", 8, "Warmup"),
+            server("far:1", "br", 9, "Warmup"),
+        ];
+        let go = |ps: &mut Parties, t: &str, op: Value| {
+            let mut v = op;
+            v["token"] = json!(t);
+            ps.call("10.0.0.1".parse().unwrap(), &v, &list)
+        };
+        // not before everybody is ready
+        assert_eq!(
+            go(&mut ps, &a, json!({"op": "search"}))["notice"],
+            "not ready"
+        );
+        go(&mut ps, &b, json!({"op": "ready", "ready": true}));
+        go(
+            &mut ps,
+            &a,
+            json!({"op": "pings", "pings": {"busy:1": 40, "far:1": 300}}),
+        );
+        go(
+            &mut ps,
+            &b,
+            json!({"op": "pings", "pings": {"busy:1": 60, "far:1": 290}}),
+        );
+        let v = go(&mut ps, &a, json!({"op": "search"}));
+        assert_eq!(v["party"]["go"]["addr"], "busy:1", "{v}");
+        assert_eq!(v["party"]["state"], "idle");
+        let v = go(&mut ps, &b, json!({}));
+        assert_eq!(
+            (
+                v["party"]["go"]["addr"].as_str(),
+                v["party"]["members"][1]["ready"].as_bool()
+            ),
+            (Some("busy:1"), Some(false))
+        );
+        // nothing that fits: searching, then "nothing" after a while
+        go(&mut ps, &a, json!({"op": "mode", "mode": "sab"}));
+        go(&mut ps, &b, json!({"op": "ready", "ready": true}));
+        assert_eq!(
+            go(&mut ps, &a, json!({"op": "search"}))["party"]["state"],
+            "searching"
+        );
+        let k = ps.people[&a].party;
+        ps.parties.get_mut(&k).unwrap().doing = Doing::Searching(Instant::now() - SEARCH_FOR);
+        assert_eq!(go(&mut ps, &a, json!({}))["party"]["state"], "nothing");
     }
 
     #[test]

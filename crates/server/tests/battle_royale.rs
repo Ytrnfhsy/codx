@@ -614,28 +614,18 @@ fn lobby_and_landing_are_spread_out() {
     assert!(crowded <= 2, "{crowded} bots landed within 15 m of another");
 }
 
-/// The match waits until every real player has pressed «Ready» (and can be told «not yet»
-/// again before it starts).
+/// The battle royale warms up on the island for `br.warmup` seconds (nobody presses
+/// «Ready»), 10 at most once the server is full.
 #[test]
-fn the_match_waits_for_ready_players() {
+fn the_battle_royale_starts_when_its_warm_up_is_over() {
     let mut cfg = ServerConfig {
         data_dir: std::env::temp_dir().join("tw-br6").to_string_lossy().into(),
         ..Default::default()
     };
     assert!(cfg.ready_check, "on by default");
+    assert_eq!(cfg.br.warmup, 60.0);
     cfg.br.bots = 4;
     cfg.br.max_players = 8;
-    let mut g = Game::new(cfg);
-    g.change_map(MapId::Market, Mode::Br);
-    let me = g
-        .connect(
-            "127.0.0.1:5008".parse().unwrap(),
-            "Гравець",
-            "",
-            toon_shared::consts::PROTOCOL_VERSION,
-        )
-        .unwrap();
-    g.handle(me, C2S::JoinTeam(None));
     let run = |g: &mut Game, secs: f32| {
         for _ in 0..(secs / TICK_DT) as usize {
             g.tick(TICK_DT);
@@ -643,20 +633,49 @@ fn the_match_waits_for_ready_players() {
             g.shots.clear();
         }
     };
+    let start = |cfg: ServerConfig| {
+        let mut g = Game::new(cfg);
+        g.change_map(MapId::Market, Mode::Br);
+        let me = g
+            .connect(
+                "127.0.0.1:5008".parse().unwrap(),
+                "Гравець",
+                "",
+                toon_shared::consts::PROTOCOL_VERSION,
+            )
+            .unwrap();
+        g.handle(me, C2S::JoinTeam(None));
+        (g, me)
+    };
+    let (mut g, me) = start(cfg.clone());
     run(&mut g, 20.0);
-    assert_eq!(g.state, MatchState::Warmup, "started without anyone ready");
-    let r = g.snapshot_for(me).ready.unwrap();
-    assert_eq!((r.0, r.1, r.2), (0, 1, false));
-    // (the lobby has no countdown: it waits for everybody)
-    assert_eq!(r.3, 0, "a countdown in the battle royale lobby");
-    g.handle(me, C2S::Ready(true));
-    run(&mut g, 2.0);
-    assert_ne!(g.state, MatchState::Warmup, "ready, but nothing started");
+    assert_eq!(
+        g.state,
+        MatchState::Warmup,
+        "started before the warm-up was over"
+    );
+    assert!(g.snapshot_for(me).ready.is_none(), "«Ready» asked for");
+    let left = g.time_left();
+    assert!((39.0..=40.5).contains(&left), "{left} s left");
+    run(&mut g, 41.0);
+    assert_ne!(g.state, MatchState::Warmup, "the warm-up did not end");
+    // a full server (one place, no bots): 10 s
+    cfg.br.max_players = 1;
+    cfg.min_players = 1;
+    let (mut g, _) = start(cfg);
+    run(&mut g, 1.0);
+    assert!((8.5..=10.0).contains(&g.time_left()), "{}", g.time_left());
+    run(&mut g, 10.0);
+    assert_ne!(
+        g.state,
+        MatchState::Warmup,
+        "a full server waited the whole warm-up"
+    );
 }
 
 /// One player never presses «Ready»: in the team modes the others do not wait for ever.
 /// Once somebody is ready the match starts after `ready_timeout` seconds anyway (twice that
-/// with nobody ready at all). (The battle royale lobby has no countdown.)
+/// with nobody ready at all). (The battle royale has its own warm-up instead.)
 #[test]
 fn the_match_does_not_wait_for_ever() {
     let mut cfg = ServerConfig {

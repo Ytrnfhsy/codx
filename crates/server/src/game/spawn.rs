@@ -2,12 +2,17 @@
 
 use super::*;
 
+/// The battle royale's warm-up gun.
+const WARMUP_PISTOL: WeaponId = WeaponId::Fort17;
+
 impl Game {
     // ---------------------------------------------------------------- spawning
 
     pub fn can_spawn(&self, id: u8) -> bool {
         let Some(p) = self.p(id) else { return false };
-        if p.alive || !p.team.is_playing() || !p.has_loadout || p.away_until.is_some() {
+        // (the battle royale's warm-up hands out its own gun: no class needed)
+        let class = p.has_loadout || self.mode == Mode::Br;
+        if p.alive || !p.team.is_playing() || !class || p.away_until.is_some() {
             return false;
         }
         match self.state {
@@ -15,12 +20,21 @@ impl Game {
             MatchState::Playing => {
                 !(self.mode == Mode::Sab && self.overtime || self.mode == Mode::Br)
             }
-            // the battle royale waits in the lobby, not on the island
-            _ => self.mode != Mode::Br,
+            // the battle royale warms up on the island; its countdown is for the plane
+            MatchState::PreRound => self.mode != Mode::Br,
+            MatchState::Warmup => true,
         }
     }
 
+    /// The battle royale's warm-up on the island, before the plane.
+    pub fn br_warmup(&self) -> bool {
+        self.mode == Mode::Br && self.state == MatchState::Warmup
+    }
+
     pub fn respawn_delay(&self) -> f32 {
+        if self.br_warmup() {
+            return 0.0;
+        }
         match self.mode {
             Mode::Tdm | Mode::Br => self.cfg.tdm.respawn_delay,
             Mode::Sab => self.cfg.sab.respawn_delay,
@@ -214,6 +228,7 @@ impl Game {
             time
         };
         let protected_until = protect_from + self.cfg.spawn_protection as f64;
+        let br_warmup = self.br_warmup();
         let tuning = &self.tuning;
         let Some(p) = self.players[id as usize].as_mut() else {
             return;
@@ -249,6 +264,22 @@ impl Game {
         ];
         p.grenades = l.grenades();
         p.smokes = l.tacticals();
+        // the battle royale's warm-up: a pistol, nothing else (the round starts everybody
+        // from empty hands again)
+        if br_warmup {
+            let pistol = WARMUP_PISTOL;
+            let def = tuning.weapon(pistol);
+            let w = WState {
+                id: pistol,
+                mag: def.mag,
+                reserve: def.mag * 4,
+            };
+            p.weapons = [w, w];
+            p.empty = 0b10;
+            p.inv = Default::default();
+            p.grenades = 0;
+            p.smokes = 0;
+        }
         p.driving = None;
         p.reload_end = None;
         p.switch_end = time + 0.3;

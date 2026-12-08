@@ -345,6 +345,10 @@ pub fn main_lobby(ui: &mut Ui, st: &mut MenuState, s: &mut Settings) -> Option<M
             Some(f) if f != *seq && !leading => {
                 st.followed = Some(*seq);
                 crate::netclient::PARTY_TAG.store(view.tag, std::sync::atomic::Ordering::Relaxed);
+                crate::netclient::PARTY_SIZE.store(
+                    view.members.len().clamp(1, 4) as u8,
+                    std::sync::atomic::Ordering::Relaxed,
+                );
                 return Some(MenuAction::Matched {
                     address: addr.clone(),
                 });
@@ -408,6 +412,10 @@ pub fn main_lobby(ui: &mut Ui, st: &mut MenuState, s: &mut Settings) -> Option<M
                 Some(addr) => {
                     let tag = if in_squad { view.tag } else { 0 };
                     crate::netclient::PARTY_TAG.store(tag, std::sync::atomic::Ordering::Relaxed);
+                    crate::netclient::PARTY_SIZE.store(
+                        squad.len().clamp(1, 4) as u8,
+                        std::sync::atomic::Ordering::Relaxed,
+                    );
                     if let Some(p) = &st.party {
                         p.send(json!({"op": "go", "addr": addr}));
                     }

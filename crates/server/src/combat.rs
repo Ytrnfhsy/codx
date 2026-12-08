@@ -805,6 +805,7 @@ impl Game {
     pub fn kill(&mut self, victim: u8, attacker: Option<u8>, cause: Cause, headshot: bool) {
         let time = self.time;
         let delay = self.respawn_delay() as f64;
+        let warmup = self.br_warmup();
         let Some(v) = self.pm(victim) else { return };
         if !v.alive {
             return;
@@ -845,8 +846,9 @@ impl Game {
             if let Some(k) = self.pm(a) {
                 k.br_longest = k.br_longest.max(far);
             }
-            // a new longest kill on this server: everybody hears of it at once
-            let human = self.p(a).is_some_and(|k| !k.is_bot());
+            // a new longest kill on this server: everybody hears of it at once (not in
+            // the battle royale's warm-up: nothing there counts)
+            let human = self.p(a).is_some_and(|k| !k.is_bot()) && !warmup;
             if human && far >= 60.0 && far > self.record_longest {
                 self.record_longest = far;
                 let name = self.p(a).map(|k| k.name.clone()).unwrap_or_default();
@@ -895,7 +897,7 @@ impl Game {
                 let b = self.br_box_of(victim);
                 self.br.boxes[b].guns.extend(guns);
             }
-        } else if self.state != MatchState::PostMatch {
+        } else if self.state != MatchState::PostMatch && !warmup {
             self.drop_weapon(dropped, vpos);
             // battle royale: everything they carried is up for grabs
             if self.mode.solo() {
@@ -1024,8 +1026,10 @@ impl Game {
                 .unwrap_or_default(),
             _ => Default::default(),
         };
-        self.record_fight(victim, attacker, cause, headshot, dist as f32);
-        self.note_for_awards(victim, attacker, cause, headshot, dist as f32);
+        if !warmup {
+            self.record_fight(victim, attacker, cause, headshot, dist as f32);
+            self.note_for_awards(victim, attacker, cause, headshot, dist as f32);
+        }
         self.broadcast(S2C::Kill {
             killer: attacker,
             victim,
