@@ -29,7 +29,8 @@ JSON
     HOME="$home" timeout 120 "$BIN" --no-sound --no-update --fixed-clock --lang uk \
         --screenshot "$OUT/$name.png" --screenshot-after "$after" "$@" \
         >"$WORK/$name.log" 2>&1 || echo "$name: exit $?" >&2
-    [ -f "$OUT/$name.png" ] || { echo "$name: no screenshot (see $WORK/$name.log)" >&2; }
+    [ -f "$OUT/$name.png" ] || [ -f "$OUT/${name}_0.png" ] ||
+        { echo "$name: no screenshot (see $WORK/$name.log)" >&2; }
 }
 shot menu 3
 shot tdm_hud 8 --host --map depot --mode tdm --bots 0 --seed 7 --auto --gun uar15
@@ -50,6 +51,19 @@ shot look_sight_held 9 --host --map depot --mode tdm --bots 0 --seed 7 --auto --
 shot look_sight_nothing 9 --host --map depot --mode tdm --bots 0 --seed 7 --auto --gun awm --ads --pitch 0.6
 for s in 2 3 4; do
     shot look_sight_$s 14 --host --map island --mode br --bots 1 --seed 7 --auto --br-jump --ads $R --exec "bots passive on; land; give gun scarh; give sight $s"
+done
+# Sun shadows in every frame, not only in the one that redraws the shadow map: four
+# frames in a row, long after it was drawn, each against the same frame with no shadows.
+# (A texture the shadow map was bound as could be swapped for white before the frame was
+# drawn: vendor/PATCHES.md, 5.)
+S="--host --map island --mode br --bots 0 --seed 7 --auto --br-jump --video high --pitch -0.35"
+shot shadows 10 $S --screenshot-frames 4
+shot shadows_off 10 $S --screenshot-frames 4 --set shadows=false
+for i in 0 1 2 3; do
+    # pixels the shadows darken, above the chat (whose lines fade on their own)
+    n=$(compare -metric AE -fuzz 4% "$OUT/shadows_$i.png[1280x410+0+0]" \
+        "$OUT/shadows_off_$i.png[1280x410+0+0]" null: 2>&1)
+    [ "${n%%.*}" -ge 5000 ] 2>/dev/null || echo "shadows_$i: no sun shadows ($n pixels differ)" >&2
 done
 [ -n "${XPID:-}" ] && kill "$XPID"
 rm -rf "$WORK"
