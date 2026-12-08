@@ -34,6 +34,10 @@ struct DrawCall {
     draw_mode: DrawMode,
     pipeline: GlPipeline,
     uniforms: Option<Vec<u8>>,
+    /// (toon-warfare) The material's textures as they were when the call was made (in
+    /// the order of `PipelineExt::textures`), like `uniforms`: a texture set after it, but
+    /// before the batch is drawn, is not this call's.
+    textures: Vec<miniquad::TextureId>,
     render_pass: Option<RenderPass>,
     capture: bool,
     /// (toon-warfare) Geometry already in the graphics card's own buffers (vertex, index):
@@ -62,6 +66,7 @@ impl DrawCall {
             draw_mode,
             pipeline,
             uniforms,
+            textures: Vec::new(),
             render_pass,
             capture: false,
             buffers: None,
@@ -784,10 +789,8 @@ impl QuadGl {
                 .images
                 .resize(2 + pipeline.textures.len(), white_texture);
 
-            for (pos, name) in pipeline.textures.iter().enumerate() {
-                if let Some(texture) = pipeline.textures_data.get(name).copied() {
-                    bindings.images[2 + pos] = texture;
-                }
+            for (pos, texture) in dc.textures.iter().enumerate() {
+                bindings.images[2 + pos] = *texture;
             }
 
             ctx.apply_pipeline(&pipeline.pipeline);
@@ -963,6 +966,7 @@ impl QuadGl {
             }
             self.draw_calls[self.draw_calls_count].texture = self.state.texture;
             self.draw_calls[self.draw_calls_count].uniforms = uniforms;
+            self.capture_textures(self.draw_calls_count, pip);
             self.draw_calls[self.draw_calls_count].vertices_count = 0;
             self.draw_calls[self.draw_calls_count].indices_count = 0;
             self.draw_calls[self.draw_calls_count].clip = self.state.clip;
@@ -1034,6 +1038,7 @@ impl QuadGl {
         dc.render_pass = self.state.render_pass;
         dc.capture = self.state.capture;
         dc.buffers = Some((vertex, index));
+        self.capture_textures(self.draw_calls_count, pip);
         self.draw_calls_count += 1;
         // (what comes next never joins this call)
         self.state.break_batching = true;
@@ -1063,7 +1068,21 @@ impl QuadGl {
             .set_uniform_array(name, uniform);
     }
 
+    /// (toon-warfare) Keeps the material's textures, as they are now, with draw call `ix`.
+    fn capture_textures(&mut self, ix: usize, pipeline: GlPipeline) {
+        let white = self.white_texture;
+        let p = self.pipelines.get_quad_pipeline_mut(pipeline);
+        let dc = &mut self.draw_calls[ix];
+        dc.textures.clear();
+        dc.textures.extend(
+            p.textures
+                .iter()
+                .map(|name| p.textures_data.get(name).copied().unwrap_or(white)),
+        );
+    }
+
     pub fn set_texture(&mut self, pipeline: GlPipeline, name: &str, texture: Texture2D) {
+        self.state.break_batching = true;
         let pipeline = self.pipelines.get_quad_pipeline_mut(pipeline);
         pipeline
             .textures
