@@ -20,10 +20,14 @@ impl Game {
         } else {
             self.players.iter().flatten().any(|p| !p.is_bot())
         };
-        // (a battle royale waits a while for the rest of a squad on its way)
-        let waits = self.mode == Mode::Br && !self.seat_holds.is_empty();
+        // the battle royale: when its warm-up is over (and after a wait for the rest of
+        // a squad on its way)
+        if self.mode == Mode::Br {
+            return self.can_start(playing, humans)
+                && self.seat_holds.is_empty()
+                && self.ready_deadline.is_some_and(|t| self.time >= t);
+        }
         self.can_start(playing, humans)
-            && !waits
             && (!self.cfg.ready_check
                 || self.unready() == 0
                 || self.ready_deadline.is_some_and(|t| self.time >= t))
@@ -40,12 +44,10 @@ impl Game {
     /// begins once the match could start, shorter as soon as somebody is ready.
     fn update_ready_deadline(&mut self) {
         let timeout = self.cfg.ready_timeout as f64;
-        // (the battle royale lobby simply waits for everybody to be ready)
-        if self.state != MatchState::Warmup
-            || !self.cfg.ready_check
-            || timeout <= 0.0
-            || self.mode == Mode::Br
-        {
+        if self.mode == Mode::Br {
+            return self.update_br_warmup();
+        }
+        if self.state != MatchState::Warmup || !self.cfg.ready_check || timeout <= 0.0 {
             self.ready_deadline = None;
             return;
         }
@@ -79,6 +81,30 @@ impl Game {
             Some(t) => t.min(latest),
             None => latest,
         });
+    }
+
+    /// The battle royale's warm-up on the island: `cfg.br.warmup` seconds from when a
+    /// round could start, 10 at most once the server is full (with `ready_check` off,
+    /// none: the round starts as soon as it can).
+    fn update_br_warmup(&mut self) {
+        let playing = self
+            .players
+            .iter()
+            .flatten()
+            .filter(|p| p.team.is_playing())
+            .count();
+        if self.state != MatchState::Warmup || !self.can_start(playing, self.humans_playing()) {
+            self.ready_deadline = None;
+            return;
+        }
+        let warmup = if self.cfg.ready_check {
+            self.cfg.br.warmup.max(0.0) as f64
+        } else {
+            0.0
+        };
+        let end = self.ready_deadline.unwrap_or(self.time + warmup);
+        let full = self.humans() + self.held_seats(0) >= self.max_players();
+        self.ready_deadline = Some(if full { end.min(self.time + 10.0) } else { end });
     }
 
     /// What side a player is on, as the admin sees it: the team, or in the battle royale
@@ -615,7 +641,11 @@ impl Game {
                     (self.round_end - self.time).max(0.0) as f32
                 }
             }
-            MatchState::Warmup => 0.0,
+            // (the battle royale: till the plane)
+            MatchState::Warmup => match self.ready_deadline {
+                Some(t) if self.mode == Mode::Br => (t - self.time).max(0.0) as f32,
+                _ => 0.0,
+            },
             _ => (self.state_end - self.time).max(0.0) as f32,
         }
     }

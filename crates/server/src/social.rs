@@ -1,12 +1,9 @@
-//! Talking without words: pings (pointing something out to our side) and the squad
-//! lobby before a battle royale match (who plays with whom).
+//! Talking without words: pings (pointing something out to our side), and the squads
+//! that come from the main lobby (who plays with whom).
 
-use crate::game::{Dest, Game, SEEN_LINGER};
+use crate::game::{Game, SEEN_LINGER};
 use glam::Vec3;
-use toon_shared::lang::t;
-use toon_shared::protocol::{
-    EntSnap, LobbySnap, MarkAt, MatchState, PartyCmd, PingSnap, PingWhat, S2C,
-};
+use toon_shared::protocol::{EntSnap, MarkAt, MatchState, PingSnap, PingWhat};
 use toon_shared::Mode;
 
 /// How long a ping stays up, seconds.
@@ -262,11 +259,6 @@ impl Game {
         self.mode == Mode::Br && matches!(self.state, MatchState::Warmup | MatchState::PreRound)
     }
 
-    /// Squads can be put together in the lobby.
-    fn squads_on(&self) -> bool {
-        self.lobby_open() && self.cfg.br.squad >= 2
-    }
-
     fn party_size(&self, party: u8) -> usize {
         if party == 0 {
             return 0;
@@ -287,119 +279,6 @@ impl Game {
         for p in self.players.iter_mut().flatten() {
             if p.party != 0 && count[p.party as usize] < 2 {
                 p.party = 0;
-            }
-        }
-        let alive: Vec<u8> = self.players.iter().flatten().map(|p| p.id).collect();
-        self.party_asks
-            .retain(|(a, b)| alive.contains(a) && alive.contains(b));
-    }
-
-    fn tell(&mut self, id: u8, uk: &'static str, en: &'static str) {
-        self.say(Dest::One(id), || S2C::Center {
-            text: t(uk, en).into(),
-            secs: 3.0,
-        });
-    }
-
-    pub fn on_party(&mut self, id: u8, cmd: PartyCmd) {
-        let size = self.cfg.br.squad.clamp(1, 4) as usize;
-        match cmd {
-            PartyCmd::Leave => {
-                if let Some(p) = self.pm(id) {
-                    p.party = 0;
-                }
-                self.tidy_parties();
-            }
-            _ if !self.squads_on() => {}
-            PartyCmd::Ask(to) => {
-                let (Some(me), Some(other)) = (self.p(id), self.p(to)) else {
-                    return;
-                };
-                if to == id || other.is_bot() || me.party != 0 && me.party == other.party {
-                    return;
-                }
-                if self.party_asks.iter().filter(|a| a.0 == id).count() >= 8
-                    || self.party_asks.contains(&(id, to))
-                {
-                    return;
-                }
-                // they asked us already: that is a yes from both
-                if self.party_asks.contains(&(to, id)) {
-                    return self.on_party(id, PartyCmd::Accept(to));
-                }
-                let name = me.name.clone();
-                self.party_asks.push((id, to));
-                self.say(Dest::One(to), || S2C::Chat {
-                    from: String::new(),
-                    team: toon_shared::Team::Spectator,
-                    text: toon_shared::tr!(
-                        "{} хоче грати з тобою в загоні (вікно «Загін»)",
-                        "{} wants to be in your squad (the «Squad» window)",
-                        name
-                    ),
-                    team_only: false,
-                });
-            }
-            PartyCmd::Decline(from) => {
-                self.party_asks.retain(|a| *a != (from, id));
-            }
-            PartyCmd::Accept(from) => {
-                if !self.party_asks.contains(&(from, id)) {
-                    return;
-                }
-                self.party_asks.retain(|a| *a != (from, id));
-                let (Some(me), Some(other)) = (self.p(id), self.p(from)) else {
-                    return;
-                };
-                let (mine, theirs) = (me.party, other.party);
-                // the one who asked comes over; with no squad yet, ours goes to theirs
-                let (party, mover) = if mine != 0 {
-                    (mine, from)
-                } else if theirs != 0 {
-                    (theirs, id)
-                } else {
-                    let used: Vec<u8> = self.players.iter().flatten().map(|p| p.party).collect();
-                    let new = (1..=255u8).find(|k| !used.contains(k)).unwrap_or(1);
-                    if let Some(p) = self.pm(id) {
-                        p.party = new;
-                    }
-                    (new, from)
-                };
-                if self.party_size(party) + 1 > size {
-                    self.tidy_parties();
-                    self.tell(id, "Загін уже повний", "The squad is full");
-                    self.tell(from, "Загін уже повний", "The squad is full");
-                    return;
-                }
-                if let Some(p) = self.pm(mover) {
-                    p.party = party;
-                }
-                // asks inside one squad are answered
-                let members: Vec<u8> = self
-                    .players
-                    .iter()
-                    .flatten()
-                    .filter(|p| p.party == party)
-                    .map(|p| p.id)
-                    .collect();
-                self.party_asks
-                    .retain(|(a, b)| !(members.contains(a) && members.contains(b)));
-                self.tidy_parties();
-                let names: Vec<String> = self
-                    .players
-                    .iter()
-                    .flatten()
-                    .filter(|p| p.party == party)
-                    .map(|p| p.name.clone())
-                    .collect();
-                let list = names.join(", ");
-                for m in members {
-                    let list = list.clone();
-                    self.say(Dest::One(m), || S2C::Center {
-                        text: toon_shared::tr!("Загін: {}", "Squad: {}", list),
-                        secs: 3.0,
-                    });
-                }
             }
         }
     }
@@ -487,7 +366,6 @@ impl Game {
 
     /// A player is gone: their squad and asks with them.
     pub fn party_forget(&mut self, id: u8) {
-        self.party_asks.retain(|(a, b)| *a != id && *b != id);
         self.pings.retain(|p| p.from != id);
         self.tidy_parties();
     }
@@ -512,59 +390,6 @@ impl Game {
             p.ready = false;
             p.lobby_wait = true;
         }
-    }
-
-    pub fn lobby_for(&self, id: u8) -> Option<LobbySnap> {
-        let waiting = self.mode == Mode::Br && self.p(id).is_some_and(|p| p.lobby_wait);
-        if !self.lobby_open() && !waiting {
-            return None;
-        }
-        let mut parties: Vec<(u8, Vec<u8>)> = Vec::new();
-        for p in self
-            .players
-            .iter()
-            .flatten()
-            .filter(|p| !p.is_bot() && p.team.is_playing())
-        {
-            if p.party == 0 {
-                parties.push((0, vec![p.id]));
-            } else if let Some(g) = parties.iter_mut().find(|g| g.0 == p.party) {
-                g.1.push(p.id);
-            } else {
-                parties.push((p.party, vec![p.id]));
-            }
-        }
-        Some(LobbySnap {
-            parties: parties.into_iter().map(|g| g.1).collect(),
-            asking_me: self
-                .party_asks
-                .iter()
-                .filter(|a| a.1 == id)
-                .map(|a| a.0)
-                .collect(),
-            i_asked: self
-                .party_asks
-                .iter()
-                .filter(|a| a.0 == id)
-                .map(|a| a.1)
-                .collect(),
-            size: self.cfg.br.squad.clamp(1, 4),
-            skins: self
-                .players
-                .iter()
-                .flatten()
-                .filter(|p| !p.is_bot())
-                .map(|p| (p.id, p.skin))
-                .collect(),
-            ready: self
-                .players
-                .iter()
-                .flatten()
-                .filter(|p| !p.is_bot() && p.ready)
-                .map(|p| p.id)
-                .collect(),
-            running: !self.lobby_open(),
-        })
     }
 
     /// The squads for the round: the lobby's squads first (too many for the size: the

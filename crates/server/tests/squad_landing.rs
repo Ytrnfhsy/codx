@@ -32,6 +32,8 @@ fn land_after(uptime: f64) {
     };
     cfg.br.squad = 2;
     cfg.br.bots = 6;
+    // (a short warm-up on the island before the plane)
+    cfg.br.warmup = 3.0;
     let mut g = Game::new(cfg);
     g.change_map(MapId::Island, Mode::Br);
     g.time += uptime;
@@ -47,9 +49,15 @@ fn land_after(uptime: f64) {
             )
             .unwrap();
         // what the client sends when it comes with a squad from the main lobby
-        g.handle(id, C2S::PartyTag(0xabcdef));
+        g.handle(
+            id,
+            C2S::Squad {
+                tag: 0xabcdef,
+                size: 2,
+                fill: true,
+            },
+        );
         g.handle(id, C2S::JoinTeam(None));
-        g.handle(id, C2S::Ready(true));
         ids.push(id);
         for _ in 0..(1.0 / TICK_DT) as usize {
             g.tick(TICK_DT);

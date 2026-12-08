@@ -47,17 +47,14 @@ Modes:
   lifting the barrel over him does not make it jump. The sniper rifles'
   optics are 8×, the Alligator's 8–12× (mouse wheel).
   **Squads** ("Create server" → "Squads": everyone on their own / duos / fours; on a server
-  `brsquad <1|2|4>` or `br.squad` in the config). Before the match a player is not on the
-  island but in the **lobby**: your character on a podium in the middle, your squadmates next to
-  you in the characters they chose, a name and "ready" over each; the squad on the left (a list
-  of players with an "Ask to team up" button; once the player you asked presses "Accept", you
-  land together; the squad stays for the next matches too, "Leave" splits it); on the right the
-  character chooser, "Achievements" (16 awards for kills, wins, long shots, matches, damage and
-  K/D on this server, with how far there is to go), the leaderboards, settings, "Watch" and
-  "Leave"; a big "READY" at the bottom (the match starts as soon as everybody is ready, with no
-  countdown). Drag your character with the mouse to turn it round, the wheel brings it closer.
-  In the middle of a match the `Esc` menu has "Back to the lobby": you are out of the round (your
-  things stay in a box) and wait in the lobby for the next match. Once out (or when the round is
+  `brsquad <1|2|4>` or `br.squad` in the config). Before the match comes a **warm-up** on the
+  island: everybody has a pistol, is back at once after a death, and nothing counts for the score
+  or the records; at the top, how long until the plane (`br.warmup`, 60 s from the first player
+  by default; no more than 10 s once the server is full). Before the plane takes off the island
+  is as new: loot, damage, health and the warm-up's score are reset. Squads come together in the
+  main lobby (see "Playing"): the server keeps places for the rest of a squad for 30 s and does
+  not start the match before. In the middle of a match the `Esc` menu has "Back to the lobby":
+  you are out of the round (your things stay in a box) and wait for the next match. Once out (or when the round is
   over), `Enter` or "Play again" in the `Esc` menu goes back to the main lobby and looks for a
   new match at once (a squad's leader looks, the others get ready). Players who picked no squad fill the incomplete ones in
   the order they joined, then bots. Squadmates do not hurt each other, see each other's
@@ -225,7 +222,7 @@ installs updates by itself (see [Updates](#updates)). Builds of a release tag ar
   namesake; the invited player sees "Invitations" and presses ✓. Up to 4 in a squad,
   the leader (★) picks the mode, the others press "READY". The leader's **"PLAY"**: the game
   finds a server with that mode, room for the whole squad, no password and the same version:
-  the closest, rather one with people on it (in the battle royale one still in its lobby, not in
+  the closest, rather one with people on it (in the battle royale one still warming up, not in
   the middle of a match); the squad follows the leader by itself and ends up together on the
   server (one squad, in the team modes one team), ready for the match. No such server: "Play
   with bots on a server of your own". "Disconnect" in the game leads back to the main lobby, the
@@ -784,7 +781,8 @@ An example: [`server.example.json`](../server.example.json). The main fields:
 | `reconnect` | how many seconds to keep the place of a player whose connection dropped (not one who left): `{"br": 60, "team": 120}` (0-600; 0: keep nothing). In TDM and Sabotage the player leaves the field while their team, scoreboard row and score wait for them (they drop the bomb); in a battle royale, only while the round runs and they are alive, they stand where they were and can be shot. Back with the same player key (see "What records are kept under"), they go on as they were; not in time, in a team mode they are removed, in a battle royale they are out. A new connection with the same key takes the place at once: the old game (crashed, or in another window or on another computer) is told "you joined this game from another window or computer" |
 | `postmatch_time` | seconds between matches: the final killcam, the results and the best moments (5–90, 20 by default) |
 | `min_players` | how many players a match needs to start (until then, warm-up) |
-| `ready_check`, `ready_timeout` | wait for everybody's "Ready", but not for ever: once somebody is ready the rest get `ready_timeout` seconds (30), and with nobody ready twice as long (0: wait for everyone); the battle royale lobby has no countdown and waits until everybody is ready |
+| `ready_check`, `ready_timeout` | wait for everybody's "Ready", but not for ever: once somebody is ready the rest get `ready_timeout` seconds (30), and with nobody ready twice as long (0: wait for everyone); the battle royale asks for no "Ready": it has the `br.warmup` warm-up, and with `ready_check: false` it starts at once |
+| `br.warmup` | seconds of warm-up on the island before the plane (60); no more than 10 on a full server |
 | `http_enabled` | turns on the web page and the admin panel |
 | `public` | show the server on the game's public list (`null`: not asked yet) |
 | `master` | the public list's address (`https://master.pagani.com.ua`) |
@@ -864,16 +862,22 @@ In the game, "Find servers" shows, besides favourites, recent servers and the lo
 
 * **The main lobby** lives on the list too: players not on a server yet see each other, invite
   each other into squads, and the leader passes on through it which server to go to (`POST
-  /party`, every 1.5 s from each; whoever is silent for 20 s drops out). A player is known there
-  by a secret key the game made up itself (`party_token` in the settings; game servers never see
-  it).
+  /party`, every 1.5 s from each), or asks the list to find a server for the whole squad.
+  Whoever is silent for 8 s is shown as offline (the lead then passes to the next one), after 2
+  minutes they drop out of the squad. A player is known there by a secret key the game made up
+  itself (`party_token` in the settings; game servers never see it); everything done with a
+  squad takes it. A squad's code (6 characters, `XXX-XXX`) lets anybody in while there is room;
+  no more than 5 tries at a code a minute from a player and 10 from one IP, invitations no more
+  often than every 2 s and 20 a minute.
 * **For a server's owner.** On its first start in a console the server asks "Add to the list?
   [Y/n]" and keeps the answer in `server.json` (`"public": true/false`). Started as a service
   (no console) it asks nothing and stays off the list until you set `"public": true`, start it
   once with `--public yes` or give the command `public on` (and `save`). To get on the list the
   server must be reachable from the internet: the list checks it over UDP itself and, if it
   cannot reach it, the server says in its console that the port needs opening. A server that
-  goes silent drops off in 3 minutes.
+  goes silent drops off in 3 minutes. A server reports to the list every 10 s and as soon as its
+  mode, map, players or match state change: the list picks servers for squads from that (the
+  UDP check runs once a minute).
 * **The list** is the same `toon-server`, started as `toon-server --master [port]` (TCP, 27900 by
   default; an example service: [`deploy/toon-master.service`](../deploy/toon-master.service)).
   Its address `https://master.pagani.com.ua` is built into the game and the server as the

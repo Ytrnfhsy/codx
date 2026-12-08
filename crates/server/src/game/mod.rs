@@ -214,8 +214,6 @@ pub struct Game {
     /// Pings up now, and the id of the last one.
     pub pings: Vec<crate::social::Ping>,
     pub next_ping: u16,
-    /// Lobby requests: (who asks, whom).
-    pub party_asks: Vec<(u8, u8)>,
     ent_wrapped: bool,
     pub uav_until: [f64; 2],
     /// Enemies bots have just spotted: (where, when, the team that saw them) — what a
@@ -341,7 +339,6 @@ impl Game {
             next_ent: 1,
             pings: Vec::new(),
             next_ping: 0,
-            party_asks: Vec::new(),
             ent_wrapped: false,
             uav_until: [0.0; 2],
             intel: Vec::new(),

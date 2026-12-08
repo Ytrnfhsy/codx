@@ -228,21 +228,26 @@ impl Game {
             bomb,
             shots,
             br: self.br_snap(id),
-            ready: (self.cfg.ready_check && self.state == MatchState::Warmup).then(|| {
-                let humans = self
-                    .players
-                    .iter()
-                    .flatten()
-                    .filter(|p| !p.is_bot() && p.team.is_playing())
-                    .count();
-                let me = self.p(id).is_some_and(|p| p.ready);
-                let left = self
-                    .ready_deadline
-                    .map_or(0, |t| (t - self.time).max(0.0).ceil() as u16);
-                ((humans - self.unready()) as u8, humans as u8, me, left)
-            }),
+            // (the battle royale's warm-up counts down by itself: `time_left`)
+            ready: (self.cfg.ready_check
+                && self.state == MatchState::Warmup
+                && self.mode != Mode::Br)
+                .then(|| {
+                    let humans = self
+                        .players
+                        .iter()
+                        .flatten()
+                        .filter(|p| !p.is_bot() && p.team.is_playing())
+                        .count();
+                    let me = self.p(id).is_some_and(|p| p.ready);
+                    let left = self
+                        .ready_deadline
+                        .map_or(0, |t| (t - self.time).max(0.0).ceil() as u16);
+                    ((humans - self.unready()) as u8, humans as u8, me, left)
+                }),
             pings: self.pings_for(id),
-            lobby: self.lobby_for(id),
+            // (the server's own squad lobby is gone: squads come from the main lobby)
+            lobby: None,
         }
     }
 }

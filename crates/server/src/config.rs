@@ -91,6 +91,10 @@ pub struct BrConfig {
     pub revive_time: f32,
     /// Health they get up with.
     pub revive_hp: f32,
+    /// Seconds of the warm-up on the island (with a pistol, back at once after a death)
+    /// before the plane takes off; it starts with the first player and is cut to 10 s
+    /// once the server is full.
+    pub warmup: f32,
 }
 
 impl Default for BrConfig {
@@ -103,6 +107,7 @@ impl Default for BrConfig {
             bleed_time: 40.0,
             revive_time: 5.0,
             revive_hp: 30.0,
+            warmup: 60.0,
         }
     }
 }

@@ -46,6 +46,7 @@ impl Game {
         let tuning = &self.tuning;
         let max_speed = tuning.max_sprint_speed() * 1.2;
         let br_round = self.br.running;
+        let br_warmup = self.br_warmup();
         for p in self.players.iter_mut().flatten() {
             // gliding under a parachute is faster than running
             let speed = if p.body.chute != toon_shared::physics::Chute::None {
@@ -58,8 +59,15 @@ impl Game {
             p.item_budget = (p.item_budget + dt * ITEM_PER_SEC).min(ITEM_BUDGET_MAX);
             p.use_budget = (p.use_budget + dt * USE_PER_SEC).min(USE_BUDGET_MAX);
             if !p.alive {
-                if p.team.is_playing() && p.has_loadout && p.away_until.is_none() {
-                    let wait = if p.is_bot() { 0.0 } else { 3.0 };
+                if p.team.is_playing() && (p.has_loadout || br_warmup) && p.away_until.is_none() {
+                    // (the battle royale's warm-up: back half a second after a death)
+                    let wait = if p.is_bot() {
+                        0.0
+                    } else if br_warmup {
+                        0.5
+                    } else {
+                        3.0
+                    };
                     if time >= p.respawn_at + wait {
                         auto_spawn.push(p.id);
                     }
