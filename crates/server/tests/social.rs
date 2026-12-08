@@ -8,6 +8,15 @@ use toon_shared::map::MapId;
 use toon_shared::protocol::{MarkAt, PingWhat, C2S};
 use toon_shared::{Mode, Team};
 
+/// Came with squad `tag` from the main lobby (no places to keep: all of it is here).
+fn squad(tag: u64) -> C2S {
+    C2S::Squad {
+        tag,
+        size: 1,
+        fill: true,
+    }
+}
+
 fn join(g: &mut Game, port: u16, name: &str, team: Option<Team>) -> u8 {
     let id = g
         .connect(
@@ -278,10 +287,6 @@ fn the_battle_royale_warms_up_on_the_island() {
         assert!(p.in_plane && !p.alive);
         assert_eq!((p.kills, p.deaths), (0, 0));
     }
-    // one goes back to the lobby: out of the round, waiting for the next match
-    g.handle(a, C2S::ToLobby);
-    let p = g.p(a).unwrap();
-    assert!(!p.alive && !p.in_plane && p.lobby_wait);
 }
 
 #[test]
@@ -313,7 +318,7 @@ fn a_squad_from_the_main_lobby_stays_together() {
         )
         .unwrap();
     for id in [a, b] {
-        g.handle(id, C2S::PartyTag(77));
+        g.handle(id, squad(77));
         g.handle(id, C2S::JoinTeam(None));
     }
     let party = |g: &Game, id: u8| g.p(id).unwrap().party;
@@ -333,7 +338,7 @@ fn a_squad_from_the_main_lobby_stays_together() {
                 )
                 .unwrap();
             if k % 2 == 1 {
-                g.handle(id, C2S::PartyTag(5));
+                g.handle(id, squad(5));
             }
             g.handle(id, C2S::JoinTeam(None));
             id

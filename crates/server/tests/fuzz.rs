@@ -8,7 +8,7 @@ use toon_server::game::Game;
 use toon_shared::consts::TICK_DT;
 use toon_shared::map::MapId;
 use toon_shared::net::Channel;
-use toon_shared::protocol::{InputState, MarkAt, PartyCmd, C2S};
+use toon_shared::protocol::{InputState, MarkAt, C2S};
 use toon_shared::rng::Rng;
 use toon_shared::weapons::{Loadout, WeaponId, DEFAULT_CLASSES};
 use toon_shared::{Mode, Team};
@@ -172,13 +172,21 @@ fn random_br_msg(rng: &mut Rng, g: &Game) -> C2S {
             _ if rng.chance(0.5) => MarkAt::Remove(rng.below(65536) as u16),
             _ => MarkAt::Clear,
         }),
-        23 => C2S::Party(PartyCmd::Ask(small(rng))),
-        24 => C2S::Party(if rng.chance(0.5) {
-            PartyCmd::Accept(small(rng))
-        } else {
-            PartyCmd::Decline(small(rng))
-        }),
-        25 => C2S::Party(PartyCmd::Leave),
+        23 => C2S::Squad {
+            tag: small(rng) as u64,
+            size: small(rng),
+            fill: rng.chance(0.5),
+        },
+        24 => C2S::Squad {
+            tag: rng.below(usize::MAX) as u64,
+            size: rng.below(256) as u8,
+            fill: rng.chance(0.5),
+        },
+        25 => C2S::Squad {
+            tag: 0,
+            size: small(rng),
+            fill: rng.chance(0.5),
+        },
         0 => C2S::UseMedkit,
         1 => C2S::UseBandage,
         2 => C2S::UseDrink,

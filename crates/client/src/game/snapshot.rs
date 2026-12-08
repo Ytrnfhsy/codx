@@ -270,7 +270,6 @@ impl GameClient {
         self.seen_pings
             .retain(|id| s.pings.iter().any(|p| p.id == *id));
         self.pings = s.pings;
-        self.lobby = s.lobby;
         let w = self.br.as_ref().map_or(Weather::Clear, |b| b.weather);
         if w != self.weather {
             self.weather = w;

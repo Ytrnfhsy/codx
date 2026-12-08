@@ -2,7 +2,6 @@
 
 mod allies;
 mod br_inventory;
-mod br_lobby;
 mod br_status;
 mod crosshair;
 mod killfeed;
@@ -10,6 +9,7 @@ mod markers;
 mod minimap;
 mod netsign;
 mod scope;
+mod squad_panel;
 pub use scope::smooth_hold;
 mod scoreboard;
 mod weapon_panel;
@@ -78,20 +78,6 @@ impl GameClient {
             self.draw_killcam(ui);
             self.draw_killfeed(ui);
             self.draw_chat(ui);
-            return self.draw_overlay(ui, settings);
-        }
-        // the battle royale lobby: its own screen until the plane takes off
-        if self.in_br_lobby() {
-            let leave = if self.overlay == Overlay::None {
-                self.draw_br_lobby(ui, settings)
-            } else {
-                None
-            };
-            self.draw_killfeed(ui);
-            self.draw_chat(ui);
-            if leave.is_some() {
-                return leave;
-            }
             return self.draw_overlay(ui, settings);
         }
 
@@ -462,29 +448,6 @@ impl GameClient {
                             MUTED,
                         );
                     }
-                }
-                // the squad lobby: whom to land with
-                if let Some(l) = &self.lobby {
-                    let (text, c) = match l.asking_me.first() {
-                        Some(&from) => (
-                            tr!(
-                                "{} хоче з тобою в загін — {}",
-                                "{} wants to team up with you — {}",
-                                self.name_of(from).unwrap_or("?"),
-                                key(Action::Squad)
-                            ),
-                            GOOD,
-                        ),
-                        None => (
-                            tr!(
-                                "{} — загін: обери, з ким висаджуватися",
-                                "{} — squad: pick whom to land with",
-                                key(Action::Squad)
-                            ),
-                            TEXT,
-                        ),
-                    };
-                    ui.centered(&text, cx, 196.0, 18, c);
                 }
             }
             MatchState::PreRound => {

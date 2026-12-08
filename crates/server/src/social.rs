@@ -3,8 +3,7 @@
 
 use crate::game::{Game, SEEN_LINGER};
 use glam::Vec3;
-use toon_shared::protocol::{EntSnap, MarkAt, MatchState, PingSnap, PingWhat};
-use toon_shared::Mode;
+use toon_shared::protocol::{EntSnap, MarkAt, PingSnap, PingWhat};
 
 /// How long a ping stays up, seconds.
 const SPOT_LIFE: f64 = 25.0;
@@ -252,12 +251,7 @@ impl Game {
             .collect()
     }
 
-    // ---- the squad lobby
-
-    /// The lobby is open: a battle royale in squads that has not started yet.
-    pub fn lobby_open(&self) -> bool {
-        self.mode == Mode::Br && matches!(self.state, MatchState::Warmup | MatchState::PreRound)
-    }
+    // ---- squads from the main lobby
 
     fn party_size(&self, party: u8) -> usize {
         if party == 0 {
@@ -285,7 +279,7 @@ impl Game {
 
     /// A squad from the main lobby: the ones with the same tag are put together (in the
     /// battle royale's lobby squads; the team modes pick their team by it).
-    pub fn on_party_tag(&mut self, id: u8, tag: u64) {
+    fn on_party_tag(&mut self, id: u8, tag: u64) {
         if let Some(p) = self.pm(id) {
             p.party_tag = tag;
         }
@@ -368,28 +362,6 @@ impl Game {
     pub fn party_forget(&mut self, id: u8) {
         self.pings.retain(|p| p.from != id);
         self.tidy_parties();
-    }
-
-    /// Back to the lobby in the middle of a battle royale match: out of the round (as if
-    /// knocked out: the things stay in a box), waiting there for the next match.
-    pub fn to_lobby(&mut self, id: u8) {
-        if self.mode != Mode::Br || self.lobby_open() {
-            return;
-        }
-        let Some(p) = self.p(id) else { return };
-        if !p.team.is_playing() || p.lobby_wait {
-            return;
-        }
-        if p.alive {
-            self.kill(id, None, toon_shared::weapons::Cause::World, false);
-        }
-        if let Some(p) = self.pm(id) {
-            p.in_plane = false;
-            p.alive = false;
-            p.spectating = None;
-            p.ready = false;
-            p.lobby_wait = true;
-        }
     }
 
     /// The squads for the round: the lobby's squads first (too many for the size: the

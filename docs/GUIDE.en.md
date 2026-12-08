@@ -53,8 +53,7 @@ Modes:
   by default; no more than 10 s once the server is full). Before the plane takes off the island
   is as new: loot, damage, health and the warm-up's score are reset. Squads come together in the
   main lobby (see "Playing"): the server keeps places for the rest of a squad for 30 s and does
-  not start the match before. In the middle of a match the `Esc` menu has "Back to the lobby":
-  you are out of the round (your things stay in a box) and wait for the next match. Once out (or when the round is
+  not start the match before. Once out (or when the round is
   over), `Enter` or "Play again" in the `Esc` menu goes back to the main lobby and looks for a
   new match at once (a squad's leader looks, the others get ready). Players who picked no squad fill the incomplete ones in
   the order they joined, then bots. Squadmates do not hurt each other, see each other's
@@ -519,7 +518,6 @@ clipboard, and a held `Backspace` keeps deleting.
 | Bandage / energy drink / what to throw (battle royale) | `B` / `N` / `X` |
 | Map (battle royale): LMB puts a marker, RMB removes it | `M` |
 | Ping what you look at; twice quickly: "enemy here" | middle mouse button |
-| Squad lobby (battle royale, before the start) | `F2` |
 | Ready for the match / break (before the match starts) | `F1` |
 | Use a killstreak | `5` (or `4`) |
 | Scoreboard | `Tab` |

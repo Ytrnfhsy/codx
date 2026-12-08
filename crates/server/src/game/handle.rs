@@ -148,9 +148,6 @@ impl Game {
             },
             C2S::Mark(at) => self.on_mark(id, at),
             // (older games' squad lobby on the server: gone)
-            C2S::Party(_) => {}
-            C2S::ToLobby => self.to_lobby(id),
-            C2S::PartyTag(tag) => self.on_party_tag(id, tag),
             C2S::Squad { tag, size, fill } => self.on_squad(id, tag, size, fill),
             C2S::Marker(m) => {
                 if let Some(p) = self.pm(id) {
