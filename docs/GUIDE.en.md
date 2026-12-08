@@ -788,6 +788,7 @@ An example: [`server.example.json`](../server.example.json). The main fields:
 | `http_enabled` | turns on the web page and the admin panel |
 | `public` | show the server on the game's public list (`null`: not asked yet) |
 | `master` | the public list's address (`https://master.pagani.com.ua`) |
+| `public_addr` | the address the list shows the server at (an IP or `IP:port`) when it would see another — the list and the server on one machine or one network; empty: the one the server announces from |
 | `geoip` | the country by IP on the "Players" page (asked of ip-api.com: the players' addresses go to that service; `false` turns it off) |
 | `threads` | how many threads the enemy visibility check may use (1, the default, keeps it on one core; 0 takes one per core). In a battle royale with dozens of people it is the costliest part of the tick; more threads give the same answer sooner |
 | `require_same_version` | let in only players with the same game version as the server (`true`; see [Updates](#updates)) |
@@ -882,6 +883,19 @@ In the game, "Find servers" shows, besides favourites, recent servers and the lo
   the same machine the list takes the server's address from `CF-Connecting-IP` / `X-Real-IP` /
   `X-Forwarded-For`. At most 8 servers per IP; only servers with the same protocol version get
   into the game.
+* **Internet addresses only.** A server at an address of the list's own machine or of a local
+  network (127.x, 10.x, 172.16–31.x, 192.168.x, 100.64–127.x, IPv6 `fc00::/7`, `fe80::`) is not
+  listed: nobody on the internet could reach it. The server then says in its console that the
+  list sees no internet address. That happens when the list and the server are on one machine or
+  one network: put the server's public IP in `server.json` — `"public_addr": "203.0.113.9"` (or
+  `"IP:port"` when the port outside is another); the list takes it if the server answers over
+  UDP there. A list for one local network: `toon-server --master --allow-private`.
+* **Playing from the server's own network.** The list shows the server's public IP, and a game
+  on a computer in the same network goes there. Whether the packets arrive is the router's
+  business: it needs *NAT loopback* (*hairpin NAT*, "NAT reflection"). Without it the server is
+  on the list but cannot be joined from the home network: join it through "Servers by hand" at
+  its local address (`192.168.x.x:27015`), or turn NAT loopback on in the router. Players on the
+  internet are not affected.
 
 ## Updates
 
