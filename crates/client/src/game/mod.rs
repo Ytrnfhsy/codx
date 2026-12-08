@@ -522,6 +522,8 @@ pub struct GameClient {
     protection_dropped: bool,
     /// Camera-only offset that eases out stair steps, stance changes and server corrections.
     cam_smooth: Vec3,
+    /// What is left of the last correction for the view to glide over (m).
+    fix_smooth: Vec3,
     /// The last correction's number, said back to the server with each input.
     pub fixed: u16,
     pub last_fire: f64,
@@ -905,6 +907,7 @@ impl GameClient {
             switch_dur: 0.5,
             protection_dropped: false,
             cam_smooth: Vec3::ZERO,
+            fix_smooth: Vec3::ZERO,
             fixed: 0,
             last_fire: -10.0,
             stamina: Tuning::default().movement.sprint_time,
@@ -1317,7 +1320,7 @@ impl GameClient {
                 * self.tuning.movement.view_bob;
             // (the smoothing never takes the view below the knees: whatever glides, the
             // camera stays up out of the floor)
-            let mut cam = self.eye() + self.cam_smooth + vec3(0.0, bob, 0.0);
+            let mut cam = self.eye() + self.cam_smooth + self.fix_smooth + vec3(0.0, bob, 0.0);
             cam.y = cam.y.max(self.body.pos.y + PRONE_EYE * 0.8);
             return (cam, self.yaw + s.x + shake.x, self.pitch + s.y + shake.y);
         }
