@@ -90,6 +90,16 @@ pub fn unix_now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
+/// A friend: whom the public list knows by `pid`, and their name when last seen.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Friend {
+    pub pid: String,
+    pub name: String,
+}
+
+/// The most friends kept.
+pub const FRIENDS_MAX: usize = 50;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -124,6 +134,9 @@ pub struct Settings {
     pub last_match: Option<LastMatch>,
     /// The mode picked in the main lobby ("br", "tdm", "sab").
     pub play_mode: String,
+    /// Friends, kept on this computer: their id on the public list and the name they had.
+    #[serde(default)]
+    pub friends: Vec<Friend>,
     pub name: String,
     pub address: String,
     pub password: String,
@@ -219,6 +232,7 @@ impl Settings {
             last_match: None,
             player_secret: String::new(),
             party_token: String::new(),
+            friends: Vec::new(),
             play_mode: "br".into(),
             name: format!(
                 "{}{}",
