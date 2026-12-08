@@ -185,6 +185,10 @@ pub struct ServerConfig {
     pub public: Option<bool>,
     /// The public list's address ("host:port").
     pub master: String,
+    /// The address the public list shows this server at (an IP, or IP:port), when it
+    /// would see another: the list and the server on one machine or one network, or the
+    /// server reached through a forwarded address. Empty: the one it announces from.
+    pub public_addr: String,
     /// The admin's player list shows each address's country, asked of ip-api.com (the
     /// players' addresses go to that service; false keeps them here).
     pub geoip: bool,
@@ -267,6 +271,7 @@ impl Default for ServerConfig {
             seed: None,
             public: None,
             master: toon_shared::consts::MASTER_DEFAULT.into(),
+            public_addr: String::new(),
             tuning: tuning_json(&Tuning::default()),
         }
     }

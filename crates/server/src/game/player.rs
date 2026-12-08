@@ -256,7 +256,7 @@ impl Player {
             name,
             lang: Lang::Uk,
             ip: addr
-                .map(|a| a.ip().to_string())
+                .map(|a| a.ip().to_canonical().to_string())
                 .unwrap_or_else(|| "bot".into()),
             addr,
             bot: None,
