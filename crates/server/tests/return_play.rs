@@ -236,6 +236,20 @@ impl Game {
                 }
             }
             S2C::Scoreboard(rows) => self.rows = rows,
+            // (doors shut and open as the game sees them: walking runs into the shut ones)
+            S2C::Doors(open) => {
+                if let Some(w) = &mut self.world {
+                    for k in 0..w.doors.len() {
+                        let state = open.iter().find(|o| o.0 as usize == k).map_or(0, |o| o.1);
+                        w.set_door_state(k, state);
+                    }
+                }
+            }
+            S2C::Door(k, open) => {
+                if let Some(w) = self.world.as_mut().filter(|w| (k as usize) < w.doors.len()) {
+                    w.set_door_state(k as usize, open);
+                }
+            }
             S2C::RconReply(r) => self.note(format!("rcon: {r}")),
             S2C::Kill {
                 victim_name,
@@ -546,6 +560,9 @@ fn server(mode: &str, map: &str, port: u16) -> toon_server::ServerHandle {
     toon_server::start(cfg, None).expect("server starts")
 }
 
+/// A spot of the island with nothing to walk into for 20 m round, and level.
+const OPEN_SPOT: &str = "-201 -49";
+
 /// In the game and on its feet, wherever the mode puts us.
 fn into_play(g: &mut Game, mode: Mode) {
     match mode {
@@ -558,7 +575,11 @@ fn into_play(g: &mut Game, mode: Mode) {
             );
             g.chan.send_reliable(&C2S::BrJump);
             g.run(0.5, 0.0);
-            g.rcon("bots passive on; land; give gun uar15");
+            // (on open, level ground with nothing for 20 m round: where the plane let us
+            // jump would do as well, but there walking may run into a wall)
+            g.rcon(&format!(
+                "bots passive on; goto {OPEN_SPOT}; give gun uar15"
+            ));
             // (protected after landing: no shooting, nobody shoots at it)
             g.chan.send_reliable(&C2S::DropProtection);
             g.run(1.0, 0.0);
@@ -624,7 +645,13 @@ fn plays_as_before(g: &mut Game, mode: Mode, gun: Option<(u16, Kind)>) {
             g.walk(left);
             g.chan.send_reliable(&C2S::tap(kind, gun));
             assert!(g.until(2.0, |g| !g.results.is_empty()));
-            assert_eq!(g.results.last().unwrap(), &(gun, None), "not taken");
+            assert_eq!(
+                g.results.last().unwrap(),
+                &(gun, None),
+                "not taken: we are at {}, the gun at {at} ({} positions put back)",
+                g.body.pos,
+                g.corrections - before
+            );
         }
         None => g.walk(10.0),
     }
@@ -706,6 +733,9 @@ fn crash_in(mode: Mode, map: &str, port: u16) {
     into_play(&mut g, mode);
     // (a battle royale: a gun left lying here, and then 10 m off it)
     let gun = if mode == Mode::Br {
+        // (looking one way, the server too: the gun lands a step in front)
+        g.yaw = 0.0;
+        g.run(0.3, 0.0);
         let known: Vec<u16> = g.ents.keys().copied().collect();
         g.chan
             .send_reliable(&C2S::Item(ItemAction::Drop(Item::Weapon(0), 1)));
