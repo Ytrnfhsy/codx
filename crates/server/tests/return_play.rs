@@ -38,6 +38,8 @@ struct Game {
     t0: Instant,
     shift: f64,
     seq: u32,
+    /// The last correction's number.
+    fixed: u16,
     rcon_seq: u32,
     id: Option<u8>,
     nonce: u64,
@@ -83,6 +85,7 @@ impl Game {
             shift,
             seq: 0,
             rcon_seq: 0,
+            fixed: 0,
             id: None,
             nonce: 0,
             life: 0,
@@ -136,6 +139,8 @@ impl Game {
             .unwrap();
         self.chan = Channel::new();
         self.snaps.clear();
+        // (the server counts its corrections for each connection, as the game does)
+        self.fixed = 0;
         self.id = None;
         self.hello();
     }
@@ -189,7 +194,8 @@ impl Game {
                 self.alive = true;
                 self.weapon = loadout.primary;
             }
-            S2C::Correction { pos, life } => {
+            S2C::Correction { pos, life, n, .. } => {
+                self.fixed = n;
                 if life == self.life {
                     self.corrections += 1;
                     self.body.pos = Vec3::from_array(pos);
@@ -230,6 +236,20 @@ impl Game {
                 }
             }
             S2C::Scoreboard(rows) => self.rows = rows,
+            // (doors shut and open as the game sees them: walking runs into the shut ones)
+            S2C::Doors(open) => {
+                if let Some(w) = &mut self.world {
+                    for k in 0..w.doors.len() {
+                        let state = open.iter().find(|o| o.0 as usize == k).map_or(0, |o| o.1);
+                        w.set_door_state(k, state);
+                    }
+                }
+            }
+            S2C::Door(k, open) => {
+                if let Some(w) = self.world.as_mut().filter(|w| (k as usize) < w.doors.len()) {
+                    w.set_door_state(k as usize, open);
+                }
+            }
             S2C::RconReply(r) => self.note(format!("rcon: {r}")),
             S2C::Kill {
                 victim_name,
@@ -290,6 +310,7 @@ impl Game {
                 // (how far behind it shows the others: since the newest snapshot came)
                 interp_ms: self.snap_at.elapsed().as_millis().min(1000) as u16,
                 snap_ack: self.snaps.ack(),
+                fixed: self.fixed,
                 at: self.clock(),
             });
             self.chan.send_unreliable(&input);
@@ -329,6 +350,18 @@ impl Game {
             cmd: cmd.into(),
         });
         self.run(0.3, 0.0);
+    }
+
+    /// A step the server does not take (30 m at once): it puts us back where it has us
+    /// (what we send from then on carries its correction's number). Where that is; none
+    /// if it did not answer (it does not take what we send at all).
+    fn put_back(&mut self) -> Option<Vec3> {
+        let (before, at) = (self.corrections, self.body.pos);
+        self.body.pos += vec3(30.0, 0.0, 0.0);
+        self.frame(0.0);
+        self.body.pos = at;
+        self.until(2.0, |g| g.corrections > before)
+            .then_some(self.body.pos)
     }
 
     /// Walks `m` metres straight on (the shared physics; about as far).
@@ -527,6 +560,9 @@ fn server(mode: &str, map: &str, port: u16) -> toon_server::ServerHandle {
     toon_server::start(cfg, None).expect("server starts")
 }
 
+/// A spot of the island with nothing to walk into for 20 m round, and level.
+const OPEN_SPOT: &str = "-201 -49";
+
 /// In the game and on its feet, wherever the mode puts us.
 fn into_play(g: &mut Game, mode: Mode) {
     match mode {
@@ -539,7 +575,11 @@ fn into_play(g: &mut Game, mode: Mode) {
             );
             g.chan.send_reliable(&C2S::BrJump);
             g.run(0.5, 0.0);
-            g.rcon("bots passive on; land; give gun uar15");
+            // (on open, level ground with nothing for 20 m round: where the plane let us
+            // jump would do as well, but there walking may run into a wall)
+            g.rcon(&format!(
+                "bots passive on; goto {OPEN_SPOT}; give gun uar15"
+            ));
             // (protected after landing: no shooting, nobody shoots at it)
             g.chan.send_reliable(&C2S::DropProtection);
             g.run(1.0, 0.0);
@@ -605,11 +645,24 @@ fn plays_as_before(g: &mut Game, mode: Mode, gun: Option<(u16, Kind)>) {
             g.walk(left);
             g.chan.send_reliable(&C2S::tap(kind, gun));
             assert!(g.until(2.0, |g| !g.results.is_empty()));
-            assert_eq!(g.results.last().unwrap(), &(gun, None), "not taken");
+            assert_eq!(
+                g.results.last().unwrap(),
+                &(gun, None),
+                "not taken: we are at {}, the gun at {at} ({} positions put back)",
+                g.body.pos,
+                g.corrections - before
+            );
         }
         None => g.walk(10.0),
     }
     assert_eq!(g.corrections, before, "{mode:?}: the position was put back");
+    // and the server has us where we walked to (it takes what we send)
+    let walked = g.body.pos;
+    let held = g.put_back();
+    assert!(
+        held.is_some_and(|h| h.distance(walked) < 0.5),
+        "{mode:?}: we are at {walked}, the server has us at {held:?} (none: it takes nothing we send)"
+    );
     // (in a battle royale the gun taken 10 m off shows the server has us where we are;
     // its bots run off too fast to measure by)
     if gun.is_some() {
@@ -680,6 +733,9 @@ fn crash_in(mode: Mode, map: &str, port: u16) {
     into_play(&mut g, mode);
     // (a battle royale: a gun left lying here, and then 10 m off it)
     let gun = if mode == Mode::Br {
+        // (looking one way, the server too: the gun lands a step in front)
+        g.yaw = 0.0;
+        g.run(0.3, 0.0);
         let known: Vec<u16> = g.ents.keys().copied().collect();
         g.chan
             .send_reliable(&C2S::Item(ItemAction::Drop(Item::Weapon(0), 1)));
@@ -732,6 +788,9 @@ fn short_drop() {
     let mut srv = server("tdm", "depot", port);
     let mut g = Game::start(port, 0.0);
     into_play(&mut g, Mode::Tdm);
+    // (the server has put us back once already: the new connection's inputs count from
+    // nothing, as its corrections do)
+    assert!(g.put_back().is_some() && g.fixed > 0, "not put back");
     let id = g.id;
     std::thread::sleep(Duration::from_millis(500));
     g.new_connection();

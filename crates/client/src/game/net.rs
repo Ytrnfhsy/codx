@@ -205,6 +205,7 @@ impl GameClient {
                     self.body.on_ground = false;
                 }
                 self.cam_smooth = Vec3::ZERO;
+                self.fix_smooth = Vec3::ZERO;
                 self.want_stance = Stance::Stand;
                 self.yaw = yaw;
                 self.pitch = 0.0;
@@ -267,14 +268,23 @@ impl GameClient {
                     }
                 }
             }
-            S2C::Correction { pos, life } => {
-                self.netstat.corrections += 1;
+            // (its number, said back with each input, is the connection's: `NetClient`)
+            S2C::Correction { pos, life, why, .. } => {
                 if life == self.life {
                     let new = Vec3::from_array(pos);
-                    // small corrections glide instead of teleporting the view
+                    if why != fix::PLACED {
+                        let off = (self.body.pos - new).length();
+                        let n = &mut self.netstat;
+                        n.corrections += 1;
+                        n.fixes[(why as usize).min(n.fixes.len() - 1)] += 1;
+                        n.fix_metres += off;
+                        n.fix_most = n.fix_most.max(off);
+                    }
+                    // the view glides there over a tenth of a second instead of jumping
+                    // (out of a car it is put there at once)
                     let err = self.body.pos - new;
-                    if err.length() < 2.0 {
-                        self.cam_smooth += err;
+                    if why != fix::PLACED && err.length() < 20.0 {
+                        self.fix_smooth += err;
                     }
                     self.body.pos = new;
                     self.body.vel = Vec3::ZERO;

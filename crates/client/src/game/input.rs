@@ -1198,6 +1198,7 @@ impl GameClient {
                 interp_ms: (self.interp * 1000.0).round() as u16,
                 snap_ack: self.snaps.ack(),
                 at: crate::clock::now(),
+                fixed: self.net.fixed(),
             }));
             self.net.flush();
         }
@@ -1216,6 +1217,11 @@ impl GameClient {
         self.hold_shown = crate::hud::smooth_hold(self.hold_shown, found, dt);
         self.shake = (self.shake - dt * 2.5).max(0.0);
         self.cam_smooth *= (-dt * 14.0).exp();
+        // (a correction: 95% of the way in a tenth of a second)
+        self.fix_smooth *= (-dt * 30.0).exp();
+        if self.fix_smooth.length() < 0.001 {
+            self.fix_smooth = Vec3::ZERO;
+        }
         if self.cam_smooth.length() < 0.001 {
             self.cam_smooth = Vec3::ZERO;
         }

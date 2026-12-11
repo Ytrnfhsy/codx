@@ -1,6 +1,18 @@
 //! Checks on where clients say they are: running, jumping, falls.
 
 use super::*;
+use toon_shared::protocol::fix;
+
+/// `--profile`'s names for how far each kind of correction moved a player (m).
+const FIX_METRES: [&str; fix::COUNT] = [
+    "correction m: placed",
+    "correction m: speed",
+    "correction m: wall",
+    "correction m: height",
+    "correction m: parachute",
+    "correction m: drop",
+    "correction m: round hold",
+];
 
 impl Game {
     pub(super) fn on_input(&mut self, id: u8, inp: InputState) {
@@ -8,6 +20,8 @@ impl Game {
         // in a car the car moves you: only where you look counts
         let seated = !self.cars.is_empty() && self.seat_of(id).is_some();
         let world = &self.world;
+        let now = self.time;
+        let sprint = self.tuning.max_sprint_speed();
         let Some(p) = self.players[id as usize].as_mut() else {
             return;
         };
@@ -24,7 +38,14 @@ impl Game {
         if inp.pitch.is_finite() {
             p.pitch = inp.pitch.clamp(-1.55, 1.55);
         }
+        // (every input, whatever it is from: the time between them)
+        let time = p.move_time(inp.at, now);
         if !p.alive || inp.life != p.life {
+            return;
+        }
+        // sent before the game took our last correction: from where it no longer is (one
+        // correction, not one for each input already on its way)
+        if inp.fixed != p.fix_n {
             return;
         }
         if p.fall_life != p.life {
@@ -55,9 +76,21 @@ impl Game {
         let dh = vec3(new.x - old.x, 0.0, new.z - old.z).length();
         let dy = (new.y - old.y).abs();
         let skydiving = p.body.chute != toon_shared::physics::Chute::None;
-        let mut ok = dh <= p.move_budget + 0.25 && (dy <= 4.0 || skydiving && dy <= 8.0);
+        // as far as the fastest goes in the time since the last input; what goes further
+        // comes out of a quarter of a metre (paid back by going slower) and where the
+        // server put them
+        let by_time = p.move_speed(sprint) * time;
+        let allowed = by_time + p.move_grace + (MOVE_OVER_MAX - p.move_over).max(0.0);
+        // (why it is refused, if it is: `fix::*`)
+        let mut why = None;
         if frozen && dh > 0.05 {
-            ok = false;
+            why = Some(fix::FROZEN);
+        } else if dh > allowed {
+            why = Some(fix::BUDGET);
+        } else if skydiving && dy > 8.0 {
+            why = Some(fix::CHUTE);
+        } else if !skydiving && dy > 4.0 {
+            why = Some(fix::STEP);
         }
         // standing on something (a floor, the ground, a ladder, the water)?
         let supported = toon_shared::physics::in_deep_water(world, new)
@@ -70,20 +103,50 @@ impl Game {
             p.by_wall = true;
         }
         let rise = if p.by_wall { kicks } else { jump };
-        if ok && !skydiving && !supported && new.y > p.support_y + rise + MAX_AIR_RISE {
-            ok = false;
+        if why.is_none() && !skydiving && !supported && new.y > p.support_y + rise + MAX_AIR_RISE {
+            why = Some(fix::HEIGHT);
         }
         let mut fell = 0.0;
-        if ok {
+        if why.is_none() {
             let mut bb = body_box(new, stance.height());
             bb.min += Vec3::splat(0.03);
             bb.max -= Vec3::splat(0.03);
             if world.overlaps(&bb) {
-                ok = false;
+                why = Some(fix::WALL);
             }
         }
-        if ok {
-            p.move_budget = (p.move_budget - dh).max(0.0);
+        if let Some(why) = why {
+            p.fix_n = p.fix_n.wrapping_add(1);
+            let (life, n) = (p.life, p.fix_n);
+            let pos = p.body.pos.to_array();
+            let off = (new - old).length();
+            p.fixes[why as usize] += 1;
+            if prof::enabled() {
+                prof::value("corrections", 1.0);
+                prof::value(FIX_METRES[why as usize], off as f64);
+            }
+            // (the big ones are what a player sees as a jerk)
+            if off > 0.5 {
+                eprintln!(
+                    "[move] {} put back {:.1} m: {} (moved {:.2} m of {:.2} allowed, {:.2} up/down, stance {:?}{})",
+                    p.name,
+                    off,
+                    fix::name(why),
+                    dh,
+                    allowed,
+                    new.y - old.y,
+                    stance,
+                    if skydiving { ", parachute" } else { "" }
+                );
+            }
+            self.outbox
+                .push((Dest::One(id), S2C::Correction { pos, life, why, n }, true));
+        } else {
+            let over = dh - by_time;
+            let from_grace = over.clamp(0.0, p.move_grace);
+            p.move_grace -= from_grace;
+            p.move_over = (p.move_over + over - from_grace).max(0.0);
+            p.moved += dh;
             p.body.pos = new;
             // (the client's word for its speed: finite and no faster than anything moves
             // here, as grenades inherit it)
@@ -134,11 +197,6 @@ impl Game {
                 // sinking slowly: the canopy is open
                 p.body.chute = toon_shared::physics::Chute::Open;
             }
-        } else {
-            let life = p.life;
-            let pos = p.body.pos.to_array();
-            self.outbox
-                .push((Dest::One(id), S2C::Correction { pos, life }, true));
         }
         // (a jump back down to where one stood never hurts, however high the tuning jumps)
         let safe = SAFE_FALL.max(self.tuning.jump_height() + 1.0);

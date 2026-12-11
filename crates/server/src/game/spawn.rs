@@ -288,7 +288,8 @@ impl Game {
         p.life = p.life.wrapping_add(1);
         p.protected_until = protected_until;
         p.history.clear();
-        p.move_budget = 1.0;
+        p.move_grace = 1.0;
+        p.move_over = 0.0;
         p.last_damage = -100.0;
         p.progress = 0.0;
         let life = p.life;

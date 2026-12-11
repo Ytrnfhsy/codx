@@ -258,6 +258,7 @@ fn run(s: &Scene, threads: usize, whole: bool, plain: bool) {
                 slot: p.slot,
                 interp_ms: 100,
                 snap_ack: receivers[id as usize].ack(),
+                fixed: 0,
                 at: f64::NAN,
             };
             let c = up[id as usize].as_mut().unwrap();

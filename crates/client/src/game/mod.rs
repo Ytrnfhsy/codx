@@ -265,8 +265,12 @@ pub struct NetStat {
     /// last snapshot left them (nothing newer to move them towards yet).
     pub frames: u64,
     pub starved: u64,
-    /// Our position put back by the server.
+    /// Our position put back by the server, by why (`fix::*`), and how far (m): all of
+    /// them, and the biggest.
     pub corrections: u64,
+    pub fixes: [u64; fix::COUNT],
+    pub fix_metres: f32,
+    pub fix_most: f32,
     /// Snapshots that came after a newer one (dropped), and the shot effects in them not
     /// seen before (shown all the same).
     pub stale: u64,
@@ -291,6 +295,22 @@ pub struct NetStat {
 }
 
 impl NetStat {
+    /// The corrections by why, those that came up: "speed 3, wall 1".
+    pub fn fixes_by_why(&self) -> String {
+        let v: Vec<String> = self
+            .fixes
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| **n > 0)
+            .map(|(why, n)| format!("{} {n}", fix::name(why as u8)))
+            .collect();
+        if v.is_empty() {
+            "-".into()
+        } else {
+            v.join(", ")
+        }
+    }
+
     /// The report's lines on what came through and how.
     pub fn lines(&self) -> Vec<String> {
         let mut g = self.gaps.clone();
@@ -320,7 +340,13 @@ impl NetStat {
                 "snapshot deltas told against one we did not have (dropped): {}",
                 self.unbuilt
             ),
-            format!("our position put back by the server: {} times", self.corrections),
+            format!(
+                "our position put back by the server: {} times ({}), {:.1} m in all, the biggest {:.2} m",
+                self.corrections,
+                self.fixes_by_why(),
+                self.fix_metres,
+                self.fix_most
+            ),
             {
                 let mut v = self.interp.clone();
                 v.sort_by(f32::total_cmp);
@@ -496,6 +522,8 @@ pub struct GameClient {
     protection_dropped: bool,
     /// Camera-only offset that eases out stair steps, stance changes and server corrections.
     cam_smooth: Vec3,
+    /// What is left of the last correction for the view to glide over (m).
+    fix_smooth: Vec3,
     pub last_fire: f64,
     pub stamina: f32,
     /// Ran out of breath: no sprinting until some stamina is back (or Shift is let go),
@@ -877,6 +905,7 @@ impl GameClient {
             switch_dur: 0.5,
             protection_dropped: false,
             cam_smooth: Vec3::ZERO,
+            fix_smooth: Vec3::ZERO,
             last_fire: -10.0,
             stamina: Tuning::default().movement.sprint_time,
             winded: false,
@@ -1288,7 +1317,7 @@ impl GameClient {
                 * self.tuning.movement.view_bob;
             // (the smoothing never takes the view below the knees: whatever glides, the
             // camera stays up out of the floor)
-            let mut cam = self.eye() + self.cam_smooth + vec3(0.0, bob, 0.0);
+            let mut cam = self.eye() + self.cam_smooth + self.fix_smooth + vec3(0.0, bob, 0.0);
             cam.y = cam.y.max(self.body.pos.y + PRONE_EYE * 0.8);
             return (cam, self.yaw + s.x + shake.x, self.pitch + s.y + shake.y);
         }

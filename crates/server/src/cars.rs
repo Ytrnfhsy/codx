@@ -151,18 +151,23 @@ impl Game {
         // (a boat in the middle of the lake: into the water you go)
         let at = spot.unwrap_or(c.state.pos + vec3(0.0, 1.2, 0.0));
         let vel = c.state.velocity();
-        let life = self.p(id).map_or(0, |p| p.life);
-        if let Some(p) = self.pm(id) {
-            p.body.pos = at;
-            p.body.vel = vel * 0.5;
-            p.body.stance = toon_shared::physics::Stance::Stand;
-            p.move_budget = toon_shared::consts::MOVE_BUDGET_MAX;
-        }
+        let sprint = self.tuning.max_sprint_speed();
+        let Some(p) = self.pm(id) else { return };
+        p.body.pos = at;
+        p.body.vel = vel * 0.5;
+        p.body.stance = toon_shared::physics::Stance::Stand;
+        p.move_grace = p.move_grace_full(sprint);
+        p.move_over = 0.0;
+        // (what the game sent from its seat meanwhile is from before this)
+        p.fix_n = p.fix_n.wrapping_add(1);
+        let (life, n) = (p.life, p.fix_n);
         self.send(
             id,
             S2C::Correction {
                 pos: at.to_array(),
                 life,
+                why: toon_shared::protocol::fix::PLACED,
+                n,
             },
         );
     }

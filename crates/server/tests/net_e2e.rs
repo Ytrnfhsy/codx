@@ -92,6 +92,7 @@ fn join_move_and_shoot_over_udp() {
     let mut welcomed = false;
     let mut spawned: Option<(Body, f32, u16)> = None;
     let mut corrections = 0;
+    let mut fixed = 0u16;
     let mut snapshots = 0;
     let mut seq = 0;
     let mut fired = false;
@@ -133,7 +134,8 @@ fn join_move_and_shoot_over_udp() {
                         life,
                     ));
                 }
-                S2C::Correction { pos, .. } => {
+                S2C::Correction { pos, n, .. } => {
+                    fixed = n;
                     if state == MatchState::Playing {
                         corrections += 1;
                     }
@@ -193,7 +195,8 @@ fn join_move_and_shoot_over_udp() {
                 slot: 0,
                 interp_ms: 100,
                 snap_ack: snaps.ack(),
-                at: f64::NAN,
+                fixed,
+                at: t0.elapsed().as_secs_f64(),
             }));
             if can_move && !walking && !fired {
                 let eye = body.pos + glam::vec3(0.0, STAND_EYE, 0.0);

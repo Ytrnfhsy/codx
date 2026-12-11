@@ -64,6 +64,9 @@ pub(crate) struct Args {
     pub(crate) net: toon_shared::netsim::Impair,
     /// (Testing) once alive, play by itself: run, crouch, aim, shoot, tap the use key
     pub(crate) auto_play: bool,
+    /// (`--auto-play-br`) the battle royale's way instead: sprinting over the island
+    /// (in the warm-up too), steering down from the plane, watching once out.
+    pub(crate) auto_play_br: bool,
     /// (Testing) once a second one frame takes this much longer (ms): a slow machine's
     /// hitches, to see they are not taken for the network's.
     pub(crate) frame_hitch: f64,
@@ -207,6 +210,10 @@ fn parse(v: Vec<String>) -> Args {
                 i += 1;
             }
             "--auto-play" => a.auto_play = true,
+            "--auto-play-br" => {
+                a.auto_play = true;
+                a.auto_play_br = true;
+            }
             "--frame-hitch" => {
                 a.frame_hitch = next.and_then(|s| s.parse().ok()).unwrap_or(0.0);
                 i += 1;

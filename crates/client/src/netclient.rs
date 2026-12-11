@@ -22,6 +22,10 @@ pub struct NetClient {
     inbox: std::sync::mpsc::Receiver<(Instant, Vec<u8>)>,
     /// Tells the receiving thread to stop.
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The number of the last correction of our position on this connection, said back
+    /// with each input. The server counts them for each connection from nothing, so a new
+    /// one (`again`) starts from nothing too.
+    fixed: u16,
 }
 
 impl Drop for NetClient {
@@ -137,6 +141,7 @@ impl NetClient {
                 .filter(|i| i.active())
                 .map(|i| Link::new(*i, true, 1)),
             hello: (name.to_string(), password.to_string()),
+            fixed: 0,
         };
         c.chan.send_reliable(&C2S::Lang(toon_shared::lang::get()));
         // (before `Hello`: the places kept for the squad are ours)
@@ -167,6 +172,12 @@ impl NetClient {
 
     pub fn send_unreliable(&mut self, m: C2S) {
         self.chan.send_unreliable(&m);
+    }
+
+    /// The last correction's number on this connection (`InputState::fixed`): what we
+    /// send from now on is from where it put us.
+    pub fn fixed(&self) -> u16 {
+        self.fixed
     }
 
     /// Sends a datagram now.
@@ -253,7 +264,12 @@ impl NetClient {
                     self.last_recv = Instant::now();
                 }
                 let ago = (now - at).max(0.0);
-                out.extend(msgs.into_iter().map(|m| (ago, m)));
+                for m in msgs {
+                    if let S2C::Correction { n, .. } = m {
+                        self.fixed = n;
+                    }
+                    out.push((ago, m));
+                }
             }
         }
         out
@@ -581,6 +597,101 @@ mod tests {
             S2C::Welcome { id, .. } => Some(*id),
             _ => None,
         })
+    }
+
+    fn spawned(got: &[S2C]) -> Option<([f32; 3], u16)> {
+        got.iter().find_map(|m| match m {
+            S2C::Spawned { pos, life, .. } => Some((*pos, *life)),
+            _ => None,
+        })
+    }
+
+    /// An input 30 m off where we stand (the server puts it back), numbered as `fixed`;
+    /// the correction numbers that came for it.
+    fn jump_off(
+        net: &mut NetClient,
+        seq: u32,
+        (pos, life): ([f32; 3], u16),
+        fixed: u16,
+    ) -> Vec<u16> {
+        net.send_unreliable(C2S::Input(toon_shared::protocol::InputState {
+            seq,
+            life,
+            pos: [pos[0] + 30.0, pos[1], pos[2]],
+            vel: [0.0; 3],
+            yaw: 0.0,
+            pitch: 0.0,
+            stance: 0,
+            flags: toon_shared::protocol::flags::ON_GROUND,
+            slot: 0,
+            interp_ms: 100,
+            snap_ack: 0,
+            at: seq as f64 / 30.0,
+            fixed,
+        }));
+        talk(net, 0.5)
+            .into_iter()
+            .filter_map(|m| match m {
+                S2C::Correction { n, .. } => Some(n),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The server counts its corrections of our position for each connection from
+    /// nothing (an input numbered before the last one is from where we no longer are, and
+    /// not taken): a game come back on a new connection after a short drop counts from
+    /// nothing too, or nothing it sends is taken and it stands still on the server.
+    #[test]
+    fn corrections_are_counted_for_each_connection() {
+        let _ = PLAYER_SECRET.set([0x51; 16]);
+        let port = 28090 + (std::process::id() % 40) as u16;
+        let cfg = toon_server::config::ServerConfig {
+            ready_check: false,
+            port,
+            http_enabled: false,
+            bots: 0,
+            min_players: 1,
+            data_dir: std::env::temp_dir()
+                .join("tw-client-fixed")
+                .to_string_lossy()
+                .into(),
+            ..Default::default()
+        };
+        let mut server = toon_server::start(cfg, None).expect("server starts");
+        let addr = format!("127.0.0.1:{port}");
+        let mut first = NetClient::connect(&addr, "Повернення", "").unwrap();
+        first.send(C2S::JoinTeam(Some(Team::Axis)));
+        first.send(C2S::SetLoadout(toon_shared::weapons::DEFAULT_CLASSES[0].1));
+        let mut here = None;
+        let t = Instant::now();
+        while here.is_none() && t.elapsed() < Duration::from_secs(10) {
+            here = spawned(&talk(&mut first, 0.2));
+        }
+        let here = here.expect("spawned");
+        assert_eq!(first.fixed(), 0);
+        let fixed = first.fixed();
+        assert_eq!(jump_off(&mut first, 1, here, fixed), vec![1]);
+        assert_eq!(first.fixed(), 1, "the number is kept");
+        // the network went away for a while; the place was kept, as it was
+        std::thread::sleep(Duration::from_millis(500));
+        let mut second = first.again().unwrap();
+        // (in a team match it was off the field meanwhile and comes on again)
+        let (mut back, mut here) = (false, None);
+        let t = Instant::now();
+        while here.is_none() && t.elapsed() < Duration::from_secs(10) {
+            let got = talk(&mut second, 0.2);
+            back |= welcomed(&got).is_some();
+            here = spawned(&got);
+        }
+        assert!(back, "back");
+        let here = here.expect("on the field again");
+        assert_eq!(second.fixed(), 0, "a new connection counts from nothing");
+        let fixed = second.fixed();
+        // (the old connection's number: from before, not taken, nothing put back)
+        assert_eq!(jump_off(&mut second, 1, here, 1), Vec::<u16>::new());
+        assert_eq!(jump_off(&mut second, 2, here, fixed), vec![1], "taken");
+        server.shutdown();
     }
 
     /// A game whose server went silent comes again on a new connection (`again`) as the

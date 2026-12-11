@@ -124,6 +124,33 @@ fn auto_play(g: &mut GameClient, t: f64) {
     g.yaw = toon_shared::wrap_angle(g.yaw + clock::frame_time() * 0.5);
 }
 
+/// (Testing, `--auto-play-br`) the battle royale played the same way every run: alive,
+/// sprinting over the island with a jump now and then and a slow turn (fields, hills,
+/// the shore); under the plane, steering one way and the other down to the ground; out
+/// of it, watching (the next player every 10 s).
+fn auto_play_br(g: &mut GameClient, t: f64) {
+    use binds::Action as A;
+    let cycle = |period: f64, on: f64| t.rem_euclid(period) < on;
+    if !g.alive {
+        let next = g.spectate.is_some() && cycle(10.0, 0.05);
+        binds::fake(if next { &[A::Fire] } else { &[] });
+        return;
+    }
+    let mut held = vec![A::Forward];
+    if g.body.chute != toon_shared::physics::Chute::None {
+        held.push(if cycle(8.0, 4.0) { A::Left } else { A::Right });
+    } else {
+        held.push(A::Sprint);
+        if cycle(4.3, 0.1) {
+            held.push(A::Jump);
+        }
+    }
+    binds::fake(&held);
+    // (a slow turn, one way then the other: not into one wall for ever)
+    let turn = if cycle(40.0, 20.0) { 0.25 } else { -0.25 };
+    g.yaw = toon_shared::wrap_angle(g.yaw + clock::frame_time() * turn);
+}
+
 fn main() {
     let args = parse_args();
     let _ = netclient::IMPAIR.set(args.net);
@@ -1127,11 +1154,9 @@ fn automate(app: &mut App, g: &mut GameClient) {
         *auto_switch = false;
     }
     let held = clock::now() - start;
-    if g.alive
-        && !g.is_protected()
-        && g.state == toon_shared::protocol::MatchState::Playing
-        && alive_at.is_none()
-    {
+    let playing = g.state == toon_shared::protocol::MatchState::Playing
+        || args.auto_play_br && g.state == toon_shared::protocol::MatchState::Warmup;
+    if g.alive && !g.is_protected() && playing && alive_at.is_none() {
         *alive_at = Some(clock::now());
     }
     // (a tap: drawn for a second, from a while after spawning)
@@ -1143,7 +1168,9 @@ fn automate(app: &mut App, g: &mut GameClient) {
     if let Some(m) = args.lock_range {
         g.range_lock = Some((m, g.now));
     }
-    if args.auto_play {
+    if args.auto_play_br {
+        auto_play_br(g, held);
+    } else if args.auto_play {
         auto_play(g, since_alive);
     } else if args.open_scoreboard {
         binds::fake(&[binds::Action::Scoreboard]);

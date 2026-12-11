@@ -21,7 +21,7 @@ pub const MASTER_PORT: u16 = 27900;
 /// Where game servers announce themselves and the game finds them (a URL, or "host:port"
 /// for plain HTTP).
 pub const MASTER_DEFAULT: &str = "https://master.pagani.com.ua";
-pub const PROTOCOL_VERSION: u16 = 59;
+pub const PROTOCOL_VERSION: u16 = 60;
 /// Version of the game build: the release tag (`TW_VERSION`, set by CI for `v*` tags,
 /// without the `v`); for builds made by hand the nearest `v*` git tag (see build.rs), or
 /// the crate version without git.
@@ -87,8 +87,22 @@ pub const SAB_EXPLOSION_RADIUS: f32 = 12.0;
 
 /// What a client may do over time, each a budget that refills (the server's checks on
 /// what clients say and ask for):
-/// how far a player may move ahead of the server's clock (m)…
-pub const MOVE_BUDGET_MAX: f32 = 3.0;
+/// how far a player may move: as far as their fastest goes in the time between their
+/// inputs, by the client's own clock (`InputState::at`). Its stamps may run ahead of our
+/// clock by this much (s) at most: the spread of the way here, not time to bank…
+pub const MOVE_AHEAD_MAX: f32 = 0.25;
+/// …and what we heard nothing over may be made up for afterwards up to this (s): a link
+/// held up, the server's own hiccups (time standing still with the inputs coming in is
+/// not saved up)…
+pub const MOVE_BEHIND_MAX: f32 = 1.0;
+/// …further than that, this much (m) at most, paid back by going slower (the rounding of
+/// clocks and positions)…
+pub const MOVE_OVER_MAX: f32 = 0.25;
+/// …one input's share of time at most (s)…
+pub const MOVE_GAP_MAX: f32 = 1.0;
+/// …and where the server put them (a spawn, out of a car or a plane) this many seconds
+/// at their fastest besides, going in a second.
+pub const MOVE_GRACE_SECS: f32 = 1.0;
 /// …chat lines (at most this many at once, refilling this many a second)…
 pub const CHAT_BUDGET_MAX: f32 = 5.0;
 pub const CHAT_PER_SEC: f32 = 0.5;

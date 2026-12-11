@@ -477,6 +477,7 @@ mod tests {
                 slot: 0,
                 interp_ms: 100,
                 snap_ack: 0,
+                fixed: 0,
                 at: f64::NAN,
             }));
             let d = client.build_packet(t);

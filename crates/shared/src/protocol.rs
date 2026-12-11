@@ -34,6 +34,45 @@ pub mod flags {
     pub const KICKED: u8 = 16;
 }
 
+/// Why the server put a player back (`S2C::Correction::why`).
+pub mod fix {
+    /// Not a disagreement: the server placed the player (out of a car).
+    pub const PLACED: u8 = 0;
+    /// Further than the player could have run since the last input.
+    pub const BUDGET: u8 = 1;
+    /// Inside a wall (or anything solid).
+    pub const WALL: u8 = 2;
+    /// Higher above where they last stood than a jump (and its kicks off walls).
+    pub const HEIGHT: u8 = 3;
+    /// Up or down more than a step allows in one input, under a parachute.
+    pub const CHUTE: u8 = 4;
+    /// Up or down more than a step allows in one input, otherwise.
+    pub const STEP: u8 = 5;
+    /// Moving while the round holds everybody in place.
+    pub const FROZEN: u8 = 6;
+    pub const COUNT: usize = 7;
+
+    /// The reason in a word or two (in the game's language).
+    pub fn name(why: u8) -> &'static str {
+        let uk = crate::lang::get() == crate::lang::Lang::Uk;
+        let (u, e) = match why {
+            PLACED => ("розміщення", "placed"),
+            BUDGET => ("швидкість", "speed"),
+            WALL => ("стіна", "wall"),
+            HEIGHT => ("висота", "height"),
+            CHUTE => ("парашут", "parachute"),
+            STEP => ("перепад", "drop"),
+            FROZEN => ("стоп раунду", "round hold"),
+            _ => ("інше", "other"),
+        };
+        if uk {
+            u
+        } else {
+            e
+        }
+    }
+}
+
 /// Client → server.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum C2S {
@@ -319,6 +358,9 @@ pub struct InputState {
     /// The newest snapshot the client has put together (its tick; 0: none): the next
     /// ones are told against it (`delta`).
     pub snap_ack: u32,
+    /// The last correction taken (`S2C::Correction::n`): positions sent before it are
+    /// from where the client no longer is, and are not judged.
+    pub fixed: u16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -806,6 +848,10 @@ pub enum S2C {
     Correction {
         pos: V3,
         life: u16,
+        /// Why (`fix::*`).
+        why: u8,
+        /// Its number (the client says it back in `InputState::fixed`).
+        n: u16,
     },
     Kill {
         killer: Option<u8>,

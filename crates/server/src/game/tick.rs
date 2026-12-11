@@ -5,6 +5,14 @@ use super::*;
 impl Game {
     // ---------------------------------------------------------------- tick
 
+    /// The server fell behind by `late` seconds (its loop, not the game's clock): the
+    /// clients' clocks went on meanwhile, and what they sent comes in at once.
+    pub fn catch_up(&mut self, late: f32) {
+        for p in self.players.iter_mut().flatten() {
+            p.move_ahead = (p.move_ahead - late).max(-MOVE_BEHIND_MAX);
+        }
+    }
+
     pub fn tick(&mut self, dt: f32) {
         let _tick = prof::scope("tick");
         self.time += dt as f64;
@@ -44,17 +52,11 @@ impl Game {
         let mut fell = Vec::new();
         let mut auto_spawn = Vec::new();
         let tuning = &self.tuning;
-        let max_speed = tuning.max_sprint_speed() * 1.2;
+        let sprint = tuning.max_sprint_speed();
         let br_round = self.br.running;
         let br_warmup = self.br_warmup();
         for p in self.players.iter_mut().flatten() {
-            // gliding under a parachute is faster than running
-            let speed = if p.body.chute != toon_shared::physics::Chute::None {
-                toon_shared::physics::FREEFALL_GLIDE * 1.3
-            } else {
-                max_speed
-            };
-            p.move_budget = (p.move_budget + speed * dt).min(MOVE_BUDGET_MAX);
+            p.move_grace = (p.move_grace - p.move_speed(sprint) * dt).max(0.0);
             p.chat_budget = (p.chat_budget + dt * CHAT_PER_SEC).min(CHAT_BUDGET_MAX);
             p.item_budget = (p.item_budget + dt * ITEM_PER_SEC).min(ITEM_BUDGET_MAX);
             p.use_budget = (p.use_budget + dt * USE_PER_SEC).min(USE_BUDGET_MAX);

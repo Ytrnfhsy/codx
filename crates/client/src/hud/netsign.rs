@@ -13,6 +13,16 @@ fn pct(x: f32) -> String {
     }
 }
 
+/// Metres with one decimal, written the language's way.
+fn metres(m: f32) -> String {
+    let s = format!("{m:.1}");
+    if toon_shared::lang::get() == toon_shared::lang::Lang::Uk {
+        s.replace('.', ",")
+    } else {
+        s
+    }
+}
+
 /// The figures as a line: ping, losses each way, jitter, interpolation delay.
 pub fn net_line(f: &NetFigures) -> String {
     tr!(
@@ -45,6 +55,26 @@ impl GameClient {
         soft_rect(cx - w / 2.0, y, w, 26.0, Color::new(0.0, 0.0, 0.0, 0.55));
         let c = if self.net_now.bad() { BAD } else { MUTED };
         ui.centered(&s, cx, y + 18.0, 14, c);
+        // the server putting us back shows as jerks: how often and why
+        let n = &self.netstat;
+        if n.corrections > 0 {
+            let s = tr!(
+                "Сервер повертав тебе: {} раз ({}) · найбільше {} м",
+                "The server put you back: {} times ({}) · at most {} m",
+                n.corrections,
+                n.fixes_by_why(),
+                metres(n.fix_most)
+            );
+            let w = ui.width(&s, 13, false) + 24.0;
+            soft_rect(
+                cx - w / 2.0,
+                y + 28.0,
+                w,
+                22.0,
+                Color::new(0.0, 0.0, 0.0, 0.55),
+            );
+            ui.centered(&s, cx, y + 44.0, 13, BAD);
+        }
     }
 
     /// The network is bad: a sign at the top with what is worst.

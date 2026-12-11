@@ -169,7 +169,8 @@ impl Human {
                 slot: 0,
                 interp_ms: 100,
                 snap_ack: 0,
-                at: f64::NAN,
+                fixed: g.p(self.id).map_or(0, |p| p.fix_n),
+                at: g.time,
             }),
         );
     }
@@ -177,7 +178,9 @@ impl Human {
     /// The server's answer to a position it would not take: back to where it says.
     fn corrections(&mut self, g: &Game) {
         for (dest, msg, _) in &g.outbox {
-            if let (toon_server::game::Dest::One(id), S2C::Correction { pos, life }) = (dest, msg) {
+            if let (toon_server::game::Dest::One(id), S2C::Correction { pos, life, .. }) =
+                (dest, msg)
+            {
                 if *id == self.id && *life == self.life {
                     self.body.pos = glam::Vec3::from_array(*pos);
                     self.body.vel = glam::Vec3::ZERO;
