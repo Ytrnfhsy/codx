@@ -268,9 +268,8 @@ impl GameClient {
                     }
                 }
             }
-            S2C::Correction { pos, life, why, n } => {
-                // (said back with each input: what we send from now on is from here)
-                self.fixed = n;
+            // (its number, said back with each input, is the connection's: `NetClient`)
+            S2C::Correction { pos, life, why, .. } => {
                 if life == self.life {
                     let new = Vec3::from_array(pos);
                     if why != fix::PLACED {
