@@ -25,6 +25,28 @@ ln -sf ../../tools/pre-commit .git/hooks/pre-commit
 (`git commit --no-verify` — обійти, лише коли справді треба). Повні тести (`cargo test
 --release`) хук не запускає: вони довгі, їх проганяє CI і ви перед пушем.
 
+CI (`.github/workflows/build.yml`) запускає тести через
+[cargo-nextest](https://nexte.st) у профілі збірки `ci`. Це release без link-time
+optimisation: числа тестів ті самі, а збірка в кілька разів швидша. Набори тестів описано в
+`.config/nextest.toml`:
+
+- **швидкі** — перевірка `test`, обов'язкова для злиття. На кожен pull request: fmt,
+  clippy і всі тести, крім повільних.
+- **усі** — job `full`. Після злиття в main, щоночі та на тег `v*` перед збіркою релізу.
+  Сюди входять повільні: цілі матчі (`sim`, BR-раунд), `bot_skill`, `return_play`,
+  `squad_landing`, `big_island`, golden-раунд BR.
+
+Так само вручну:
+
+```sh
+cargo install cargo-nextest --locked                             # один раз
+cargo nextest run --cargo-profile ci --profile pr                # швидкі, як на PR
+cargo nextest run --cargo-profile ci                             # усі
+```
+
+Тести з справжніми UDP-серверами йдуть по одному (група `udp`), решта паралельно. Новий
+повільний тест (понад ~15 с або ціла симуляція матчу) додайте до фільтра профілю `pr`.
+
 Один логічний крок — один коміт. Повідомлення англійською: заголовок до ~70 знаків у
 наказовому способі («Pick the nearest body without panicking on NaN»), далі — що було не так
 і чому зроблено саме так.
