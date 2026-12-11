@@ -139,6 +139,8 @@ impl Game {
             .unwrap();
         self.chan = Channel::new();
         self.snaps.clear();
+        // (the server counts its corrections for each connection, as the game does)
+        self.fixed = 0;
         self.id = None;
         self.hello();
     }
@@ -334,6 +336,18 @@ impl Game {
             cmd: cmd.into(),
         });
         self.run(0.3, 0.0);
+    }
+
+    /// A step the server does not take (30 m at once): it puts us back where it has us
+    /// (what we send from then on carries its correction's number). Where that is; none
+    /// if it did not answer (it does not take what we send at all).
+    fn put_back(&mut self) -> Option<Vec3> {
+        let (before, at) = (self.corrections, self.body.pos);
+        self.body.pos += vec3(30.0, 0.0, 0.0);
+        self.frame(0.0);
+        self.body.pos = at;
+        self.until(2.0, |g| g.corrections > before)
+            .then_some(self.body.pos)
     }
 
     /// Walks `m` metres straight on (the shared physics; about as far).
@@ -615,6 +629,13 @@ fn plays_as_before(g: &mut Game, mode: Mode, gun: Option<(u16, Kind)>) {
         None => g.walk(10.0),
     }
     assert_eq!(g.corrections, before, "{mode:?}: the position was put back");
+    // and the server has us where we walked to (it takes what we send)
+    let walked = g.body.pos;
+    let held = g.put_back();
+    assert!(
+        held.is_some_and(|h| h.distance(walked) < 0.5),
+        "{mode:?}: we are at {walked}, the server has us at {held:?} (none: it takes nothing we send)"
+    );
     // (in a battle royale the gun taken 10 m off shows the server has us where we are;
     // its bots run off too fast to measure by)
     if gun.is_some() {
@@ -737,6 +758,9 @@ fn short_drop() {
     let mut srv = server("tdm", "depot", port);
     let mut g = Game::start(port, 0.0);
     into_play(&mut g, Mode::Tdm);
+    // (the server has put us back once already: the new connection's inputs count from
+    // nothing, as its corrections do)
+    assert!(g.put_back().is_some() && g.fixed > 0, "not put back");
     let id = g.id;
     std::thread::sleep(Duration::from_millis(500));
     g.new_connection();
