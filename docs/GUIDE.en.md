@@ -1205,8 +1205,10 @@ cargo test --release
 * `client`: synthesis of every sound (no NaNs, no clipping).
 
 For automatic screenshots the client has `--auto --team allies|axis|spec`,
-`--screenshot file.png`, `--screenshot-after seconds`, `--screenshot-killcam seconds` (a shot in
-the middle of the killcam) and `--score-limit N` (a short match on a local server).
+`--screenshot file.png`, `--screenshot-after seconds`, `--screenshot-frames N` (N frames in a
+row, `file_0.png`…: what shows in one frame and is gone in the next), `--screenshot-killcam
+seconds` (a shot in the middle of the killcam) and `--score-limit N` (a short match on a local
+server).
 
 **A bad network on demand.** The client and the server take `--net-lag MS` (each datagram's
 lag one way), `--net-jitter MS` (± spread; datagrams can overtake each other), `--net-loss %`

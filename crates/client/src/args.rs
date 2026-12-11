@@ -13,6 +13,11 @@ pub(crate) struct Args {
     pub(crate) no_sound: bool,
     pub(crate) shot: Option<String>,
     pub(crate) shot_after: f32,
+    /// (`--screenshot-frames N`) that many frames in a row, `NAME_0.png`…: what shows in
+    /// one frame and not the next.
+    pub(crate) shot_frames: u32,
+    /// (the frames taken so far)
+    pub(crate) shots_taken: u32,
     /// Take the screenshot this many seconds into the first killcam instead.
     pub(crate) shot_killcam: Option<f32>,
     pub(crate) score_limit: Option<i32>,
@@ -108,6 +113,8 @@ pub(crate) fn parse_args() -> Args {
 fn parse(v: Vec<String>) -> Args {
     let mut a = Args {
         shot_after: 6.0,
+        shot_frames: 1,
+        shots_taken: 0,
         width: 1280,
         height: 720,
         ..Default::default()
@@ -139,6 +146,10 @@ fn parse(v: Vec<String>) -> Args {
             }
             "--screenshot-after" => {
                 a.shot_after = next.and_then(|s| s.parse().ok()).unwrap_or(6.0);
+                i += 1;
+            }
+            "--screenshot-frames" => {
+                a.shot_frames = next.and_then(|s| s.parse().ok()).unwrap_or(1).max(1);
                 i += 1;
             }
             "--screenshot-killcam" => {
@@ -327,6 +338,14 @@ mod tests {
         let a = args("");
         assert!(!a.host && a.connect.is_none() && !a.fixed_clock);
         assert_eq!((a.width, a.height, a.shot_after), (1280, 720, 6.0));
+        assert_eq!(a.shot_frames, 1);
+    }
+
+    #[test]
+    fn frames_in_a_row() {
+        assert_eq!(args("--screenshot-frames 4").shot_frames, 4);
+        // (at least the one)
+        assert_eq!(args("--screenshot-frames 0").shot_frames, 1);
     }
 
     #[test]
