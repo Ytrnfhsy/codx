@@ -1097,9 +1097,6 @@ impl GameClient {
         if pressed(Action::Ping) && self.alive {
             self.ping();
         }
-        if pressed(Action::Squad) && self.lobby.is_some() {
-            self.overlay = Overlay::Squad;
-        }
         if self.mode == Mode::Br && pressed(Action::Heal) {
             self.net.send(C2S::UseMedkit);
         }

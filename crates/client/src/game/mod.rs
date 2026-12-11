@@ -179,8 +179,6 @@ pub enum Overlay {
     DeathBox,
     /// The server's leaderboards.
     Leaders,
-    /// The squad lobby before a battle royale match.
-    Squad,
     /// What we have achieved on this server.
     Achievements,
 }
@@ -413,8 +411,6 @@ pub struct GameClient {
     pub marker: Option<Vec2>,
     /// Pings of our side (and ours), as last sent.
     pub pings: Vec<PingSnap>,
-    /// The squad lobby (a battle royale in squads, before the match).
-    pub lobby: Option<LobbySnap>,
     seen_pings: std::collections::HashSet<u16>,
     /// The last ping key press: when, and the place it pointed at (a second press there
     /// right after means «enemy here»).
@@ -574,11 +570,6 @@ pub struct GameClient {
     sent_skin: u8,
     /// Where the character chooser wants its turning 3D preview this frame.
     pub skin_preview: Option<Rect>,
-    /// The lobby: how far our character is turned round (dragging the mouse), how close
-    /// the camera came (the wheel, 0..1), and where a drag was last frame.
-    pub lobby_turn: f32,
-    pub lobby_zoom: f32,
-    pub lobby_drag: Option<Vec2>,
     pub fx: Effects,
     pub rcon_pass: String,
     /// The connection's number for admin command proofs, and our count of them.
@@ -830,7 +821,6 @@ impl GameClient {
             big_map: false,
             marker: None,
             pings: Vec::new(),
-            lobby: None,
             seen_pings: Default::default(),
             last_ping: (f64::NEG_INFINITY, None),
             ready: None,
@@ -937,9 +927,6 @@ impl GameClient {
             piloting: None,
             sent_lang: toon_shared::lang::get(),
             sent_skin: 255,
-            lobby_turn: 0.0,
-            lobby_zoom: 0.0,
-            lobby_drag: None,
             skin_preview: None,
             fx: Effects::new(),
             rcon_pass: String::new(),
@@ -1201,16 +1188,6 @@ impl GameClient {
     /// Spawn protection active (and not given up yet).
     pub fn is_protected(&self) -> bool {
         self.alive && !self.protection_dropped && self.me.protected > 0.0
-    }
-
-    /// Where «Back» leads from the leaderboards, achievements and settings: the lobby
-    /// if we came from there, otherwise the pause menu.
-    pub fn menu_back(&self) -> Overlay {
-        if self.in_br_lobby() {
-            Overlay::None
-        } else {
-            Overlay::Pause
-        }
     }
 
     /// On our side: our team, or in the battle royale our squad.

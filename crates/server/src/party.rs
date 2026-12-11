@@ -10,8 +10,8 @@
 //! A player is known by a secret token their game made up (`token`); the others see only
 //! an id made from it (`pid`), so nobody can act in their name.
 //!
-//! Older games know only `invite`, `accept`, `decline`, `leave`, `ready`, `mode` and `go`
-//! and read only some of the answer: those still work as they did, the rest is added.
+//! Every call says which `protocol` the game speaks: older games (that do not say, or
+//! speak an older one) are answered with an error asking to update, which they show.
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -49,6 +49,14 @@ const CODE_LETTERS: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 /// How many servers' pings a player may tell.
 const PINGS_KEPT: usize = 32;
 
+/// How many friends a player may ask about.
+const FRIENDS_ASKED: usize = 50;
+/// The oldest game the squads here are for: older ones are asked to update.
+pub const OLDEST_PROTOCOL: u64 = 59;
+/// What an older game is told. Those games cut it at byte 60 with `String::truncate`, which
+/// panics inside a letter (a Cyrillic letter is two bytes), so it must fit in 60 bytes whole.
+pub const UPDATE_THE_GAME: &str = "Онови гру (кнопка «Оновити») / Update";
+
 pub const MODES: [&str; 3] = ["br", "tdm", "sab"];
 
 struct Person {
@@ -62,7 +70,7 @@ struct Person {
     party: u32,
     seen: Instant,
     ip: IpAddr,
-    /// The protocol their game speaks (0: an older game that does not say).
+    /// The protocol their game speaks (never older than `OLDEST_PROTOCOL`).
     protocol: u64,
     /// Who invited them (pid) and when.
     invites: Vec<(String, Instant)>,
@@ -306,7 +314,7 @@ impl Parties {
         servers
             .iter()
             .filter(|s| s.mode == p.mode && !s.password)
-            .filter(|s| protocol == 0 || s.protocol == protocol)
+            .filter(|s| s.protocol == protocol)
             .filter(|s| s.max == 0 || s.players + n <= s.max)
             .filter(|s| p.mode != "br" || s.state == "Warmup" || s.state == "PreRound")
             .map(|s| {
@@ -344,6 +352,9 @@ impl Parties {
             return json!({"error": "token"});
         }
         let token = token.to_string();
+        if v["protocol"].as_u64().unwrap_or(0) < OLDEST_PROTOCOL {
+            return json!({"error": UPDATE_THE_GAME, "code": "old"});
+        }
         if !self.people.contains_key(&token) {
             let from_ip = self.people.values().filter(|p| p.ip == ip).count();
             if from_ip >= PER_IP || self.people.len() >= MAX_PEOPLE {
@@ -390,6 +401,12 @@ impl Parties {
             if let Some(p) = v["protocol"].as_u64() {
                 me.protocol = p;
             }
+            // (playing: invitations wait, and count from when they are back in the lobby)
+            if me.busy {
+                for i in &mut me.invites {
+                    i.1 = Instant::now();
+                }
+            }
             me.invites.retain(|i| i.1.elapsed() < INVITE_FOR);
             me.note = me.note.filter(|n| n.1.elapsed() < NOTE_FOR);
         }
@@ -408,16 +425,13 @@ impl Parties {
                 {
                     notice = Some("slow");
                 } else if let Some(to) = self.token_of(&arg("to")).filter(|t| *t != token) {
-                    self.people
-                        .get_mut(&token)
-                        .expect("me")
-                        .sent
-                        .push_back(Instant::now());
-                    let to_party = self.people[&to].party;
-                    let p = self.people.get_mut(&to).expect("found");
-                    if to_party != my_party && !p.invites.iter().any(|i| i.0 == my_pid) {
-                        p.invites.push((my_pid.clone(), Instant::now()));
-                        p.invites.truncate(8);
+                    // (only somebody in the lobby: not in the middle of a match; one who
+                    // goes into a match before answering sees it when back)
+                    let there = &self.people[&to];
+                    if there.busy || !there.here() {
+                        notice = Some("busy");
+                    } else {
+                        self.invite(&token, &to, &my_pid, my_party);
                     }
                 }
             }
@@ -569,11 +583,37 @@ impl Parties {
                 }
             }
         }
-        let mut answer = self.view(&token);
+        // (friends: pids, as the game keeps them)
+        let friends: Vec<String> = v["friends"]
+            .as_array()
+            .map(|l| {
+                l.iter()
+                    .filter_map(|f| f.as_str())
+                    .filter(|f| f.len() <= 64)
+                    .take(FRIENDS_ASKED)
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut answer = self.view(&token, &friends);
         if let Some(n) = notice {
             answer["notice"] = json!(n);
         }
         answer
+    }
+
+    /// `token` (`pid`, in squad `party`) asks `to` into their squad.
+    fn invite(&mut self, token: &str, to: &str, pid: &str, party: u32) {
+        if let Some(me) = self.people.get_mut(token) {
+            me.sent.push_back(Instant::now());
+        }
+        let Some(p) = self.people.get_mut(to) else {
+            return;
+        };
+        if p.party != party && !p.invites.iter().any(|i| i.0 == pid) {
+            p.invites.push((pid.to_string(), Instant::now()));
+            p.invites.truncate(8);
+        }
     }
 
     /// Into squad `target` if there is room (out of theirs).
@@ -598,8 +638,9 @@ impl Parties {
         true
     }
 
-    /// What a player sees: themselves, their squad, invitations and who else is around.
-    fn view(&self, token: &str) -> Value {
+    /// What a player sees: themselves, their squad, invitations (back in the lobby), who
+    /// else is around and where their `friends` are.
+    fn view(&self, token: &str, friends: &[String]) -> Value {
         let me = &self.people[token];
         let party = &self.parties[&me.party];
         let member = |t: &String| {
@@ -624,6 +665,7 @@ impl Parties {
         let invites: Vec<Value> = me
             .invites
             .iter()
+            .filter(|_| !me.busy)
             .filter_map(|(pid, at)| {
                 let t = self.token_of(pid)?;
                 let from = &self.people[&t];
@@ -649,6 +691,18 @@ impl Parties {
                 json!({"pid": p.pid, "name": p.name, "squad": size, "busy": p.busy})
             })
             .collect();
+        // (one pass over everybody for the friends)
+        let found: HashMap<&str, &Person> = if friends.is_empty() {
+            HashMap::new()
+        } else {
+            let want: std::collections::HashSet<&str> =
+                friends.iter().map(String::as_str).collect();
+            self.people
+                .values()
+                .filter(|p| want.contains(p.pid.as_str()))
+                .map(|p| (p.pid.as_str(), p))
+                .collect()
+        };
         json!({
             "me": me.pid,
             "party": {
@@ -665,6 +719,17 @@ impl Parties {
             "invites": invites,
             "online": online,
             "in_lobby": self.people.values().filter(|p| p.here()).count(),
+            "friends": friends.iter().map(|pid| {
+                let p = found.get(pid.as_str());
+                let state = match p {
+                    None => "off",
+                    Some(p) if !p.here() => "off",
+                    Some(p) if p.party == me.party => "squad",
+                    Some(p) if p.busy => "match",
+                    Some(_) => "lobby",
+                };
+                json!({"pid": pid, "state": state, "name": p.map(|p| &p.name)})
+            }).collect::<Vec<_>>(),
             "note": me.note.map(|n| n.0),
         })
     }
@@ -704,7 +769,96 @@ mod tests {
         let mut v = op;
         v["token"] = json!(token);
         v["name"] = json!(name);
+        if v["protocol"].is_null() {
+            v["protocol"] = json!(toon_shared::consts::PROTOCOL_VERSION);
+        }
         ps.call("10.0.0.1".parse().unwrap(), &v, &[])
+    }
+
+    #[test]
+    fn an_older_game_is_asked_to_update() {
+        let mut ps = Parties::default();
+        let a = "a".repeat(32);
+        // (one from before squads said their protocol, and one that says an older one)
+        for p in [json!(null), json!(OLDEST_PROTOCOL - 1)] {
+            let mut v = json!({"token": a, "name": "Ann"});
+            v["protocol"] = p;
+            let r = ps.call("10.0.0.1".parse().unwrap(), &v, &[]);
+            assert_eq!(r["error"], UPDATE_THE_GAME);
+        }
+        assert!(ps.people.is_empty(), "an older game got into the lobby");
+        // (they cut it at byte 60 and would fall over inside a letter: v0.23.2 did)
+        assert!(UPDATE_THE_GAME.len() <= 60);
+        assert!(call(&mut ps, &a, "Ann", json!({}))["error"].is_null());
+    }
+
+    #[test]
+    fn only_somebody_in_the_lobby_is_asked_and_a_match_keeps_it_waiting() {
+        let mut ps = Parties::default();
+        let (a, b, c) = ("a".repeat(32), "b".repeat(32), "c".repeat(32));
+        let pa = call(&mut ps, &a, "Ann", json!({}))["me"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let pb = call(&mut ps, &b, "Bob", json!({"busy": true}))["me"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        // Bob is in a match: not asked
+        let v = call(&mut ps, &a, "Ann", json!({"op": "invite", "to": pb}));
+        assert_eq!(v["notice"], "busy");
+        assert!(ps.people[&b].invites.is_empty());
+        // Cid asks Ann in the lobby; Ann goes into a match before answering
+        call(&mut ps, &c, "Cid", json!({}));
+        let pc = ps.people[&c].pid.clone();
+        ps.people.get_mut(&c).unwrap().sent.clear();
+        call(&mut ps, &c, "Cid", json!({"op": "invite", "to": pa}));
+        let v = call(&mut ps, &a, "Ann", json!({"busy": true}));
+        assert!(
+            v["invites"].as_array().unwrap().is_empty(),
+            "shown in a match"
+        );
+        // a long match: the invitation waits, and is shown back in the lobby
+        ps.people.get_mut(&a).unwrap().invites[0].1 -= INVITE_FOR * 3;
+        call(&mut ps, &a, "Ann", json!({"busy": true}));
+        let v = call(&mut ps, &a, "Ann", json!({}));
+        assert_eq!(v["invites"][0]["pid"], pc);
+        assert!(v["invites"][0]["left"].as_u64().unwrap() > 50);
+        // and still says yes then
+        let v = call(&mut ps, &a, "Ann", json!({"op": "accept", "from": pc}));
+        assert_eq!(size(&v), 2);
+    }
+
+    #[test]
+    fn friends_are_found_where_they_are() {
+        let mut ps = Parties::default();
+        let (a, b, c) = ("a".repeat(32), "b".repeat(32), "c".repeat(32));
+        let pb = call(&mut ps, &b, "Bob", json!({"busy": true}))["me"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let pc = call(&mut ps, &c, "Cid", json!({}))["me"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let v = call(
+            &mut ps,
+            &a,
+            "Ann",
+            json!({"friends": [pb, pc, "0123456789abcdef"]}),
+        );
+        let at: Vec<(&str, &str)> = v["friends"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| {
+                (
+                    f["state"].as_str().unwrap(),
+                    f["name"].as_str().unwrap_or(""),
+                )
+            })
+            .collect();
+        assert_eq!(at, [("match", "Bob"), ("lobby", "Cid"), ("off", "")]);
     }
 
     #[test]
@@ -868,7 +1022,7 @@ mod tests {
         let (a, b, _, _) = two(&mut ps);
         let server = |addr: &str, mode: &str, players: u64, state: &str| Seen {
             addr: addr.into(),
-            protocol: 0,
+            protocol: toon_shared::consts::PROTOCOL_VERSION as u64,
             mode: mode.into(),
             players,
             max: 16,
@@ -886,6 +1040,7 @@ mod tests {
         let go = |ps: &mut Parties, t: &str, op: Value| {
             let mut v = op;
             v["token"] = json!(t);
+            v["protocol"] = json!(toon_shared::consts::PROTOCOL_VERSION);
             ps.call("10.0.0.1".parse().unwrap(), &v, &list)
         };
         // not before everybody is ready

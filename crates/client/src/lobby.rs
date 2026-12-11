@@ -4,11 +4,12 @@
 
 use crate::menu::{MenuAction, MenuState, Page};
 use crate::netclient::ServerInfo;
+use crate::party::{Doing, PartyClient, PartyView, Where};
 use crate::settings::Settings;
 use crate::ui::*;
 use macroquad::prelude::*;
 use serde_json::json;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use toon_shared::lang::t;
 use toon_shared::tr;
 
@@ -49,13 +50,13 @@ fn text_tagged(ui: &Ui, text: &str, pid: &str, show: bool, x: f32, y: f32, size:
 
 /// The names (in lower case) more than one player in the lobby has: their tags show
 /// without pointing at them.
-fn clashing(v: &crate::party::PartyView) -> Vec<String> {
+fn clashing(v: &PartyView) -> Vec<String> {
     let all: Vec<String> = v
         .members
         .iter()
         .map(|m| m.name.to_lowercase())
-        .chain(v.invites.iter().map(|i| i.1.to_lowercase()))
-        .chain(v.online.iter().map(|o| o.1.to_lowercase()))
+        .chain(v.invites.iter().map(|i| i.name.to_lowercase()))
+        .chain(v.online.iter().map(|o| o.name.to_lowercase()))
         .collect();
     let mut out: Vec<String> = all
         .iter()
@@ -114,7 +115,7 @@ pub fn pick_server(list: &[ServerInfo], mode: &str, squad: u64) -> Option<String
 pub fn main_lobby(ui: &mut Ui, st: &mut MenuState, s: &mut Settings) -> Option<MenuAction> {
     let (w, h) = (screen_width(), screen_height());
     if st.party.is_none() && !s.master.trim().is_empty() {
-        st.party = crate::party::PartyClient::start(&s.master, &s.party_token);
+        st.party = PartyClient::start(&s.master, &s.party_token);
     }
     let view = st.party.as_ref().map(|p| p.view()).unwrap_or_default();
     let online = view.ok;
@@ -141,7 +142,7 @@ pub fn main_lobby(ui: &mut Ui, st: &mut MenuState, s: &mut Settings) -> Option<M
         } else {
             ui.button2(mode_name(m), x, 72.0, tw, 42.0)
         };
-        if hit && leading && st.searching.is_none() {
+        if hit && leading && st.searching.is_none() && view.doing == Doing::Idle {
             s.play_mode = m.to_string();
             s.save();
             st.nothing_found = None;
@@ -150,7 +151,8 @@ pub fn main_lobby(ui: &mut Ui, st: &mut MenuState, s: &mut Settings) -> Option<M
             }
         }
     }
-    if in_squad && !leading {
+    // (an invitation shows there instead)
+    if in_squad && !leading && view.invites.is_empty() {
         ui.centered(
             t(
                 "Режим обирає лідер загону",
@@ -242,11 +244,11 @@ pub fn main_lobby(ui: &mut Ui, st: &mut MenuState, s: &mut Settings) -> Option<M
 
     // the squad, on the left
     let (px, py) = (16.0, 150.0);
-    let ph = (h - 330.0).max(240.0);
+    let ph = (h - py - 46.0).max(240.0);
     ui.panel(px, py, side, ph);
     ui.bold(t("Загін", "Squad"), px + 18.0, py + 32.0, 22, ACCENT);
-    if let Some(p) = &st.party {
-        squad_panel(ui, p, &view, px, py + 50.0, side, py + ph - 10.0);
+    if let Some(p) = st.party.clone() {
+        squad_panel(ui, st, s, &p, &view, px, py + 50.0, side, py + ph - 10.0);
     } else {
         ui.text(
             t(
@@ -338,17 +340,30 @@ pub fn main_lobby(ui: &mut Ui, st: &mut MenuState, s: &mut Settings) -> Option<M
         );
     }
 
-    // following the leader to the server they found
+    // what came of what we did
+    if let Some(p) = &st.party {
+        if let Some(n) = p.take_notice() {
+            st.notice = Some((notice_text(&n), Instant::now()));
+        }
+        if let Some(n) = view.note.as_deref() {
+            if st.noted.as_deref() != Some(n) {
+                st.notice = Some((notice_text(n), Instant::now()));
+            }
+        }
+        st.noted = view.note.clone();
+        p.set_friends(&s.friends.iter().map(|f| f.pid.clone()).collect::<Vec<_>>());
+    }
+    keep_pings(st, s, online);
+    remember_friend_names(s, &view);
+
+    // following the squad to the server the public list found (or the leader picked)
     if let (Some((addr, seq)), true) = (&view.go, online) {
         match st.followed {
             None => st.followed = Some(*seq),
-            Some(f) if f != *seq && !leading => {
+            Some(f) if f != *seq => {
                 st.followed = Some(*seq);
-                crate::netclient::PARTY_TAG.store(view.tag, std::sync::atomic::Ordering::Relaxed);
-                crate::netclient::PARTY_SIZE.store(
-                    view.members.len().clamp(1, 4) as u8,
-                    std::sync::atomic::Ordering::Relaxed,
-                );
+                st.search_wanted = None;
+                join_as_squad(&view);
                 return Some(MenuAction::Matched {
                     address: addr.clone(),
                 });
@@ -358,33 +373,47 @@ pub fn main_lobby(ui: &mut Ui, st: &mut MenuState, s: &mut Settings) -> Option<M
     } else if online && st.followed.is_none() {
         st.followed = Some(0);
     }
+    if view.doing != Doing::Idle {
+        st.search_wanted = None;
+    }
 
     // «Play again» from a battle royale round: the search starts by itself (the leader's;
-    // the others are ready)
-    if std::mem::take(&mut st.play_again) && st.searching.is_none() {
-        if leading {
+    // the others say they are ready)
+    if std::mem::take(&mut st.play_again) {
+        if !online {
             s.play_mode = "br".into();
             s.save();
-            st.nothing_found = None;
-            st.error = None;
-            st.browser.refresh(&s.servers_to_ask(), &s.master);
-            st.searching = Some((Instant::now(), "br".into()));
-            if let Some(p) = &st.party {
+            start_local_search(st, s, "br");
+        } else if let Some(p) = st.party.clone() {
+            if leading {
+                s.play_mode = "br".into();
+                s.save();
                 p.send(json!({"op": "mode", "mode": "br"}));
+                start_search(&p, st);
+            } else {
+                p.send(json!({"op": "ready", "ready": true}));
             }
-        } else if let Some(p) = &st.party {
-            p.send(json!({"op": "ready", "ready": true}));
         }
     }
-    // «Play» (the leader) or «Ready» (the others)
+    // the leader's search waits for the others to be ready (back from a match, say)
+    if let (Some(since), Some(p), true) = (st.search_wanted, st.party.clone(), leading) {
+        if since.elapsed() > SEARCH_WAIT {
+            st.search_wanted = None;
+        } else if st.search_tried.elapsed() > Duration::from_secs(2) {
+            st.search_tried = Instant::now();
+            p.send(json!({"op": "search"}));
+        }
+    }
+
     let (bw, bh) = (340.0, 62.0);
     let (bx, by) = ((w - bw) / 2.0, h - 132.0);
     // the game closed in a match whose server still keeps our place: back into it
+    let idle = st.searching.is_none() && view.doing == Doing::Idle && st.search_wanted.is_none();
     let back = s
         .last_match
         .as_ref()
         .and_then(|m| Some((m.addr.clone(), m.left(crate::settings::unix_now())?)));
-    if let (Some((addr, left)), None) = (back, &st.searching) {
+    if let (Some((addr, left)), true) = (back, idle) {
         let label = tr!(
             "Повернутися в матч (ще {left} с)",
             "Back to the match ({left} s left)"
@@ -393,89 +422,29 @@ pub fn main_lobby(ui: &mut Ui, st: &mut MenuState, s: &mut Settings) -> Option<M
             return Some(MenuAction::Connect { address: addr });
         }
     }
-    if let Some((since, m)) = st.searching.clone() {
-        st.browser.poll();
-        let age = since.elapsed().as_secs_f32();
-        let dots = ".".repeat(1 + (age * 3.0) as usize % 3);
-        ui.centered(
-            &tr!("Шукаємо сервер{dots}", "Looking for a server{dots}"),
-            w / 2.0,
-            by + 38.0,
-            26,
-            ACCENT,
-        );
-        let enough = age > SEARCH_MIN && !st.browser.results.is_empty() || age > SEARCH_MAX;
-        if enough {
-            st.searching = None;
-            let n = squad.len().max(1) as u64;
-            match pick_server(&st.browser.results, &m, n) {
-                Some(addr) => {
-                    let tag = if in_squad { view.tag } else { 0 };
-                    crate::netclient::PARTY_TAG.store(tag, std::sync::atomic::Ordering::Relaxed);
-                    crate::netclient::PARTY_SIZE.store(
-                        squad.len().clamp(1, 4) as u8,
-                        std::sync::atomic::Ordering::Relaxed,
-                    );
-                    if let Some(p) = &st.party {
-                        p.send(json!({"op": "go", "addr": addr}));
-                    }
-                    action = Some(MenuAction::Matched { address: addr });
-                }
-                None => st.nothing_found = Some(m),
-            }
-        }
-    } else if leading {
-        let others_ready = squad.iter().filter(|m| m.pid != view.me).all(|m| m.ready);
-        let label = if others_ready {
-            t("ГРАТИ", "PLAY").to_string()
+    // what came of the last thing we did, a few seconds
+    if let Some((text, at)) = &st.notice {
+        if at.elapsed().as_secs_f32() < 5.0 {
+            let text = ui.fit(text, 16, false, w - 2.0 * side - 60.0);
+            ui.centered(&text, w / 2.0, by - 74.0, 16, ACCENT);
         } else {
-            let r = squad.iter().filter(|m| m.pid != view.me && m.ready).count();
-            tr!(
-                "ГРАТИ (готові {r}/{})",
-                "PLAY ({r}/{} ready)",
-                squad.len().saturating_sub(1)
-            )
-        };
-        if ui.button_colored(
-            &label,
-            bx,
-            by,
-            bw,
-            bh,
-            if others_ready { GOOD } else { ACCENT },
-        ) {
-            st.nothing_found = None;
-            st.error = None;
-            st.browser.refresh(&s.servers_to_ask(), &s.master);
-            st.searching = Some((Instant::now(), mode.clone()));
+            st.notice = None;
         }
-        ui.centered(mode_name(&mode), w / 2.0, by + bh + 22.0, 15, TEXT);
-    } else {
-        let me_ready = squad.iter().any(|m| m.pid == view.me && m.ready);
-        let (label, c) = if me_ready {
-            (t("НЕ ГОТОВИЙ", "NOT READY"), MUTED)
-        } else {
-            (t("ГОТОВИЙ", "READY"), GOOD)
-        };
-        if ui.button_colored(label, bx, by, bw, bh, c) {
-            if let Some(p) = &st.party {
-                p.send(json!({"op": "ready", "ready": !me_ready}));
-            }
+    }
+    if online {
+        if let Some(a) = squad_search(ui, st, s, &view, &mode, leading, (bx, by, bw, bh)) {
+            action = Some(a);
         }
-        ui.centered(
-            &tr!(
-                "{} · гру почне лідер загону",
-                "{} · the squad's leader starts the game",
-                mode_name(&mode)
-            ),
-            w / 2.0,
-            by + bh + 22.0,
-            15,
-            TEXT,
-        );
+    } else if let Some(a) = local_search(ui, st, s, &mode, (bx, by, bw, bh)) {
+        action = Some(a);
     }
     // nothing for that mode: a game of our own, with bots
-    if let Some(m) = st.nothing_found.clone() {
+    let nothing = if online && view.doing == Doing::NothingFound {
+        Some(mode.clone())
+    } else {
+        st.nothing_found.clone()
+    };
+    if let (Some(m), true) = (nothing, leading) {
         let text = tr!(
             "Немає вільного сервера з режимом «{}»",
             "No server with room for «{}»",
@@ -510,18 +479,379 @@ pub fn main_lobby(ui: &mut Ui, st: &mut MenuState, s: &mut Settings) -> Option<M
     action
 }
 
-/// The squad panel: who is in it (and ready), invitations, and the others in the lobby
-/// with «Invite».
+/// How long the leader's search waits for the others to be ready.
+const SEARCH_WAIT: Duration = Duration::from_secs(30);
+/// How often the servers' pings are measured again (and told to the public list).
+const PINGS_EVERY: Duration = Duration::from_secs(45);
+
+/// The squad's number and size, for the server it goes to.
+fn join_as_squad(v: &PartyView) {
+    use std::sync::atomic::Ordering::Relaxed;
+    crate::netclient::PARTY_TAG.store(v.tag, Relaxed);
+    crate::netclient::PARTY_SIZE.store(v.members.len().clamp(1, 4) as u8, Relaxed);
+}
+
+/// What we measured to the servers: {addr: ms}, those of our game only.
+fn pings_of(b: &crate::netclient::Browser) -> serde_json::Map<String, serde_json::Value> {
+    b.results
+        .iter()
+        .filter(|s| s.version == toon_shared::consts::PROTOCOL_VERSION as u64)
+        .map(|s| (s.addr.clone(), json!(s.ping_ms)))
+        .collect()
+}
+
+/// The servers' pings, measured now and then while in the lobby and told to the public
+/// list: it picks the server that suits the whole squad.
+fn keep_pings(st: &mut MenuState, s: &Settings, online: bool) {
+    if !online || st.searching.is_some() {
+        return;
+    }
+    let Some(p) = st.party.clone() else { return };
+    match st.pings_at {
+        Some(at) if at.elapsed() < PINGS_EVERY => {
+            if !st.pings_told && at.elapsed().as_secs_f32() > SEARCH_MAX {
+                st.browser.poll();
+                st.pings_told = true;
+                let pings = pings_of(&st.browser);
+                if !pings.is_empty() {
+                    p.send(json!({"op": "pings", "pings": pings}));
+                }
+            }
+        }
+        _ => {
+            st.browser.refresh(&s.servers_to_ask(), &s.master);
+            st.pings_at = Some(Instant::now());
+            st.pings_told = false;
+        }
+    }
+}
+
+/// The leader asks the public list to find a server (once the others are ready).
+fn start_search(p: &PartyClient, st: &mut MenuState) {
+    st.nothing_found = None;
+    st.error = None;
+    let pings = pings_of(&st.browser);
+    if !pings.is_empty() {
+        p.send(json!({"op": "pings", "pings": pings}));
+    }
+    p.send(json!({"op": "search"}));
+    st.search_wanted = Some(Instant::now());
+    st.search_tried = Instant::now();
+}
+
+/// No public list: the game asks the servers itself and picks one.
+fn start_local_search(st: &mut MenuState, s: &Settings, mode: &str) {
+    st.nothing_found = None;
+    st.error = None;
+    st.browser.refresh(&s.servers_to_ask(), &s.master);
+    st.searching = Some((Instant::now(), mode.to_string()));
+}
+
+/// The bottom of the lobby with the public list: «Play» or «Ready», and the squad's
+/// search as everybody in it sees it (the time it takes, and how to stop it).
+fn squad_search(
+    ui: &mut Ui,
+    st: &mut MenuState,
+    s: &mut Settings,
+    v: &PartyView,
+    mode: &str,
+    leading: bool,
+    (bx, by, bw, bh): (f32, f32, f32, f32),
+) -> Option<MenuAction> {
+    let w = screen_width();
+    let p = st.party.clone()?;
+    let in_squad = v.members.len() > 1;
+    if let Doing::Searching(secs) = v.doing {
+        let secs = secs as u32;
+        ui.centered(
+            &tr!(
+                "Пошук… {}:{:02}",
+                "Searching… {}:{:02}",
+                secs / 60,
+                secs % 60
+            ),
+            w / 2.0,
+            by + 22.0,
+            26,
+            ACCENT,
+        );
+        ui.centered(mode_name(mode), w / 2.0, by + 96.0, 15, TEXT);
+        let (label, c) = if leading {
+            (t("Скасувати", "Cancel"), MUTED)
+        } else {
+            (t("Вийти із загону", "Leave the squad"), BAD)
+        };
+        if ui.button_colored(label, (w - 220.0) / 2.0, by + 34.0, 220.0, 34.0, c) {
+            if leading {
+                p.send(json!({"op": "cancel"}));
+            } else {
+                p.send(json!({"op": "leave"}));
+            }
+        }
+        return None;
+    }
+    if let (Some(since), true) = (st.search_wanted, leading) {
+        let secs = since.elapsed().as_secs();
+        ui.centered(
+            &tr!(
+                "Чекаємо, доки всі будуть готові… {secs} с",
+                "Waiting for everybody to be ready… {secs} s"
+            ),
+            w / 2.0,
+            by + 26.0,
+            22,
+            ACCENT,
+        );
+        if ui.button_colored(
+            t("Скасувати", "Cancel"),
+            (w - 220.0) / 2.0,
+            by + 36.0,
+            220.0,
+            36.0,
+            MUTED,
+        ) {
+            st.search_wanted = None;
+        }
+        return None;
+    }
+    if leading {
+        let others_ready = v.members.iter().filter(|m| m.pid != v.me).all(|m| m.ready);
+        let label = if others_ready {
+            t("ГРАТИ", "PLAY").to_string()
+        } else {
+            let r = v
+                .members
+                .iter()
+                .filter(|m| m.pid != v.me && m.ready)
+                .count();
+            tr!(
+                "ГРАТИ (готові {r}/{})",
+                "PLAY ({r}/{} ready)",
+                v.members.len().saturating_sub(1)
+            )
+        };
+        if ui.button_colored(
+            &label,
+            bx,
+            by,
+            bw,
+            bh,
+            if others_ready { GOOD } else { ACCENT },
+        ) {
+            s.save();
+            start_search(&p, st);
+        }
+        ui.centered(mode_name(mode), w / 2.0, by + bh + 22.0, 15, TEXT);
+    } else if in_squad {
+        let me_ready = v.members.iter().any(|m| m.pid == v.me && m.ready);
+        let (label, c) = if me_ready {
+            (t("НЕ ГОТОВИЙ", "NOT READY"), MUTED)
+        } else {
+            (t("ГОТОВИЙ", "READY"), GOOD)
+        };
+        if ui.button_colored(label, bx, by, bw, bh, c) {
+            p.send(json!({"op": "ready", "ready": !me_ready}));
+        }
+        let text = if v.doing == Doing::NothingFound {
+            tr!(
+                "{} · нічого не знайшлося, лідер вирішує, що далі",
+                "{} · nothing found, the leader decides what next",
+                mode_name(mode)
+            )
+        } else {
+            tr!(
+                "{} · гру почне лідер загону",
+                "{} · the squad's leader starts the game",
+                mode_name(mode)
+            )
+        };
+        ui.centered(&text, w / 2.0, by + bh + 22.0, 15, TEXT);
+    }
+    None
+}
+
+/// The bottom of the lobby without the public list: the game asks the servers it knows
+/// and picks one itself.
+fn local_search(
+    ui: &mut Ui,
+    st: &mut MenuState,
+    s: &mut Settings,
+    mode: &str,
+    (bx, by, bw, bh): (f32, f32, f32, f32),
+) -> Option<MenuAction> {
+    let w = screen_width();
+    if let Some((since, m)) = st.searching.clone() {
+        st.browser.poll();
+        let age = since.elapsed().as_secs_f32();
+        let dots = ".".repeat(1 + (age * 3.0) as usize % 3);
+        ui.centered(
+            &tr!("Шукаємо сервер{dots}", "Looking for a server{dots}"),
+            w / 2.0,
+            by + 38.0,
+            26,
+            ACCENT,
+        );
+        let enough = age > SEARCH_MIN && !st.browser.results.is_empty() || age > SEARCH_MAX;
+        if enough {
+            st.searching = None;
+            match pick_server(&st.browser.results, &m, 1) {
+                Some(addr) => {
+                    use std::sync::atomic::Ordering::Relaxed;
+                    crate::netclient::PARTY_TAG.store(0, Relaxed);
+                    crate::netclient::PARTY_SIZE.store(1, Relaxed);
+                    return Some(MenuAction::Matched { address: addr });
+                }
+                None => st.nothing_found = Some(m),
+            }
+        }
+        return None;
+    }
+    if ui.button_colored(t("ГРАТИ", "PLAY"), bx, by, bw, bh, GOOD) {
+        s.save();
+        start_local_search(st, s, mode);
+    }
+    ui.centered(mode_name(mode), w / 2.0, by + bh + 22.0, 15, TEXT);
+    None
+}
+
+/// A squad's code as people read it out: «ABC-123».
+fn shown_code(code: &str) -> String {
+    if code.len() == 6 && code.is_ascii() {
+        format!("{}-{}", &code[..3], &code[3..])
+    } else {
+        code.to_string()
+    }
+}
+
+/// What a notice from the public list means.
+fn notice_text(n: &str) -> String {
+    match n {
+        "full" => t("У тому загоні вже немає місця", "That squad is full"),
+        "slow" => t(
+            "Забагато спроб — зачекай трохи",
+            "Too many tries — wait a little",
+        ),
+        "no such code" => t("Немає загону з таким кодом", "No squad has that code"),
+        "busy" => t(
+            "Гравець зараз у матчі — запроси, коли повернеться в лобі",
+            "They are in a match — ask them when they are back in the lobby",
+        ),
+        "not ready" => t(
+            "Не всі в загоні готові",
+            "Not everybody in the squad is ready",
+        ),
+        "kicked" => t(
+            "Лідер вивів тебе із загону",
+            "The leader put you out of the squad",
+        ),
+        _ => return n.to_string(),
+    }
+    .to_string()
+}
+
+pub fn is_friend(s: &Settings, pid: &str) -> bool {
+    s.friends.iter().any(|f| f.pid == pid)
+}
+
+pub fn add_friend(s: &mut Settings, pid: &str, name: &str) {
+    if pid.is_empty() || is_friend(s, pid) || s.friends.len() >= crate::settings::FRIENDS_MAX {
+        return;
+    }
+    s.friends.push(crate::settings::Friend {
+        pid: pid.to_string(),
+        name: name.to_string(),
+    });
+    s.save();
+}
+
+/// Friends' names as the public list has them now (they may have changed it).
+fn remember_friend_names(s: &mut Settings, v: &PartyView) {
+    let mut changed = false;
+    for (pid, name, _) in &v.friends {
+        let Some(name) = name.as_deref().filter(|n| !n.is_empty()) else {
+            continue;
+        };
+        if let Some(f) = s
+            .friends
+            .iter_mut()
+            .find(|f| f.pid == *pid && f.name != name)
+        {
+            f.name = name.to_string();
+            changed = true;
+        }
+    }
+    if changed {
+        s.save();
+    }
+}
+
+/// Invitations into a squad, over any page of the menu: who asks, their squad, and
+/// «Accept» / «No». (In a match nobody is asked: they wait for the lobby.)
+pub fn invites_bar(ui: &mut Ui, st: &mut MenuState, y: f32) {
+    let Some(p) = st.party.clone() else { return };
+    let v = p.view();
+    if !v.ok || v.invites.is_empty() {
+        return;
+    }
+    let w = screen_width();
+    let bw = (w - 32.0).min(680.0);
+    let x = (w - bw) / 2.0;
+    let mut y = y;
+    for i in v.invites.iter().take(2) {
+        soft_rect(x, y, bw, 36.0, Color::new(0.08, 0.3, 0.12, 0.92));
+        let text = tr!(
+            "{} кличе в загін ({}/4, {}) · {} с",
+            "{} asks you into their squad ({}/4, {}) · {} s",
+            i.name,
+            i.squad,
+            mode_name(&i.mode),
+            i.left
+        );
+        let text = ui.fit(&text, 14, false, bw - 230.0);
+        ui.text(&text, x + 12.0, y + 23.0, 14, TEXT);
+        if ui.button_colored(
+            t("Прийняти", "Accept"),
+            x + bw - 210.0,
+            y + 4.0,
+            116.0,
+            28.0,
+            GOOD,
+        ) {
+            p.send(json!({"op": "accept", "from": i.pid}));
+        }
+        if ui.button_colored(t("Ні", "No"), x + bw - 88.0, y + 4.0, 80.0, 28.0, MUTED) {
+            p.send(json!({"op": "decline", "from": i.pid}));
+        }
+        y += 40.0;
+    }
+}
+
+/// A small button with a word on it, right-aligned at `right`; its left edge comes back.
+fn small_button(ui: &mut Ui, label: &str, right: f32, y: f32, c: Color, hit: &mut bool) -> f32 {
+    let bw = ui.width(label, 14, false) + 18.0;
+    if ui.button_colored(label, right - bw, y, bw, 28.0, c) {
+        *hit = true;
+    }
+    right - bw - 6.0
+}
+
+/// The squad panel: who is in it (here, in a match, ready, their ping) and what the
+/// leader may do with them; the squad's code and whether strangers may fill it; below,
+/// friends and the others in the lobby, with «Invite».
+#[allow(clippy::too_many_arguments)]
 fn squad_panel(
     ui: &mut Ui,
-    p: &crate::party::PartyClient,
-    v: &crate::party::PartyView,
+    st: &mut MenuState,
+    s: &mut Settings,
+    p: &PartyClient,
+    v: &PartyView,
     x: f32,
     top: f32,
     pw: f32,
     bottom: f32,
 ) {
     let inner = pw - 36.0;
+    let right = x + 18.0 + inner;
     let mut y = top;
     let clash = clashing(v);
     if !v.ok {
@@ -537,118 +867,285 @@ fn squad_panel(
             BAD,
         );
         if !e.is_empty() {
-            let mut e = e;
-            e.truncate(60);
+            let e = ui.fit(&e, 11, false, inner);
             ui.text(&e, x + 18.0, y + 30.0, 11, MUTED);
         }
         return;
     }
+    let lead = v.leading() && v.members.len() > 1;
     for m in &v.members {
         soft_rect(x + 18.0, y, inner, 34.0, Color::new(0.0, 0.0, 0.0, 0.3));
-        let show = hovered(ui, x + 18.0, y, inner, 34.0) || clash.contains(&m.name.to_lowercase());
+        let me = m.pid == v.me;
+        // what may be done with them, from the right
+        let mut r = right - 3.0;
+        if !me {
+            let (mut kick, mut promote, mut friend) = (false, false, false);
+            if lead {
+                r = small_button(ui, "✕", r, y + 3.0, MUTED, &mut kick);
+                r = small_button(ui, "★", r, y + 3.0, ACCENT, &mut promote);
+            }
+            if !is_friend(s, &m.pid) {
+                r = small_button(ui, "+", r, y + 3.0, PANEL2, &mut friend);
+            }
+            if kick {
+                p.send(json!({"op": "kick", "pid": m.pid}));
+            }
+            if promote {
+                p.send(json!({"op": "lead", "pid": m.pid}));
+            }
+            if friend {
+                add_friend(s, &m.pid, &m.name);
+            }
+        }
+        // where they are: no connection, in a match, ready or not (the leader starts)
+        let (state, sc) = if !m.here {
+            (t("немає зв'язку", "no connection"), BAD)
+        } else if m.busy {
+            (t("у матчі", "in a match"), MUTED)
+        } else if m.pid == v.leader {
+            ("", MUTED)
+        } else if m.ready {
+            (t("готовий", "ready"), GOOD)
+        } else {
+            (t("не готовий", "not ready"), MUTED)
+        };
+        if !state.is_empty() {
+            let sw = ui.width(state, 12, true);
+            r -= sw + 4.0;
+            ui.bold(state, r, y + 22.0, 12, sc);
+        }
+        if let Some(ms) = m.ping.filter(|_| m.here && !m.busy) {
+            let pt = tr!("{ms} мс", "{ms} ms");
+            r -= ui.width(&pt, 11, false) + 8.0;
+            ui.text(&pt, r, y + 22.0, 11, MUTED);
+        }
         let mut name = m.name.clone();
         if m.pid == v.leader && v.members.len() > 1 {
             name = format!("★ {name}");
         }
-        if m.pid == v.me {
+        if me {
             name = tr!("{name} (ти)", "{name} (you)");
         }
-        let c = if m.pid == v.me { GOOD } else { TEXT };
+        let name = ui.fit(&name, 15, false, (r - x - 36.0).max(40.0));
+        let show = hovered(ui, x + 18.0, y, inner, 34.0) || clash.contains(&m.name.to_lowercase());
+        let c = if me { GOOD } else { TEXT };
         text_tagged(ui, &name, &m.pid, show, x + 28.0, y + 23.0, 15, c);
-        if m.pid != v.leader {
-            let (rt, rc) = if m.ready {
-                (t("готовий", "ready"), GOOD)
-            } else {
-                (t("ні", "no"), MUTED)
-            };
-            let rw = ui.width(rt, 13, true);
-            ui.bold(rt, x + 18.0 + inner - rw - 10.0, y + 22.0, 13, rc);
-        }
         y += 40.0;
     }
-    if v.members.len() > 1
-        && ui.button_colored(
+    if v.members.len() > 1 {
+        if ui.button_colored(
             t("Вийти із загону", "Leave the squad"),
             x + 18.0,
             y,
             inner,
-            32.0,
+            30.0,
             BAD,
-        )
-    {
-        p.send(json!({"op": "leave"}));
+        ) {
+            p.send(json!({"op": "leave"}));
+        }
+        y += 38.0;
     }
-    if v.members.len() > 1 {
-        y += 40.0;
-    }
-    let small = (inner * 0.3).min(100.0);
-    if !v.invites.is_empty() {
-        ui.bold(
-            t("Кличуть у загін", "Invitations"),
+    // the squad's code: told to friends, they join by it
+    if !v.code.is_empty() {
+        ui.text(
+            &tr!("Код загону: {}", "Squad code: {}", shown_code(&v.code)),
             x + 18.0,
-            y + 16.0,
+            y + 20.0,
             15,
-            GOOD,
+            ACCENT,
         );
-        y += 24.0;
-        for (pid, name) in v.invites.iter().take(3) {
-            soft_rect(x + 18.0, y, inner, 34.0, Color::new(0.1, 0.3, 0.1, 0.35));
+        if ui.button2(t("Копіювати", "Copy"), right - 110.0, y, 110.0, 28.0) {
+            miniquad::window::clipboard_set(&shown_code(&v.code));
+            st.notice = Some((
+                t("Код скопійовано", "The code is copied").to_string(),
+                Instant::now(),
+            ));
+        }
+        y += 34.0;
+    }
+    let go = ui.field(
+        42,
+        t("Код друга", "A friend's code"),
+        &mut st.code_input,
+        x + 18.0,
+        y + 20.0,
+        inner - 116.0,
+        false,
+        8,
+    );
+    if (ui.button2(t("Увійти", "Join"), right - 106.0, y + 20.0, 106.0, 36.0) || go)
+        && !st.code_input.trim().is_empty()
+    {
+        p.send(json!({"op": "code", "code": st.code_input.trim().to_uppercase()}));
+        st.code_input.clear();
+    }
+    y += 64.0;
+    // strangers in the empty places (the leader says)
+    if v.leading() {
+        let mut fill = v.fill;
+        ui.toggle(
+            t("Доповнювати чужими", "Fill with strangers"),
+            &mut fill,
+            x + 18.0,
+            y,
+        );
+        if fill != v.fill {
+            p.send(json!({"op": "fill", "fill": fill}));
+        }
+    } else {
+        let text = if v.fill {
+            t(
+                "Порожні місця доповнять чужі",
+                "Strangers fill the empty places",
+            )
+        } else {
+            t("Закритий загін: без чужих", "A closed squad: no strangers")
+        };
+        ui.text(text, x + 18.0, y + 18.0, 13, MUTED);
+    }
+    y += 38.0;
+    // friends, and the others in the lobby
+    let half = (inner - 8.0) / 2.0;
+    let friends_on = v
+        .friends
+        .iter()
+        .filter(|f| matches!(f.2, Where::Lobby | Where::Match))
+        .count();
+    let tabs = [
+        tr!("Друзі ({friends_on})", "Friends ({friends_on})"),
+        tr!("У лобі ({})", "In the lobby ({})", v.online.len()),
+    ];
+    for (k, label) in tabs.iter().enumerate() {
+        let bx = x + 18.0 + k as f32 * (half + 8.0);
+        let hit = if st.people_tab == k as u8 {
+            ui.button(label, bx, y, half, 30.0)
+        } else {
+            ui.button2(label, bx, y, half, 30.0)
+        };
+        if hit {
+            st.people_tab = k as u8;
+        }
+    }
+    y += 38.0;
+    let full = v.members.len() >= toon_server::party::PARTY_MAX;
+    let mut invite: Option<String> = None;
+    if st.people_tab == 0 {
+        if s.friends.is_empty() {
+            ui.text(
+                t(
+                    "Додай друга кнопкою «+» біля його імені",
+                    "Add a friend with «+» next to their name",
+                ),
+                x + 28.0,
+                y + 16.0,
+                13,
+                MUTED,
+            );
+        }
+        let mut gone: Option<String> = None;
+        for f in s.friends.clone() {
+            if y + 34.0 > bottom {
+                break;
+            }
+            let at = v
+                .friends
+                .iter()
+                .find(|x| x.0 == f.pid)
+                .map_or(Where::Off, |x| x.2);
+            soft_rect(x + 18.0, y, inner, 34.0, Color::new(0.0, 0.0, 0.0, 0.3));
+            let mut r = right - 3.0;
+            let mut remove = false;
+            r = small_button(ui, "✕", r, y + 3.0, MUTED, &mut remove);
+            if remove {
+                gone = Some(f.pid.clone());
+            }
+            if at == Where::Lobby && !full {
+                let mut hit = false;
+                r = small_button(ui, t("Запросити", "Invite"), r, y + 3.0, ACCENT, &mut hit);
+                if hit {
+                    invite = Some(f.pid.clone());
+                }
+            }
+            let (state, sc) = match at {
+                Where::Lobby => (t("у лобі", "in the lobby"), GOOD),
+                Where::Match => (t("у матчі", "in a match"), MUTED),
+                Where::Squad => (t("з тобою", "with you"), ACCENT),
+                Where::Off => (t("не в мережі", "offline"), MUTED),
+            };
+            let sw = ui.width(state, 12, false);
+            r -= sw + 4.0;
+            ui.text(state, r, y + 22.0, 12, sc);
+            let name = ui.fit(&f.name, 14, false, (r - x - 36.0).max(40.0));
+            let c = if at == Where::Off { MUTED } else { TEXT };
+            text_tagged(
+                ui,
+                &name,
+                &f.pid,
+                hovered(ui, x + 18.0, y, inner, 34.0),
+                x + 28.0,
+                y + 23.0,
+                14,
+                c,
+            );
+            y += 40.0;
+        }
+        if let Some(pid) = gone {
+            s.friends.retain(|f| f.pid != pid);
+            s.save();
+        }
+    } else {
+        if v.online.is_empty() {
+            ui.text(
+                t("Поки нікого", "Nobody yet"),
+                x + 28.0,
+                y + 16.0,
+                13,
+                MUTED,
+            );
+        }
+        for o in &v.online {
+            if y + 34.0 > bottom {
+                break;
+            }
+            soft_rect(x + 18.0, y, inner, 34.0, Color::new(0.0, 0.0, 0.0, 0.3));
+            let mut r = right - 3.0;
+            if !is_friend(s, &o.pid) {
+                let mut hit = false;
+                r = small_button(ui, "+", r, y + 3.0, PANEL2, &mut hit);
+                if hit {
+                    add_friend(s, &o.pid, &o.name);
+                }
+            }
+            // (somebody in a match is asked once back in the lobby)
+            if o.busy {
+                let state = t("у матчі", "in a match");
+                let sw = ui.width(state, 12, false);
+                r -= sw + 4.0;
+                ui.text(state, r, y + 22.0, 12, MUTED);
+            } else if !full {
+                let mut hit = false;
+                r = small_button(ui, t("Запросити", "Invite"), r, y + 3.0, ACCENT, &mut hit);
+                if hit {
+                    invite = Some(o.pid.clone());
+                }
+            }
+            let label = if o.squad > 1 {
+                tr!("{} (загін {})", "{} (squad of {})", o.name, o.squad)
+            } else {
+                o.name.clone()
+            };
+            let label = ui.fit(&label, 14, false, (r - x - 36.0).max(40.0));
             let show =
-                hovered(ui, x + 18.0, y, inner, 34.0) || clash.contains(&name.to_lowercase());
-            text_tagged(ui, name, pid, show, x + 28.0, y + 23.0, 14, TEXT);
-            if ui.button_colored(
-                "✓",
-                x + 18.0 + inner - 2.0 * small - 6.0,
-                y + 2.0,
-                small,
-                30.0,
-                GOOD,
-            ) {
-                p.send(json!({"op": "accept", "from": pid}));
-            }
-            if ui.button_colored("✕", x + 18.0 + inner - small, y + 2.0, small, 30.0, MUTED) {
-                p.send(json!({"op": "decline", "from": pid}));
-            }
+                hovered(ui, x + 18.0, y, inner, 34.0) || clash.contains(&o.name.to_lowercase());
+            text_tagged(ui, &label, &o.pid, show, x + 28.0, y + 23.0, 14, TEXT);
             y += 40.0;
         }
     }
-    ui.bold(t("У лоббі", "In the lobby"), x + 18.0, y + 18.0, 15, TEXT);
-    y += 26.0;
-    if v.online.is_empty() {
-        ui.text(
-            t("Поки нікого", "Nobody yet"),
-            x + 28.0,
-            y + 16.0,
-            13,
-            MUTED,
-        );
-    }
-    let full = v.members.len() >= toon_server::party::PARTY_MAX;
-    for (pid, name, size) in &v.online {
-        if y + 34.0 > bottom {
-            break;
-        }
-        soft_rect(x + 18.0, y, inner, 34.0, Color::new(0.0, 0.0, 0.0, 0.3));
-        let show = hovered(ui, x + 18.0, y, inner, 34.0) || clash.contains(&name.to_lowercase());
-        let label = if *size > 1 {
-            tr!("{name} (загін {size})", "{name} (squad of {size})")
-        } else {
-            name.clone()
-        };
-        text_tagged(ui, &label, pid, show, x + 28.0, y + 23.0, 14, TEXT);
-        let bw = (inner * 0.4).min(130.0);
-        if !full
-            && ui.button_colored(
-                t("Запросити", "Invite"),
-                x + 18.0 + inner - bw,
-                y + 2.0,
-                bw,
-                30.0,
-                ACCENT,
-            )
-        {
-            p.send(json!({"op": "invite", "to": pid}));
-        }
-        y += 40.0;
+    if let Some(to) = invite {
+        p.send(json!({"op": "invite", "to": to}));
+        st.notice = Some((
+            t("Запрошення надіслано", "The invitation is sent").to_string(),
+            Instant::now(),
+        ));
     }
 }

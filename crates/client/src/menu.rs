@@ -70,6 +70,21 @@ pub struct MenuState {
     pub drag: Option<Vec2>,
     /// Where «Back» leads from the host, browser and settings pages.
     pub back: Page,
+    /// The leader asked for a search (it waits for the others to be ready), and when it
+    /// asked the public list last.
+    pub search_wanted: Option<std::time::Instant>,
+    pub search_tried: std::time::Instant,
+    /// When the servers' pings were measured last, and whether the list was told them.
+    pub pings_at: Option<std::time::Instant>,
+    pub pings_told: bool,
+    /// What came of the last thing we did, and since when it shows.
+    pub notice: Option<(String, std::time::Instant)>,
+    /// The public list's last note to us (shown once).
+    pub noted: Option<String>,
+    /// The «a friend's code» field.
+    pub code_input: String,
+    /// Under the squad: 0 friends, 1 the others in the lobby.
+    pub people_tab: u8,
 }
 
 pub fn lan_ip() -> Option<String> {
@@ -99,6 +114,14 @@ impl MenuState {
             zoom: 0.0,
             drag: None,
             back: Page::Lobby,
+            search_wanted: None,
+            search_tried: std::time::Instant::now(),
+            pings_at: None,
+            pings_told: false,
+            notice: None,
+            noted: None,
+            code_input: String::new(),
+            people_tab: 0,
             fav_input: String::new(),
             binds_editor: Default::default(),
         }
@@ -469,6 +492,7 @@ pub fn draw_menu(
     }
     if st.page == Page::Lobby {
         let action = crate::lobby::main_lobby(ui, st, s);
+        crate::lobby::invites_bar(ui, st, 116.0);
         menu_footer(ui, st, s);
         return action;
     }
@@ -1083,6 +1107,8 @@ pub fn draw_menu(
         }
     }
     menu_footer(ui, st, s);
+    // (asked into a squad while on another page)
+    crate::lobby::invites_bar(ui, st, 8.0);
     action
 }
 

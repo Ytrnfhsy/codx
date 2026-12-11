@@ -37,7 +37,6 @@ pub struct SnapDelta {
     pub br: Option<Option<BrSnap>>,
     pub ready: Option<Option<(u8, u8, bool, u16)>>,
     pub pings: Option<Vec<PingSnap>>,
-    pub lobby: Option<Option<LobbySnap>>,
 }
 
 /// The few numbers at the top of a snapshot.
@@ -271,7 +270,6 @@ pub fn diff(base: Option<(u32, &Snapshot)>, new: &Snapshot) -> SnapDelta {
         br: changed(b.map(|b| &b.br), &new.br),
         ready: changed(b.map(|b| &b.ready), &new.ready),
         pings: changed(b.map(|b| &b.pings), &new.pings),
-        lobby: changed(b.map(|b| &b.lobby), &new.lobby),
     }
 }
 
@@ -369,7 +367,6 @@ pub fn apply(base: Option<&Snapshot>, d: &SnapDelta) -> Option<Snapshot> {
         br: pick(&d.br, b.map(|b| b.br.clone()))?,
         ready: pick(&d.ready, b.map(|b| b.ready))?,
         pings: pick(&d.pings, b.map(|b| b.pings.clone()))?,
-        lobby: pick(&d.lobby, b.map(|b| b.lobby.clone()))?,
     })
 }
 

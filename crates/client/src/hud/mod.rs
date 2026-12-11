@@ -2,7 +2,6 @@
 
 mod allies;
 mod br_inventory;
-mod br_lobby;
 mod br_status;
 mod crosshair;
 mod killfeed;
@@ -10,6 +9,7 @@ mod markers;
 mod minimap;
 mod netsign;
 mod scope;
+mod squad_panel;
 pub use scope::smooth_hold;
 mod scoreboard;
 mod weapon_panel;
@@ -78,20 +78,6 @@ impl GameClient {
             self.draw_killcam(ui);
             self.draw_killfeed(ui);
             self.draw_chat(ui);
-            return self.draw_overlay(ui, settings);
-        }
-        // the battle royale lobby: its own screen until the plane takes off
-        if self.in_br_lobby() {
-            let leave = if self.overlay == Overlay::None {
-                self.draw_br_lobby(ui, settings)
-            } else {
-                None
-            };
-            self.draw_killfeed(ui);
-            self.draw_chat(ui);
-            if leave.is_some() {
-                return leave;
-            }
             return self.draw_overlay(ui, settings);
         }
 
@@ -418,6 +404,35 @@ impl GameClient {
 
         // state banners
         match self.state {
+            // the battle royale's warm-up on the island: how long until the plane
+            MatchState::Warmup if self.mode == Mode::Br => {
+                let left = self.time_left.ceil() as i32;
+                let title = if left > 0 {
+                    tr!(
+                        "Розминка · літак через {}:{:02}",
+                        "Warm-up · the plane in {}:{:02}",
+                        left / 60,
+                        left % 60
+                    )
+                } else {
+                    t(
+                        "Розминка — чекаємо гравців",
+                        "Warm-up — waiting for players",
+                    )
+                    .into()
+                };
+                ui.centered(&title, cx, 112.0, 26, ACCENT);
+                ui.centered(
+                    t(
+                        "Пістолет, одразу знову в грі, нічого не йде в рахунок",
+                        "A pistol, straight back after a death, nothing counts",
+                    ),
+                    cx,
+                    138.0,
+                    16,
+                    MUTED,
+                );
+            }
             MatchState::Warmup => {
                 ui.centered(
                     t(
@@ -462,29 +477,6 @@ impl GameClient {
                             MUTED,
                         );
                     }
-                }
-                // the squad lobby: whom to land with
-                if let Some(l) = &self.lobby {
-                    let (text, c) = match l.asking_me.first() {
-                        Some(&from) => (
-                            tr!(
-                                "{} хоче з тобою в загін — {}",
-                                "{} wants to team up with you — {}",
-                                self.name_of(from).unwrap_or("?"),
-                                key(Action::Squad)
-                            ),
-                            GOOD,
-                        ),
-                        None => (
-                            tr!(
-                                "{} — загін: обери, з ким висаджуватися",
-                                "{} — squad: pick whom to land with",
-                                key(Action::Squad)
-                            ),
-                            TEXT,
-                        ),
-                    };
-                    ui.centered(&text, cx, 196.0, 18, c);
                 }
             }
             MatchState::PreRound => {

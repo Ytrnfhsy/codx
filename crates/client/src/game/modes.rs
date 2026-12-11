@@ -1,30 +1,8 @@
-//! Mode-specific bits: the battle royale lobby, Sabotage overtime, classes, killstreaks.
+//! Mode-specific bits: Sabotage overtime, classes, killstreaks.
 
 use super::*;
 
 impl GameClient {
-    /// Waiting in the battle royale lobby (playing, the match not started yet).
-    pub fn in_br_lobby(&self) -> bool {
-        self.mode == Mode::Br && self.team.is_playing() && self.lobby.is_some() && !self.alive
-    }
-
-    /// Who stands in the lobby: we first, then our squad (look id, character).
-    pub fn lobby_cast(&self, my_skin: u8) -> Vec<(u8, u8)> {
-        let Some(l) = &self.lobby else {
-            return Vec::new();
-        };
-        let skin = |id: u8| l.skins.iter().find(|s| s.0 == id).map_or(0, |s| s.1);
-        let mut cast = vec![(self.my_id, my_skin)];
-        if let Some(g) = l.parties.iter().find(|g| g.contains(&self.my_id)) {
-            cast.extend(
-                g.iter()
-                    .filter(|&&id| id != self.my_id)
-                    .map(|&id| (id, skin(id))),
-            );
-        }
-        cast
-    }
-
     /// Sabotage: seconds left before respawns end (shown in the last ten), unless the bomb
     /// is down and the clock stands.
     pub fn overtime_in(&self) -> Option<f32> {

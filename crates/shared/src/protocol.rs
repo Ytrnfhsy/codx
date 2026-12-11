@@ -153,13 +153,6 @@ pub enum C2S {
     },
     /// Point something out to our side (the ping key): what the crosshair rests on.
     Mark(MarkAt),
-    /// The squad lobby before a battle royale match.
-    Party(PartyCmd),
-    /// Battle royale: leave the round (or watching it) for the lobby, to wait for the next.
-    ToLobby,
-    /// Came with a squad from the main lobby (the same number for all of it): together in
-    /// one squad, or on one team.
-    PartyTag(u64),
     /// The use key on a thing (`interact`): its kind and id (an entity, a door's number,
     /// a squadmate, a site) and whether it is a tap or a hold starting or ending. The
     /// server checks it and answers with `S2C::InteractResult`.
@@ -210,19 +203,6 @@ pub enum MarkAt {
     Claim(u16),
 }
 
-/// The squad lobby: asking to be in somebody's squad, and the answers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum PartyCmd {
-    /// Ask this player to be in one squad with us.
-    Ask(u8),
-    /// Say yes to this player's request (they join our squad, or we join theirs).
-    Accept(u8),
-    /// Say no to it.
-    Decline(u8),
-    /// Leave the squad we are in.
-    Leave,
-}
-
 /// A ping, as our side sees it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PingSnap {
@@ -251,25 +231,6 @@ pub enum PingWhat {
     DeathBox,
     AirDrop,
     Car(crate::cars::CarKind),
-}
-
-/// The squad lobby, as one player sees it (battle royale in squads, before the match).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct LobbySnap {
-    /// Players in one squad per entry (real players only; bots fill up when it starts).
-    pub parties: Vec<Vec<u8>>,
-    /// Who asks to be in one squad with us.
-    pub asking_me: Vec<u8>,
-    /// Whom we asked.
-    pub i_asked: Vec<u8>,
-    /// The squad size (1: everyone on their own).
-    pub size: u8,
-    /// The characters the players chose (id, skin).
-    pub skins: Vec<(u8, u8)>,
-    /// Who pressed «Ready».
-    pub ready: Vec<u8>,
-    /// A match is on: those in the lobby wait for the next one.
-    pub running: bool,
 }
 
 /// What was on the killer's gun (battle royale): the killcam shows it as it was.
@@ -776,8 +737,6 @@ pub struct Snapshot {
     pub ready: Option<(u8, u8, bool, u16)>,
     /// Pings of our side (and our own).
     pub pings: Vec<PingSnap>,
-    /// Before a battle royale match in squads: who plays with whom.
-    pub lobby: Option<LobbySnap>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

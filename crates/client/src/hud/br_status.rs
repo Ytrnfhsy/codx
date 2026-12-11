@@ -102,8 +102,8 @@ impl GameClient {
         ui.centered(&total, w / 2.0, y + 82.0, 14, MUTED);
         if self.can_play_again() {
             let again = t(
-                "Enter — грати знову (новий матч)",
-                "Enter — play again (a new match)",
+                "Enter — грати знову (новий матч)  ·  Esc → «У лобі»",
+                "Enter — play again (a new match)  ·  Esc → «To the lobby»",
             );
             let aw = ui.width(again, 17, true) + 32.0;
             soft_rect(

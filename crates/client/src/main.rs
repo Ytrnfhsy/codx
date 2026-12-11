@@ -307,7 +307,6 @@ async fn amain(args: Args) {
             // plane, the lobby, a killcam, the results, a menu or the chat (the cursor is the
             // game's then), the window not minimised
             let live = g.alive
-                && !g.in_br_lobby()
                 && !g.br.as_ref().is_some_and(|b| b.in_plane)
                 && g.killcam.is_none()
                 && !g.summary_active()
@@ -1021,7 +1020,8 @@ fn game_keys(g: &mut GameClient, input: &FrameInput, settings: &mut Settings) ->
             g.pick = None;
             g.pick_col = None;
             g.overlay = match g.overlay {
-                Overlay::Settings | Overlay::Leaders | Overlay::Achievements => g.menu_back(),
+                Overlay::Settings | Overlay::Leaders => Overlay::Pause,
+                Overlay::Achievements => Overlay::Leaders,
                 Overlay::Video => {
                     settings.save();
                     Overlay::Settings
@@ -1051,8 +1051,7 @@ fn grab_mouse(app: &mut App, g: &mut GameClient) {
     } = app;
     // ---- cursor grab
     // (the big map wants the cursor too: a click puts a marker on it)
-    let want_grab =
-        g.overlay == Overlay::None && g.chat_input.is_none() && !g.big_map && !g.in_br_lobby();
+    let want_grab = g.overlay == Overlay::None && g.chat_input.is_none() && !g.big_map;
     if want_grab != *grabbed {
         set_cursor_grab(want_grab);
         show_mouse(!want_grab);
@@ -1335,17 +1334,6 @@ fn render_game(app: &mut App, g: &mut GameClient) -> (render::View, Vec<render::
         }
         (view, tags)
     };
-    // the battle royale lobby: the players on their podiums over the island
-    if g.in_br_lobby() {
-        let _p = toon_shared::prof::scope("lobby podiums");
-        render::draw_lobby_scene(
-            mats,
-            &g.lobby_cast(settings.skin),
-            clock::now() as f32,
-            g.lobby_turn,
-            g.lobby_zoom,
-        );
-    }
     (view, tags)
 }
 

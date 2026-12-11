@@ -247,7 +247,6 @@ impl Game {
                 }),
             pings: self.pings_for(id),
             // (the server's own squad lobby is gone: squads come from the main lobby)
-            lobby: None,
         }
     }
 }

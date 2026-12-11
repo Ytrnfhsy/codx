@@ -21,7 +21,7 @@ impl GameClient {
             ACCENT,
         );
         if ui.button2(t("Назад", "Back"), x + pw - 164.0, y + 18.0, 140.0, 40.0) {
-            self.overlay = self.menu_back();
+            self.overlay = Overlay::Leaders;
             return;
         }
         let Some(boards) = &self.leaderboards else {
@@ -317,22 +317,8 @@ impl GameClient {
                 } else {
                     t("Грати", "Play")
                 };
-                // before a battle royale in squads: the lobby, next to it
-                let team_w = if self.lobby.is_some() { half } else { bw };
-                if ui.button2(team_label, x + 24.0, y + 202.0, team_w, 46.0) {
+                if ui.button2(team_label, x + 24.0, y + 202.0, bw, 46.0) {
                     self.overlay = Overlay::Team;
-                }
-                if self.lobby.is_some() {
-                    let asks = self.lobby.as_ref().map_or(0, |l| l.asking_me.len());
-                    let label = if asks > 0 {
-                        tr!("Загін ({asks} запит)", "Squad ({asks} asking)")
-                    } else {
-                        t("Загін", "Squad").to_string()
-                    };
-                    let c = if asks > 0 { GOOD } else { ACCENT };
-                    if ui.button_colored(&label, x + 36.0 + half, y + 202.0, half, 46.0, c) {
-                        self.overlay = Overlay::Squad;
-                    }
                 }
                 if ui.button2(
                     t("Налаштування", "Settings"),
@@ -354,37 +340,13 @@ impl GameClient {
                     self.net.send(toon_shared::protocol::C2S::Leaderboards);
                     self.overlay = Overlay::Leaders;
                 }
-                // a battle royale match on: back to the lobby to wait for the next one
-                let to_lobby =
-                    self.mode == Mode::Br && self.team.is_playing() && self.lobby.is_none();
-                if to_lobby
-                    && ui.button_colored(
-                        t("Вийти в лоббі", "Back to the lobby"),
-                        x + 24.0,
-                        y + 314.0,
-                        half,
-                        46.0,
-                        ACCENT,
-                    )
-                {
-                    self.net.send(toon_shared::protocol::C2S::ToLobby);
-                    self.overlay = Overlay::None;
-                    self.killcam = None;
-                    self.pending_killcam = None;
-                }
-                let (dx, dw) = if to_lobby {
-                    (x + 36.0 + half, half)
+                // (out of the round, or it is over: back to the lobby; else leaving it)
+                let leave = if again {
+                    t("У лобі", "To the lobby")
                 } else {
-                    (x + 24.0, bw)
+                    t("Покинути матч", "Leave the match")
                 };
-                if ui.button_colored(
-                    t("Відключитися", "Disconnect"),
-                    dx,
-                    y + 314.0,
-                    dw,
-                    46.0,
-                    BAD,
-                ) {
+                if ui.button_colored(leave, x + 24.0, y + 314.0, bw, 46.0, BAD) {
                     return Some(HudAction::Leave);
                 }
                 // out of the round: a new match elsewhere, now
@@ -400,10 +362,6 @@ impl GameClient {
                 {
                     return Some(HudAction::PlayAgain);
                 }
-                None
-            }
-            Overlay::Squad => {
-                self.draw_squad_lobby(ui);
                 None
             }
             Overlay::Achievements => {
@@ -424,7 +382,18 @@ impl GameClient {
                     ACCENT,
                 );
                 if ui.button2(t("Назад", "Back"), x + pw - 164.0, y + 18.0, 140.0, 40.0) {
-                    self.overlay = self.menu_back();
+                    self.overlay = Overlay::Pause;
+                    return None;
+                }
+                // (they come from the same numbers)
+                if ui.button2(
+                    t("Досягнення", "Achievements"),
+                    x + pw - 344.0,
+                    y + 18.0,
+                    170.0,
+                    40.0,
+                ) {
+                    self.overlay = Overlay::Achievements;
                     return None;
                 }
                 ui.text(
