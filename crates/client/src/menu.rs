@@ -74,6 +74,9 @@ pub struct MenuState {
     /// asked the public list last.
     pub search_wanted: Option<std::time::Instant>,
     pub search_tried: std::time::Instant,
+    /// The game's own search (`searching`) is for the squad: what it finds, the leader
+    /// sends everybody to (an older public list that does not search itself).
+    pub go_squad: bool,
     /// When the servers' pings were measured last, and whether the list was told them.
     pub pings_at: Option<std::time::Instant>,
     pub pings_told: bool,
@@ -116,6 +119,7 @@ impl MenuState {
             back: Page::Lobby,
             search_wanted: None,
             search_tried: std::time::Instant::now(),
+            go_squad: false,
             pings_at: None,
             pings_told: false,
             notice: None,
