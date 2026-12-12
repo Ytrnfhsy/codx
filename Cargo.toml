@@ -20,6 +20,14 @@ opt-level = 3
 lto = "thin"
 codegen-units = 4
 
+# The tests on CI: optimised as a release (the simulations, golden numbers and timings
+# are the release's), without the link-time optimisation that makes each of the ~45 test
+# binaries slow to link.
+[profile.ci]
+inherits = "release"
+lto = false
+codegen-units = 16
+
 # Fast-enough debug builds for a game
 [profile.dev]
 opt-level = 1
