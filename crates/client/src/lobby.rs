@@ -389,7 +389,7 @@ pub fn main_lobby(ui: &mut Ui, st: &mut MenuState, s: &mut Settings) -> Option<M
                 s.play_mode = "br".into();
                 s.save();
                 p.send(json!({"op": "mode", "mode": "br"}));
-                start_search(&p, st);
+                play(&p, st, s, &view, "br");
             } else {
                 p.send(json!({"op": "ready", "ready": true}));
             }
@@ -398,7 +398,21 @@ pub fn main_lobby(ui: &mut Ui, st: &mut MenuState, s: &mut Settings) -> Option<M
     // the leader's search waits for the others to be ready (back from a match, say)
     if let (Some(since), Some(p), true) = (st.search_wanted, st.party.clone(), leading) {
         if since.elapsed() > SEARCH_WAIT {
+            // not left hanging: who it waited for, or (nobody to wait for, and the list
+            // did not start) the game looks itself
             st.search_wanted = None;
+            let names = view.not_ready();
+            if names.is_empty() {
+                start_local_search(st, s, &mode);
+                st.go_squad = in_squad;
+            } else {
+                let text = tr!(
+                    "Не дочекалися: {} не готові",
+                    "Gave up waiting: {} not ready",
+                    names.join(", ")
+                );
+                st.notice = Some((text, Instant::now()));
+            }
         } else if st.search_tried.elapsed() > Duration::from_secs(2) {
             st.search_tried = Instant::now();
             p.send(json!({"op": "search"}));
@@ -431,7 +445,8 @@ pub fn main_lobby(ui: &mut Ui, st: &mut MenuState, s: &mut Settings) -> Option<M
             st.notice = None;
         }
     }
-    if online {
+    // (the game's own search: without the public list, or for an older one)
+    if online && st.searching.is_none() {
         if let Some(a) = squad_search(ui, st, s, &view, &mode, leading, (bx, by, bw, bh)) {
             action = Some(a);
         }
@@ -439,7 +454,7 @@ pub fn main_lobby(ui: &mut Ui, st: &mut MenuState, s: &mut Settings) -> Option<M
         action = Some(a);
     }
     // nothing for that mode: a game of our own, with bots
-    let nothing = if online && view.doing == Doing::NothingFound {
+    let nothing = if online && matches!(view.doing, Doing::NothingFound(_)) {
         Some(mode.clone())
     } else {
         st.nothing_found.clone()
@@ -451,8 +466,15 @@ pub fn main_lobby(ui: &mut Ui, st: &mut MenuState, s: &mut Settings) -> Option<M
             mode_name(&m)
         );
         ui.centered(&text, w / 2.0, by - 46.0, 16, BAD);
-        // and why, when the public list is the reason
-        if let Some((line, true)) = st.browser.catalog_line() {
+        // and why: the public list's word on its servers, or why it has none to give
+        let why = match &view.doing {
+            Doing::NothingFound(why) if online => nothing_why(why, &mode),
+            _ => None,
+        };
+        if let Some(line) = why {
+            let line = ui.fit(&line, 14, false, w - 40.0);
+            ui.centered(&line, w / 2.0, by - 68.0, 14, BAD);
+        } else if let Some((line, true)) = st.browser.catalog_line() {
             let line = ui.fit(&line, 14, false, w - 40.0);
             ui.centered(&line, w / 2.0, by - 68.0, 14, BAD);
         }
@@ -526,6 +548,70 @@ fn keep_pings(st: &mut MenuState, s: &Settings, online: bool) {
     }
 }
 
+/// The leader's «Play» with the public list: the list finds a server for the squad; an
+/// older list that cannot (it does not tell the squad's state) leaves it to the game,
+/// which sends the squad where it found room.
+fn play(p: &PartyClient, st: &mut MenuState, s: &Settings, v: &PartyView, mode: &str) {
+    if v.searches {
+        start_search(p, st);
+    } else {
+        start_local_search(st, s, mode);
+        st.go_squad = v.members.len() > 1;
+    }
+}
+
+/// What the leader sees while the list has not started the search: whom it waits for
+/// (ready, and in the lobby), or nobody — the search is on its way.
+fn waiting_line(not_ready: &[String], secs: u64) -> String {
+    if not_ready.is_empty() {
+        tr!("Пошук… 0:{secs:02}", "Searching… 0:{secs:02}")
+    } else {
+        tr!(
+            "Чекаємо готовності: {} · {secs} с",
+            "Waiting for {} to be ready · {secs} s",
+            not_ready.join(", ")
+        )
+    }
+}
+
+/// Why the public list found no server for the squad, in words (none for an older list
+/// that does not say).
+fn nothing_why(why: &str, mode: &str) -> Option<String> {
+    Some(match why {
+        "no_servers" => t(
+            "У загальному каталозі зараз немає жодного сервера",
+            "The public list has no servers just now",
+        )
+        .to_string(),
+        "version" => t(
+            "Сервери є, але з іншою версією гри (оновіть гру або дочекайтеся їхнього оновлення)",
+            "There are servers, but of another version of the game (update, or wait for them)",
+        )
+        .to_string(),
+        "mode" => tr!(
+            "Жоден сервер не грає «{}»",
+            "No server plays «{}»",
+            mode_name(mode)
+        ),
+        "password" => t(
+            "Вільні сервери лише з паролем",
+            "The free servers all need a password",
+        )
+        .to_string(),
+        "full" => t(
+            "Для всього загону ніде немає місця",
+            "Nowhere has room for the whole squad",
+        )
+        .to_string(),
+        "started" => t(
+            "Усі королівські битви вже йдуть: нова почнеться за хвилину-дві",
+            "Every battle royale is under way: a new one starts in a minute or two",
+        )
+        .to_string(),
+        _ => return None,
+    })
+}
+
 /// The leader asks the public list to find a server (once the others are ready).
 fn start_search(p: &PartyClient, st: &mut MenuState) {
     st.nothing_found = None;
@@ -593,10 +679,7 @@ fn squad_search(
     if let (Some(since), true) = (st.search_wanted, leading) {
         let secs = since.elapsed().as_secs();
         ui.centered(
-            &tr!(
-                "Чекаємо, доки всі будуть готові… {secs} с",
-                "Waiting for everybody to be ready… {secs} s"
-            ),
+            &waiting_line(&v.not_ready(), secs),
             w / 2.0,
             by + 26.0,
             22,
@@ -639,7 +722,7 @@ fn squad_search(
             if others_ready { GOOD } else { ACCENT },
         ) {
             s.save();
-            start_search(&p, st);
+            play(&p, st, s, v, mode);
         }
         ui.centered(mode_name(mode), w / 2.0, by + bh + 22.0, 15, TEXT);
     } else if in_squad {
@@ -652,7 +735,7 @@ fn squad_search(
         if ui.button_colored(label, bx, by, bw, bh, c) {
             p.send(json!({"op": "ready", "ready": !me_ready}));
         }
-        let text = if v.doing == Doing::NothingFound {
+        let text = if matches!(v.doing, Doing::NothingFound(_)) {
             tr!(
                 "{} · нічого не знайшлося, лідер вирішує, що далі",
                 "{} · nothing found, the leader decides what next",
@@ -694,7 +777,18 @@ fn local_search(
         let enough = age > SEARCH_MIN && !st.browser.results.is_empty() || age > SEARCH_MAX;
         if enough {
             st.searching = None;
-            match pick_server(&st.browser.results, &m, 1) {
+            let squad = std::mem::take(&mut st.go_squad);
+            let size = st
+                .party
+                .as_ref()
+                .map_or(1, |p| p.view().members.len().max(1)) as u64;
+            match pick_server(&st.browser.results, &m, if squad { size } else { 1 }) {
+                // (a squad: everybody, the leader too, follows the order the list passes on)
+                Some(addr) if squad => {
+                    if let Some(p) = &st.party {
+                        p.send(json!({"op": "go", "addr": addr}));
+                    }
+                }
                 Some(addr) => {
                     use std::sync::atomic::Ordering::Relaxed;
                     crate::netclient::PARTY_TAG.store(0, Relaxed);
@@ -1147,5 +1241,72 @@ fn squad_panel(
             t("Запрошення надіслано", "The invitation is sent").to_string(),
             Instant::now(),
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::party::{Member, PartyView};
+
+    fn member(pid: &str, ready: bool, here: bool) -> Member {
+        Member {
+            pid: pid.into(),
+            name: pid.to_uppercase(),
+            ready,
+            here,
+            ..Default::default()
+        }
+    }
+
+    /// Alone, «Play» waits for nobody: the line says the search is on its way. In a
+    /// squad it names whom it waits for (not ready, or away from the lobby).
+    #[test]
+    fn the_wait_names_whom_it_waits_for() {
+        toon_shared::lang::with(toon_shared::lang::Lang::Uk, || {
+            let solo = PartyView {
+                me: "a".into(),
+                leader: "a".into(),
+                members: vec![member("a", false, true)],
+                ..Default::default()
+            };
+            assert!(solo.not_ready().is_empty());
+            assert_eq!(waiting_line(&solo.not_ready(), 3), "Пошук… 0:03");
+            let squad = PartyView {
+                members: vec![
+                    member("a", false, true),
+                    member("b", true, true),
+                    member("c", false, true),
+                    member("d", true, false),
+                ],
+                ..solo
+            };
+            assert_eq!(squad.not_ready(), ["C", "D"]);
+            assert_eq!(
+                waiting_line(&squad.not_ready(), 7),
+                "Чекаємо готовності: C, D · 7 с"
+            );
+        });
+    }
+
+    /// Every reason the list gives has its words; one it does not know (an older or a
+    /// newer list) none, and the game says what it can by itself.
+    #[test]
+    fn nothing_found_is_told_why() {
+        for why in [
+            "no_servers",
+            "version",
+            "mode",
+            "password",
+            "full",
+            "started",
+        ] {
+            assert!(
+                nothing_why(why, "br").is_some_and(|t| !t.is_empty()),
+                "{why}"
+            );
+        }
+        assert_eq!(nothing_why("", "br"), None);
+        assert_eq!(nothing_why("later", "br"), None);
     }
 }

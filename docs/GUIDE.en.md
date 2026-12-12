@@ -235,10 +235,18 @@ installs updates by itself (see [Updates](#updates)). Builds of a release tag ar
   mode, the same version, no password, room for all, in the battle royale one still warming up;
   of several, the one whose worst ping in the squad is lowest, rather one with people on it.
   While it looks, everybody in the squad sees "Searching… 0:23": the leader can "Cancel", the
-  others "Leave the squad". Somebody not ready yet: the search waits up to 30 s. A server found:
-  the squad goes there by itself and ends up together (one squad, in the team modes one team);
-  the server keeps places for those on their way for 30 s. Nothing in 30 s: "No server with
-  room" and "Play with bots on a server of your own".
+  others "Leave the squad". Somebody not ready yet: the search waits up to 30 s, and the leader
+  sees for whom ("Waiting for Oleh to be ready"); given up, it says so. Alone, with no squad,
+  nobody waits for anybody: the search starts at once. A server found: the squad goes there by
+  itself and ends up together (one squad, in the team modes one team); the server keeps places
+  for those on their way for 30 s. Nothing: "No server with room", why (no servers on the list;
+  some, but of another version of the game; none plays this mode; only ones with a password;
+  nowhere with room for the whole squad; every battle royale already under way) and "Play with
+  bots on a server of your own". When waiting would not help (no servers, version or mode) the
+  list says so at once; when it might (room is made, a new warm-up starts) it looks for up to
+  30 s.
+* A list of an older version (v0.23) does not look for servers itself: "PLAY" then asks the
+  servers from the game and takes the whole squad there.
 * **In a match**: `Esc`, "Leave the match" leads back to the lobby, the squad stays. Out of a
   battle royale or the round over: `Enter` or "Play again" (the squad looks for a new match at
   once) or "To the lobby".

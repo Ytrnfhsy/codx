@@ -28,8 +28,9 @@ pub enum Doing {
     Idle,
     /// Looking for a server, this many seconds already.
     Searching(f32),
-    /// Looked and found nothing.
-    NothingFound,
+    /// Looked and found nothing, and why (the master's word: `no_servers`, `version`,
+    /// `mode`, `password`, `full`, `started`; empty from an older master).
+    NothingFound(String),
 }
 
 /// Somebody asking us into their squad.
@@ -84,6 +85,9 @@ pub struct PartyView {
     /// Strangers may fill its empty places.
     pub fill: bool,
     pub doing: Doing,
+    /// The master finds servers for squads (`search`; it tells the squad's state). An
+    /// older one does not: the game looks itself and sends the squad there (`go`).
+    pub searches: bool,
     pub invites: Vec<Invite>,
     pub online: Vec<Other>,
     pub in_lobby: u64,
@@ -98,6 +102,16 @@ pub struct PartyView {
 impl PartyView {
     pub fn leading(&self) -> bool {
         self.me == self.leader || self.members.len() <= 1
+    }
+
+    /// The others in the squad the leader's search waits for, as the master counts them:
+    /// not ready, or away from the lobby (their names).
+    pub fn not_ready(&self) -> Vec<String> {
+        self.members
+            .iter()
+            .filter(|m| m.pid != self.me && !(m.ready && m.here))
+            .map(|m| m.name.clone())
+            .collect()
     }
 }
 
@@ -242,9 +256,10 @@ fn parse(a: &Value) -> PartyView {
         fill: p["fill"].as_bool().unwrap_or(true),
         doing: match p["state"].as_str() {
             Some("searching") => Doing::Searching(p["searching"].as_f64().unwrap_or(0.0) as f32),
-            Some("nothing") => Doing::NothingFound,
+            Some("nothing") => Doing::NothingFound(s(&p["why"])),
             _ => Doing::Idle,
         },
+        searches: p["state"].is_string(),
         invites: list(&a["invites"])
             .iter()
             .map(|i| Invite {
@@ -297,6 +312,20 @@ mod tests {
             assert!(t.elapsed() < Duration::from_secs(6), "{what}: {v:#?}");
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    /// A list that finds servers for squads tells the squad's state (and why it found
+    /// nothing); an older one (v0.23) tells no state: the game knows to look itself.
+    #[test]
+    fn an_older_list_is_told_apart() {
+        let new = parse(&json!({"party": {"state": "nothing", "why": "started"}}));
+        assert!(new.searches);
+        assert_eq!(new.doing, Doing::NothingFound("started".into()));
+        let idle = parse(&json!({"party": {"state": "idle"}}));
+        assert!(idle.searches);
+        let old = parse(&json!({"party": {"leader": "x", "members": []}}));
+        assert!(!old.searches);
+        assert_eq!(old.doing, Doing::Idle);
     }
 
     /// Three games on one public list: a squad by invitation and by code, the leader's
