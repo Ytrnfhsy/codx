@@ -96,8 +96,8 @@ enum Doing {
     Idle,
     /// The master looks for a server for all of it.
     Searching(Instant),
-    /// Nothing was found (the last search): told until the next one.
-    NothingFound,
+    /// Nothing was found (the last search), and why (`why_none`): told until the next one.
+    NothingFound(&'static str),
 }
 
 struct Party {
@@ -296,6 +296,45 @@ impl Parties {
             if let Some(p) = self.people.get_mut(&m) {
                 p.ready = false;
             }
+        }
+    }
+
+    /// Why no server fits a squad, the first that rules them all out: none listed at all
+    /// (`no_servers`), none of the squad's game (`version`), none playing its mode
+    /// (`mode`), all of them behind a password (`password`), none with room for all of it
+    /// (`full`), every battle royale already under way (`started`). And whether looking
+    /// on is worth it: room is made and a new round warms up within the minute; the rest
+    /// does not change while a squad waits.
+    fn why_none(&self, party: u32, servers: &[Seen]) -> (&'static str, bool) {
+        let Some(p) = self.parties.get(&party) else {
+            return ("no_servers", false);
+        };
+        let members: Vec<&Person> = p
+            .members
+            .iter()
+            .filter_map(|t| self.people.get(t))
+            .collect();
+        let protocol = members.first().map_or(0, |m| m.protocol);
+        let n = members.len() as u64;
+        let ours: Vec<&Seen> = servers.iter().filter(|s| s.protocol == protocol).collect();
+        let moded: Vec<&&Seen> = ours.iter().filter(|s| s.mode == p.mode).collect();
+        let open: Vec<&&&Seen> = moded.iter().filter(|s| !s.password).collect();
+        let room: Vec<&&&&Seen> = open
+            .iter()
+            .filter(|s| s.max == 0 || s.players + n <= s.max)
+            .collect();
+        if servers.is_empty() {
+            ("no_servers", false)
+        } else if ours.is_empty() {
+            ("version", false)
+        } else if moded.is_empty() {
+            ("mode", false)
+        } else if open.is_empty() {
+            ("password", false)
+        } else if room.is_empty() {
+            ("full", true)
+        } else {
+            ("started", true)
         }
     }
 
@@ -571,15 +610,19 @@ impl Parties {
             }
             _ => {}
         }
-        // a search on: a server now, or nothing after a while
+        // a search on: a server now, or nothing (at once when waiting would not help, or
+        // after a while) and why
         let my_party = self.people[&token].party;
         if let Some(Doing::Searching(since)) = self.parties.get(&my_party).map(|p| p.doing.clone())
         {
             if let Some(addr) = self.pick(my_party, servers) {
                 self.send_to(my_party, addr);
-            } else if since.elapsed() > SEARCH_FOR {
-                if let Some(p) = self.parties.get_mut(&my_party) {
-                    p.doing = Doing::NothingFound;
+            } else {
+                let (why, worth_waiting) = self.why_none(my_party, servers);
+                if !worth_waiting || since.elapsed() > SEARCH_FOR {
+                    if let Some(p) = self.parties.get_mut(&my_party) {
+                        p.doing = Doing::NothingFound(why);
+                    }
                 }
             }
         }
@@ -657,10 +700,10 @@ impl Parties {
             .as_ref()
             .filter(|g| g.2.elapsed() < GO_FOR)
             .map(|g| json!({"addr": g.0, "seq": g.1}));
-        let (state, since) = match &party.doing {
-            Doing::Idle => ("idle", 0.0),
-            Doing::Searching(t) => ("searching", t.elapsed().as_secs_f32()),
-            Doing::NothingFound => ("nothing", 0.0),
+        let (state, since, why) = match &party.doing {
+            Doing::Idle => ("idle", 0.0, ""),
+            Doing::Searching(t) => ("searching", t.elapsed().as_secs_f32(), ""),
+            Doing::NothingFound(why) => ("nothing", 0.0, *why),
         };
         let invites: Vec<Value> = me
             .invites
@@ -715,6 +758,7 @@ impl Parties {
                 "fill": party.fill,
                 "state": state,
                 "searching": since,
+                "why": why,
             },
             "invites": invites,
             "online": online,
@@ -1070,16 +1114,81 @@ mod tests {
             ),
             (Some("busy:1"), Some(false))
         );
-        // nothing that fits: searching, then "nothing" after a while
+        // no server of that mode at all: nothing at once, and why
         go(&mut ps, &a, json!({"op": "mode", "mode": "sab"}));
         go(&mut ps, &b, json!({"op": "ready", "ready": true}));
+        let v = go(&mut ps, &a, json!({"op": "search"}));
         assert_eq!(
-            go(&mut ps, &a, json!({"op": "search"}))["party"]["state"],
-            "searching"
+            (v["party"]["state"].as_str(), v["party"]["why"].as_str()),
+            (Some("nothing"), Some("mode"))
         );
-        let k = ps.people[&a].party;
-        ps.parties.get_mut(&k).unwrap().doing = Doing::Searching(Instant::now() - SEARCH_FOR);
-        assert_eq!(go(&mut ps, &a, json!({}))["party"]["state"], "nothing");
+    }
+
+    /// Nothing fits: the squad hears why; at once when waiting would not help (no server,
+    /// none of its game or mode, all behind a password), after a while when it might (no
+    /// room yet, every round already under way).
+    #[test]
+    fn nothing_found_says_why() {
+        let tok = |k: u32| format!("{:032x}", k + 1);
+        let server = |mode: &str, players: u64, state: &str, protocol: u64| Seen {
+            addr: format!("{mode}{players}{state}:1"),
+            protocol,
+            mode: mode.into(),
+            players,
+            max: 8,
+            state: state.into(),
+            password: false,
+        };
+        let v = toon_shared::consts::PROTOCOL_VERSION as u64;
+        let search = |list: &[Seen], back: Duration| {
+            let mut ps = Parties::default();
+            let t = tok(0);
+            let call = |ps: &mut Parties, op: Value| {
+                let mut op = op;
+                op["token"] = json!(t);
+                op["protocol"] = json!(v);
+                ps.call("10.0.0.1".parse().unwrap(), &op, list)
+            };
+            call(&mut ps, json!({"op": "mode", "mode": "br"}));
+            let first = call(&mut ps, json!({"op": "search"}));
+            let k = ps.people[&t].party;
+            if let Some(p) = ps.parties.get_mut(&k) {
+                if let Doing::Searching(_) = p.doing {
+                    p.doing = Doing::Searching(Instant::now() - back);
+                }
+            }
+            let later = call(&mut ps, json!({}));
+            let state = |a: &Value| {
+                (
+                    a["party"]["state"].as_str().unwrap_or("").to_string(),
+                    a["party"]["why"].as_str().unwrap_or("").to_string(),
+                )
+            };
+            (state(&first), state(&later))
+        };
+        let nothing = |why: &str| ("nothing".to_string(), why.to_string());
+        let searching = ("searching".to_string(), String::new());
+        // waiting would not help: told at once (and a solo player waits for nobody)
+        assert_eq!(search(&[], Duration::ZERO).0, nothing("no_servers"));
+        let old = [server("br", 0, "Warmup", v - 1)];
+        assert_eq!(search(&old, Duration::ZERO).0, nothing("version"));
+        let tdm = [server("tdm", 0, "Live", v)];
+        assert_eq!(search(&tdm, Duration::ZERO).0, nothing("mode"));
+        let mut locked = server("br", 0, "Warmup", v);
+        locked.password = true;
+        assert_eq!(search(&[locked], Duration::ZERO).0, nothing("password"));
+        // waiting might: searching, then told why
+        let full = [server("br", 8, "Warmup", v)];
+        assert_eq!(
+            search(&full, Duration::ZERO),
+            (searching.clone(), searching.clone())
+        );
+        assert_eq!(search(&full, SEARCH_FOR * 2).1, nothing("full"));
+        let started = [server("br", 3, "Live", v)];
+        assert_eq!(search(&started, SEARCH_FOR * 2).1, nothing("started"));
+        // and one that fits is taken at once
+        let fits = [server("br", 3, "Warmup", v)];
+        assert_eq!(search(&fits, Duration::ZERO).0 .0, "idle");
     }
 
     #[test]

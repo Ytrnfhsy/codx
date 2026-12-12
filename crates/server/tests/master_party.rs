@@ -109,9 +109,13 @@ fn the_master_sends_a_squad_to_a_server_that_fits() {
     let v = party(&master, &a, "Ann", json!({"op": "search"}));
     assert_eq!(v["party"]["go"]["addr"], format!("127.0.0.1:{bp}"), "{v}");
 
-    // sabotage: nothing plays it, so it keeps searching
+    // sabotage: nothing plays it, and waiting would not help: told at once, and why
     party(&master, &b, "Bob", json!({"op": "ready", "ready": true}));
     party(&master, &a, "Ann", json!({"op": "mode", "mode": "sab"}));
     let v = party(&master, &a, "Ann", json!({"op": "search"}));
-    assert_eq!(v["party"]["state"], "searching", "{v}");
+    assert_eq!(
+        (v["party"]["state"].as_str(), v["party"]["why"].as_str()),
+        (Some("nothing"), Some("mode")),
+        "{v}"
+    );
 }
