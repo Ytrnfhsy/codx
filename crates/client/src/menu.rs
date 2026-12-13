@@ -736,10 +736,11 @@ pub fn draw_menu(
             );
             if d != 0 {
                 hs.mode = modes[((mi as i32 + d).rem_euclid(modes.len() as i32)) as usize].into();
-                // the battle royale is played on the big island, the rest anywhere else
-                if hs.mode == "br" {
+                // the battle royale is played on its own maps, the rest anywhere else
+                let on_br = MapId::parse(&hs.map).is_some_and(MapId::is_br);
+                if hs.mode == "br" && !on_br {
                     hs.map = MapId::Island.short().into();
-                } else if hs.map == MapId::Island.short() {
+                } else if hs.mode != "br" && on_br {
                     hs.map = MapId::ALL[0].short().into();
                 }
             }
@@ -757,17 +758,20 @@ pub fn draw_menu(
                 hs.map = maps[((ci as i32 + d).rem_euclid(maps.len() as i32)) as usize]
                     .short()
                     .into();
-                // the island is for the battle royale only, and the other way round
-                if hs.map == MapId::Island.short() {
+                // the battle royale's maps are for it only, and the other way round
+                if MapId::parse(&hs.map).is_some_and(MapId::is_br) {
                     hs.mode = "br".into();
                 } else if hs.mode == "br" {
                     hs.mode = "tdm".into();
                 }
             }
             // (settings saved before the two went together)
-            if (hs.mode == "br") != (hs.map == MapId::Island.short()) {
+            let on_br = MapId::parse(&hs.map).is_some_and(MapId::is_br);
+            if (hs.mode == "br") != on_br {
                 hs.mode = "br".into();
-                hs.map = MapId::Island.short().into();
+                if !on_br {
+                    hs.map = MapId::Island.short().into();
+                }
             }
             // the battle royale keeps its own bots and player limit (it wants many more;
             // the team modes in the rotation keep theirs)

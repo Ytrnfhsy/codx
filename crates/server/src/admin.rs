@@ -770,21 +770,21 @@ pub fn exec_as(g: &mut Game, caller: Option<u8>, line: &str) -> String {
         }
         "map" => {
             let Some(m) = args.next().and_then(MapId::parse) else {
-                return "Використання: map <wreck|site|depot|market|cargo|island> [tdm|sab|br]"
+                return "Використання: map <wreck|site|depot|market|cargo|island|canyon> [tdm|sab|br]"
                     .into();
             };
-            // (the island is for the battle royale only, and the other way round: a map
+            // (the battle royale's maps are for it only, and the other way round: a map
             // named without a mode keeps the current one where it can)
             let asked = args.next().and_then(Mode::parse);
             let mode = match asked {
-                Some(Mode::Br) if m != MapId::Island => {
-                    return "Королівська битва — лише на карті island".into();
+                Some(Mode::Br) if !m.is_br() => {
+                    return "Королівська битва — лише на картах island і canyon".into();
                 }
-                Some(mode) if m == MapId::Island && mode != Mode::Br => {
-                    return "На карті island — лише королівська битва (br)".into();
+                Some(mode) if m.is_br() && mode != Mode::Br => {
+                    return format!("На карті {} — лише королівська битва (br)", m.short());
                 }
                 Some(mode) => mode,
-                None if m == MapId::Island => Mode::Br,
+                None if m.is_br() => Mode::Br,
                 None if g.mode == Mode::Br => Mode::Tdm,
                 None => g.mode,
             };
@@ -796,10 +796,14 @@ pub fn exec_as(g: &mut Game, caller: Option<u8>, line: &str) -> String {
                 return "Використання: mode <tdm|sab|br>".into();
             };
             let m = match (g.map.id, mode) {
+                // (on a battle royale map already: stays there)
+                (m, Mode::Br) if m.is_br() => m,
                 (_, Mode::Br) => MapId::Island,
-                (MapId::Island, _) => {
-                    return "На карті island — лише королівська битва: map <карта> <tdm|sab>"
-                        .into();
+                (m, _) if m.is_br() => {
+                    return format!(
+                        "На карті {} — лише королівська битва: map <карта> <tdm|sab>",
+                        m.short()
+                    );
                 }
                 (m, _) => m,
             };

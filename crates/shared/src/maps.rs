@@ -16,6 +16,10 @@ pub fn build(id: MapId) -> Map {
             static ISLAND: std::sync::OnceLock<Map> = std::sync::OnceLock::new();
             ISLAND.get_or_init(crate::maps_island::island).clone()
         }
+        MapId::Canyon => {
+            static CANYON: std::sync::OnceLock<Map> = std::sync::OnceLock::new();
+            CANYON.get_or_init(crate::maps_canyon::canyon).clone()
+        }
     }
 }
 
