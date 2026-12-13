@@ -1,0 +1,41 @@
+# Test runner settings (cargo-nextest): how CI runs the tests, and the same by hand.
+#
+#   cargo nextest run --cargo-profile ci                 everything
+#   cargo nextest run --cargo-profile ci --profile pr    the quick set a pull request waits for
+#
+# Each test runs in its own process, many side by side.
+
+[test-groups]
+# Tests that start real servers on UDP ports picked from the process id: side by side two
+# of them could pick the same port, and timing-sensitive ones starve each other. One at a
+# time, while the rest go on alongside.
+udp = { max-threads = 1 }
+
+[profile.default]
+fail-fast = false
+# (a slow test is named in the output; none is killed for it)
+slow-timeout = { period = "60s" }
+status-level = "fail"
+final-status-level = "slow"
+
+[[profile.default.overrides]]
+filter = """
+binary(farewell) | binary(master_addr) | binary(master_party) | binary(net_e2e)
+| binary(reconnect_net) | binary(return_play) | binary(up_loss)
+| (package(toon_client) & test(/^(netclient|party)::/))
+| (package(toon_server) & kind(lib) & test(/^master::/))
+"""
+test-group = "udp"
+
+# The quick set: what every pull request waits for. The slow ones (whole matches played
+# out, bots measured over many duels, coming back over real UDP, the battle royale's golden
+# round) run on main after a merge, every night and on a release tag before it is built.
+[profile.pr]
+default-filter = """
+not (
+  binary(return_play) | binary(bot_skill) | binary(sim) | binary(squad_landing)
+  | binary(big_island) | test(=battle_royale_plays_the_same)
+  | test(=a_round_of_battle_royale)
+)
+"""
+

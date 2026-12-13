@@ -1,14 +1,29 @@
 name: build
 
 on:
+  # (branches are checked through their pull requests: a push there would run it all twice)
   push:
-    branches: ["**"]
+    branches: [main]
     tags: ["v*"]
   pull_request:
+  # the whole set every night, slow tests included
+  schedule:
+    - cron: "17 2 * * *"
   # (a build of every platform by hand, without a release)
   workflow_dispatch:
 
+# a new push to a pull request stops its run still going: only the newest counts
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
+  # What a pull request waits for (the required check): formatting, lints, and the quick
+  # tests (.config/nextest.toml, profile `pr`), side by side. Built with the `ci` profile:
+  # a release without link-time optimisation, the tests' numbers the same.
   test:
     runs-on: ubuntu-latest
     steps:
@@ -20,13 +35,16 @@ jobs:
       - run: cargo fmt --check
       - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxi-dev libgl1-mesa-dev
       - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # (the whole output kept: a failure's message is there to read afterwards, every
       # failure, not only the first)
-      - name: Tests
+      - name: Quick tests
         run: |
           set -o pipefail
-          cargo test --release --no-fail-fast 2>&1 | tee test-output.log
+          cargo nextest run --cargo-profile ci --workspace --profile pr 2>&1 | tee test-output.log
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
@@ -34,11 +52,36 @@ jobs:
           path: test-output.log
           retention-days: 14
 
+  # Every test, the slow ones too (whole matches, bots measured over many duels, coming
+  # back over real UDP, the battle royale's golden round): on main after a merge, every
+  # night, and on a release tag before anything is built.
+  full:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxi-dev libgl1-mesa-dev
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: All tests
+        run: |
+          set -o pipefail
+          cargo nextest run --cargo-profile ci --workspace 2>&1 | tee test-output.log
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: full-test-output
+          path: test-output.log
+          retention-days: 14
+
   # Every platform only for a release tag or when started by hand: on ordinary pushes the
   # tests are enough, and each build's archives would fill the Actions storage
   build:
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
-    needs: test
+    needs: [test, full]
     strategy:
       fail-fast: false
       matrix:
