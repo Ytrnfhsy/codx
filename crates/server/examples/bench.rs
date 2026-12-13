@@ -40,10 +40,18 @@ struct Scene {
     seed: u64,
 }
 
-const SCENES: [Scene; 2] = [
+const SCENES: [Scene; 3] = [
     Scene {
         name: "br64",
         map: MapId::Island,
+        mode: Mode::Br,
+        players: 64,
+        secs: 180.0,
+        seed: 0xb464,
+    },
+    Scene {
+        name: "br64-canyon",
+        map: MapId::Canyon,
         mode: Mode::Br,
         players: 64,
         secs: 180.0,
