@@ -128,7 +128,13 @@ const ROADS: [&[(f32, f32)]; 6] = [
         (-640.0, 210.0),
     ],
     &[(40.0, 430.0), (-200.0, 560.0), (-400.0, 720.0)],
-    &[(330.0, 60.0), (560.0, 90.0), (660.0, 110.0)],
+    // (round the eastern slot's head: it ends at (320, -60))
+    &[
+        (260.0, -200.0),
+        (300.0, -95.0),
+        (520.0, 40.0),
+        (660.0, 110.0),
+    ],
 ];
 
 /// How much loot a place holds (its rank on the map).
@@ -601,6 +607,21 @@ fn path(m: &Heightmap, a: Vec2, b: Vec2) -> Vec<(Vec2, f32)> {
 const FORDS: [f32; 2] = [0.36, 0.78];
 /// The footbridge (x).
 const FOOTBRIDGE_X: f32 = 232.0;
+
+/// The fords' ends: for each, where its way down starts on the northern rim and where it
+/// comes up on the southern, and the middle of its crossing on the canyon's floor.
+pub fn fords() -> Vec<[Vec2; 3]> {
+    FORDS
+        .iter()
+        .map(|&a| {
+            let half = canyon_half(a);
+            let (n, nn) = on_line(&CANYON, a - 0.055);
+            let (s, ns) = on_line(&CANYON, a + 0.055);
+            let (mid, _) = on_line(&CANYON, a);
+            [n - nn * (half + 30.0), s + ns * (half + 30.0), mid]
+        })
+        .collect()
+}
 
 /// The ways cut into the ground: the highway and railway grades, the fords' shelves, the
 /// shelf road up the great mesa and the footpaths up its other faces.
