@@ -863,7 +863,11 @@ docker run -d --name toon -p 27015:27015/udp -p 27015:27015/tcp \
   Сервер озивається до каталогу раз на 10 с і щойно змінилися режим, карта, гравці чи стан
   матчу, — каталог за цим добирає сервери загонам (UDP-перевірка — раз на хвилину).
 * **Каталог** — той самий `toon-server`, запущений як `toon-server --master [порт]` (TCP, типово
-  27900; приклад служби — [`deploy/toon-master.service`](../deploy/toon-master.service)). Його
+  27900; приклад служби — [`deploy/toon-master.service`](../deploy/toon-master.service)). На
+  машині з ігровими серверами тримай для каталогу **окрему копію файлу** —
+  `/opt/toon/master/toon-server` (служба `toon-master`), а ігрові сервери — у `/opt/toon/`.
+  `--update` замінює саме той файл, з якого запущений, тож оновлення ігрового сервера каталог
+  не зачіпає, а каталог оновлюєш окремо, коли вирішиш (див. «Оновлення»). Його
   адреса `https://master.pagani.com.ua` вшита в гру й сервер як типова (можна й `host:port` — тоді звичайний HTTP); змінити можна полем
   `master` у `server.json` і в налаштуваннях гри (`settings.json`, порожньо — без каталогу).
   За проксі чи Cloudflare Tunnel на тій самій машині каталог бере адресу сервера з `CF-Connecting-IP` / `X-Real-IP` / `X-Forwarded-For`.
@@ -902,6 +906,19 @@ CI збере гру й сервер для Windows, Linux і macOS і опуб�
 ./toon-server --update         # завантажити її замість цього файлу
 sudo systemctl restart toon-server
 ```
+
+**Оновлення каталогу** — окремо від ігрових серверів, своєю копією файлу (каталог нічого не
+зберігає на диску: загони й список серверів збираються наново за кілька секунд):
+
+```sh
+sudo -u toon cp /opt/toon/master/toon-server /opt/toon/master/toon-server.bak   # для відкату
+sudo -u toon /opt/toon/master/toon-server --update
+sudo systemctl restart toon-master
+sudo -u toon /opt/toon/master/toon-server --version
+```
+
+Каталог оновлюй разом із ігровими серверами або раніше за них: нова гра вміє грати й зі
+старішим каталогом, але найкраще працює з каталогом своєї версії.
 
 Сервер з релізу й сам пише в консоль, коли виходить нова версія. Docker-образ оновлюється
 перезбиранням (`docker build`).

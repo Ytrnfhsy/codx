@@ -920,7 +920,10 @@ In the game, "Find servers" shows, besides favourites, recent servers and the lo
   UDP check runs once a minute).
 * **The list** is the same `toon-server`, started as `toon-server --master [port]` (TCP, 27900 by
   default; an example service: [`deploy/toon-master.service`](../deploy/toon-master.service)).
-  Its address `https://master.pagani.com.ua` is built into the game and the server as the
+  On a machine with game servers keep **a copy of the file of its own** for the list,
+  `/opt/toon/master/toon-server` (service `toon-master`), and the game servers in `/opt/toon/`.
+  `--update` replaces the very file it runs from, so updating a game server leaves the list
+  alone, and the list is updated apart, when you choose (see "Updating"). Its address `https://master.pagani.com.ua` is built into the game and the server as the
   default (`host:port` works too, as plain HTTP); change it with `master` in `server.json` and in
   the game's settings (`settings.json`, empty: no list). Behind a proxy or a Cloudflare Tunnel on
   the same machine the list takes the server's address from `CF-Connecting-IP` / `X-Real-IP` /
@@ -962,6 +965,19 @@ without a release can be started by hand under Actions → build → "Run workfl
 ./toon-server --update         # download it in place of this file
 sudo systemctl restart toon-server
 ```
+
+**Updating the list**, apart from the game servers, with its own copy of the file (the list
+keeps nothing on disk: squads and the server list gather again within seconds):
+
+```sh
+sudo -u toon cp /opt/toon/master/toon-server /opt/toon/master/toon-server.bak   # to go back
+sudo -u toon /opt/toon/master/toon-server --update
+sudo systemctl restart toon-master
+sudo -u toon /opt/toon/master/toon-server --version
+```
+
+Update the list with the game servers or before them: a new game plays with an older list too,
+but works best with a list of its own version.
 
 A release server also says in its console when a new version is out. A Docker image is updated
 by rebuilding it (`docker build`).

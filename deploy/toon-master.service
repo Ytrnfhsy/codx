@@ -1,6 +1,13 @@
 # The public server list (master) every game finds servers through.
-# Copy to /etc/systemd/system/toon-master.service, then:
+# It runs from a copy of toon-server of its own, apart from the game servers'
+# (/opt/toon/toon-server): updating a game server (`toon-server --update` replaces the very
+# file it runs from) never touches the list, and the list is updated when you choose.
+#   sudo mkdir -p /opt/toon/master
+#   sudo cp toon-server /opt/toon/master/ && sudo chown -R toon: /opt/toon/master
+# Copy this file to /etc/systemd/system/toon-master.service, then:
 #   sudo systemctl enable --now toon-master
+# Updating it:
+#   sudo -u toon /opt/toon/master/toon-server --update && sudo systemctl restart toon-master
 # It listens on TCP 27900 on this machine. Publish it as https://master.pagani.com.ua (the
 # address in toon_shared::consts::MASTER_DEFAULT): through a Cloudflare tunnel to
 # http://localhost:27900, or behind nginx/Caddy with HTTPS.
@@ -11,8 +18,8 @@ Wants=network-online.target
 
 [Service]
 User=toon
-WorkingDirectory=/opt/toon
-ExecStart=/opt/toon/toon-server --master 27900
+WorkingDirectory=/opt/toon/master
+ExecStart=/opt/toon/master/toon-server --master 27900
 Restart=on-failure
 RestartSec=3
 
