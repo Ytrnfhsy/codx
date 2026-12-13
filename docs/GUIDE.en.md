@@ -358,10 +358,19 @@ check that every place is filled on both halves, that the area of cover is the s
 routes from both spawns to the bomb and to both sites are equal (1–2 % apart). Stains, puddles
 and planks on the ground are only decoration: they stop neither bullets nor players.
 
-**Maps and modes.** The Island is only for the battle royale, and the battle royale only on the
-Island: in the "Create server" menu, the admin panel, `server.json` and the `map`/`mode`
-commands one brings the other (`--mode br` or `--map island` give both; `map cargo br` is
-refused). Ordinary maps take up to **32** players, the Island up to **64**.
+**Maps and modes.** The battle royale's maps, the Island and the Canyon, are for it only, and it
+is played on them only: in the "Create server" menu, the admin panel, `server.json` and the
+`map`/`mode` commands one brings the other (`--mode br` or `--map island` give both; `map cargo
+br` is refused; `mode br` on an ordinary map leads to the Island). Ordinary maps take up to
+**32** players, the battle royale's up to **64**.
+
+**The Canyon** (`canyon`) is the battle royale's second map, a 2×2 km desert: mesas, the Red
+Canyon with walls of 60–80° and three narrow slots, dry washes, dunes, a quarry, a reservoir
+behind a dam, a highway with a bridge over the canyon, a railway, 13 places (the plan and the map:
+[`docs/maps/canyon.md`](maps/canyon.md)). **A greybox for now**: the ground, the crossings and the
+ways up are real, the buildings grey blocks of their size. It is in no rotation by default: only
+when asked for, `"rotation": [ { "map": "canyon", "mode": "br" } ]`, `--map canyon` or the admin
+command `map canyon`.
 
 Bots can walk stairs and ladders, climb onto roofs and balconies and jump down.
 
@@ -793,7 +802,7 @@ An example: [`server.example.json`](../server.example.json). The main fields:
 | `max_players` | most players (up to 32) |
 | `password` | password to join (empty: an open server) |
 | `rcon_password` | the admin password (empty: the web admin and `/rcon` are off) |
-| `rotation` | a list of `{ "map": "wreck|site|depot|market|cargo|island", "mode": "tdm|sab|br" }` |
+| `rotation` | a list of `{ "map": "wreck|site|depot|market|cargo|island|canyon", "mode": "tdm|sab|br" }` |
 | `tdm.score_limit`, `tdm.time_limit` | the kill limit and the time (min) for team deathmatch |
 | `br.max_players`, `br.bots` | the battle royale: most players and how many places to fill with bots |
 | `br.squad` | players per squad: 1 (everyone on their own), 2 or 4 |
