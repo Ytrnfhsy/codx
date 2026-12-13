@@ -54,6 +54,18 @@ shot look_sight_nothing 9 --host --map depot --mode tdm --bots 0 --seed 7 --auto
 for s in 2 3 4; do
     shot look_sight_$s 14 --host --map island --mode br --bots 1 --seed 7 --auto --br-jump --ads $R --exec "bots passive on; land; give gun scarh; give sight $s"
 done
+# The canyon (greybox): from above, from the great mesa, the open valley, the canyon's floor,
+# its wall close by and across it (shadows and the 2 m grid on the walls), the big map with
+# the places' names
+C="--host --map canyon --mode br --bots 0 --seed 7 --video high"
+CS="$C --auto --no-hud --team spec"
+shot canyon_above 12 $CS --spec-at 150,190,620 --look-at 0,20,150
+shot canyon_plateau 12 $CS --spec-at 386,100.8,-498 --look-at 100,34,-200
+shot canyon_valley 12 $CS --spec-at 130,33.8,60 --look-at -200,34,-300
+shot canyon_floor 12 $CS --spec-at -300,20.8,125 --look-at -100,19,165
+shot canyon_wall_near 12 $CS --spec-at -380,21.6,80 --look-at -380,32,40
+shot canyon_wall_far 12 $CS --spec-at -330,38.3,54 --look-at -330,22,170
+shot canyon_map 10 $C --auto --br-jump --open-map
 # Sun shadows in every frame, not only in the one that redraws the shadow map: four
 # frames in a row, long after it was drawn, each against the same frame with no shadows.
 # (A texture the shadow map was bound as could be swapped for white before the frame was

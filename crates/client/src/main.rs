@@ -1217,6 +1217,9 @@ fn automate(app: &mut App, g: &mut GameClient) {
             g.overlay = Overlay::Inventory;
         }
     }
+    if args.open_map && g.br.is_some() && clock::now() - start > 4.0 {
+        g.big_map = true;
+    }
     if args.br_jump && !g.alive && g.br.as_ref().is_some_and(|b| b.in_plane) {
         g.net.send(C2S::BrJump);
     }

@@ -21,6 +21,21 @@ pub struct Heightmap {
     /// What covers each grid point (see [`paint`]); 0 lets the renderer choose by height
     /// and slope (grass, sand, rock, snow).
     pub paint: Vec<u8>,
+    /// What the land is like, for the colours the renderer picks.
+    pub biome: Biome,
+    /// Each cell split along its shorter diagonal (the one with less rise): steep walls
+    /// running across the grid come out straight instead of a saw of triangles. Off, every
+    /// cell is split from (i, j) to (i+1, j+1).
+    pub short_split: bool,
+}
+
+/// What the land is like: green meadows with rock and snow up high, or a desert of sand
+/// and red rock.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Biome {
+    #[default]
+    Meadow,
+    Desert,
 }
 
 /// Ground cover painted onto grid points.
@@ -52,6 +67,8 @@ impl Heightmap {
             heights: vec![y; w * h],
             water: f32::NEG_INFINITY,
             paint: vec![paint::AUTO; w * h],
+            biome: Biome::Meadow,
+            short_split: false,
         }
     }
 
@@ -92,6 +109,15 @@ impl Heightmap {
         )
     }
 
+    /// Whether the cell from grid point (i, j) to (i + s, j + s) is split along its other
+    /// diagonal, from (i + s, j) to (i, j + s) (`short_split`, where that one rises less).
+    /// The renderer splits its cells (`s` grid steps a side) the same way.
+    pub fn flipped(&self, i: i64, j: i64, s: i64) -> bool {
+        self.short_split
+            && (self.at(i + s, j) - self.at(i, j + s)).abs()
+                < (self.at(i, j) - self.at(i + s, j + s)).abs()
+    }
+
     /// Ground height at (x, z): on the cell's two triangles (split along the diagonal from
     /// (i, j) to (i+1, j+1)), the same surface the renderer draws.
     pub fn height(&self, x: f32, z: f32) -> f32 {
@@ -105,6 +131,15 @@ impl Heightmap {
         let (i, j) = (i as i64, j as i64);
         let h00 = self.at(i, j);
         let h11 = self.at(i + 1, j + 1);
+        if self.flipped(i, j, 1) {
+            // split from (i+1, j) to (i, j+1)
+            let (h10, h01) = (self.at(i + 1, j), self.at(i, j + 1));
+            return if u + v <= 1.0 {
+                h00 + (h10 - h00) * u + (h01 - h00) * v
+            } else {
+                h11 + (h01 - h11) * (1.0 - u) + (h10 - h11) * (1.0 - v)
+            };
+        }
         if u >= v {
             let h10 = self.at(i + 1, j);
             h00 + (h10 - h00) * u + (h11 - h10) * v
@@ -120,6 +155,25 @@ impl Heightmap {
         let dx = self.height(x + e, z) - self.height(x - e, z);
         let dz = self.height(x, z + e) - self.height(x, z - e);
         vec3(-dx, 2.0 * e, -dz).normalize()
+    }
+
+    /// The ground's normal at (x, z) taken over `r` m either way: smoother than `normal`
+    /// (for colours and light that should not follow every cell).
+    pub fn normal_over(&self, x: f32, z: f32, r: f32) -> Vec3 {
+        let dx = self.height(x + r, z) - self.height(x - r, z);
+        let dz = self.height(x, z + r) - self.height(x, z - r);
+        vec3(-dx, 2.0 * r, -dz).normalize()
+    }
+
+    /// The normal the renderer lights the ground with: `normal`, or on a map split along
+    /// the shorter diagonals (steep walls) taken over two cells, so that a wall's edges
+    /// shade evenly instead of in teeth.
+    pub fn shade_normal(&self, x: f32, z: f32) -> Vec3 {
+        if self.short_split {
+            self.normal_over(x, z, self.cell * 2.0)
+        } else {
+            self.normal(x, z)
+        }
     }
 
     /// Steepness at (x, z): rise over run.
@@ -235,6 +289,43 @@ pub fn fbm(seed: u32, x: f32, z: f32, octaves: u32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Split along the shorter diagonal, the ground still passes through every grid point
+    /// and has no step anywhere (across the diagonal, between cells); and it does take the
+    /// shorter one.
+    #[test]
+    fn the_shorter_split_is_seamless() {
+        let mut m = hills();
+        m.short_split = true;
+        for j in 0..m.h {
+            for i in 0..m.w {
+                let p = m.point(i, j);
+                m.set(i, j, p.y + 6.0 * noise(3, p.x / 3.0, p.z / 3.0));
+            }
+        }
+        for j in 0..m.h - 1 {
+            for i in 0..m.w - 1 {
+                let p = m.point(i, j);
+                assert!((m.height(p.x, p.z) - p.y).abs() < 1e-4);
+            }
+        }
+        let mut flips = 0;
+        let e = 1e-3;
+        for k in 0..4000 {
+            let x = -40.0 + (k % 63) as f32 * 1.27 + 0.13;
+            let z = -40.0 + (k / 63) as f32 * 1.27 + 0.29;
+            for (dx, dz) in [(e, 0.0), (0.0, e)] {
+                let jump = (m.height(x + dx, z + dz) - m.height(x, z)).abs();
+                assert!(jump < 0.05, "a step at ({x}, {z}): {jump}");
+            }
+            let (i, j) = (
+                ((x + 50.0) / 2.0).floor() as i64,
+                ((z + 50.0) / 2.0).floor() as i64,
+            );
+            flips += m.flipped(i, j, 1) as usize;
+        }
+        assert!(flips > 400 && flips < 3600, "{flips}");
+    }
 
     fn hills() -> Heightmap {
         let mut m = Heightmap::flat(vec2(-50.0, -50.0), vec2(50.0, 50.0), 2.0, 0.0);

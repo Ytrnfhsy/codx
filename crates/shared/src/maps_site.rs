@@ -444,6 +444,7 @@ pub fn site_dressed() -> (Map, [Dressed; 2]) {
             nav_detail: Vec::new(),
             car_spots: Vec::new(),
             doors: Vec::new(),
+            places: Vec::new(),
         },
         dressed,
     )

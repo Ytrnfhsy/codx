@@ -492,7 +492,9 @@ pub fn main_lobby(ui: &mut Ui, st: &mut MenuState, s: &mut Settings) -> Option<M
             s.host.mode = m.clone();
             if m == "br" {
                 s.host.map = "island".into();
-            } else if s.host.map == "island" {
+            } else if toon_shared::map::MapId::parse(&s.host.map)
+                .is_some_and(toon_shared::map::MapId::is_br)
+            {
                 s.host.map = "depot".into();
             }
             action = Some(MenuAction::Host);

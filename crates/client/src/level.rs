@@ -312,6 +312,9 @@ const ARENA_TILE: f32 = 24.0;
 
 /// Colour of the ground at grid point (i, j).
 fn ground_color(m: &Heightmap, i: usize, j: usize) -> [u8; 3] {
+    if m.biome == toon_shared::terrain::Biome::Desert {
+        return desert_color(m, i, j);
+    }
     let p = m.point(i, j);
     let n = m.normal(p.x, p.z);
     let slope = (1.0 - n.y * n.y).max(0.0).sqrt() / n.y.max(1e-3);
@@ -358,6 +361,47 @@ fn ground_color(m: &Heightmap, i: usize, j: usize) -> [u8; 3] {
     ]
 }
 
+/// Colour of desert ground at grid point (i, j): sand on the flat, red rock on the
+/// steep (its slope taken over two cells: walls shade evenly), ochre up on the mesas,
+/// damp sand by the water. Nothing grows
+/// on it (grass needs green ground).
+fn desert_color(m: &Heightmap, i: usize, j: usize) -> [u8; 3] {
+    let p = m.point(i, j);
+    let n = m.shade_normal(p.x, p.z);
+    let slope = (1.0 - n.y * n.y).max(0.0).sqrt() / n.y.max(1e-3);
+    let cover = m.paint_at(i as i64, j as i64);
+    let mut c: [f32; 3] = match cover {
+        paint::ROAD => [186.0, 150.0, 110.0],
+        paint::DIRT => [198.0, 166.0, 120.0],
+        paint::PAVED => [128.0, 124.0, 120.0],
+        paint::SAND => [236.0, 212.0, 162.0],
+        _ => [224.0, 192.0, 140.0],
+    };
+    let mix = |c: &mut [f32; 3], to: [f32; 3], k: f32| {
+        for q in 0..3 {
+            c[q] += (to[q] - c[q]) * k.clamp(0.0, 1.0);
+        }
+    };
+    if cover == paint::AUTO || cover == paint::SAND {
+        // ochre up on the mesas
+        mix(&mut c, [204.0, 146.0, 92.0], (p.y - 58.0) / 24.0);
+        // red rock where it is steep, darker lower down the walls (no bands of strata in
+        // the vertices' colours: on the 2 m grid they would come out as a zigzag)
+        let low = ((p.y - m.water) / 40.0).clamp(0.0, 1.0);
+        let rock = [158.0 + 22.0 * low, 80.0 + 14.0 * low, 56.0 + 8.0 * low];
+        mix(&mut c, rock, (slope - 0.4) / 0.5);
+    }
+    if p.y < m.water + 0.6 {
+        mix(&mut c, [176.0, 154.0, 116.0], 0.8);
+    }
+    let v = 0.93 + 0.14 * fbm(91, p.x / 9.0, p.z / 9.0, 2);
+    [
+        (c[0] * v).min(255.0) as u8,
+        (c[1] * v).min(255.0) as u8,
+        (c[2] * v).min(255.0) as u8,
+    ]
+}
+
 /// Ground of one tile at grid step `s`: the same triangle split as `Heightmap::height`,
 /// with a skirt round the edge that hides cracks against coarser neighbours.
 fn ground_mesh(m: &Heightmap, colors: &[[u8; 3]], i0: usize, j0: usize, s: usize) -> MeshBuilder {
@@ -369,7 +413,7 @@ fn ground_mesh(m: &Heightmap, colors: &[[u8; 3]], i0: usize, j0: usize, s: usize
     let vert = |i: usize, j: usize, drop: f32| -> Vertex {
         let (i, j) = (i.min(m.w - 1), j.min(m.h - 1));
         let p = m.point(i, j);
-        let nrm = m.normal(p.x, p.z);
+        let nrm = m.shade_normal(p.x, p.z);
         let mut col = crate::mesh::shade(colors[j * m.w + i], nrm);
         col[3] = 255;
         Vertex {
@@ -388,7 +432,13 @@ fn ground_mesh(m: &Heightmap, colors: &[[u8; 3]], i0: usize, j0: usize, s: usize
     for b in 0..n {
         for a in 0..n {
             let (v00, v10, v01, v11) = (at(a, b), at(a + 1, b), at(a, b + 1), at(a + 1, b + 1));
-            idx.extend_from_slice(&[v00, v10, v11, v00, v11, v01]);
+            // (the same split as the ground's height: `Heightmap::flipped`)
+            let (gi, gj) = ((i0 + a * s) as i64, (j0 + b * s) as i64);
+            if m.flipped(gi, gj, s as i64) {
+                idx.extend_from_slice(&[v00, v10, v01, v10, v11, v01]);
+            } else {
+                idx.extend_from_slice(&[v00, v10, v11, v00, v11, v01]);
+            }
         }
     }
     // skirts

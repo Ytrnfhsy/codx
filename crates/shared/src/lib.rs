@@ -11,6 +11,7 @@ pub mod inventory;
 pub mod lang;
 pub mod map;
 pub mod maps;
+pub mod maps_canyon;
 pub mod maps_cargo;
 pub mod maps_depot;
 pub mod maps_dress;
@@ -110,10 +111,13 @@ impl Mode {
     pub fn solo(self) -> bool {
         self == Mode::Br
     }
-    /// The map and mode that go together: the battle royale is played on the island and
-    /// the island holds nothing else, so either one asked for gives both.
+    /// The map and mode that go together: the battle royale is played on its own maps
+    /// (the island, the canyon) and they hold nothing else. A battle royale map asked for
+    /// gives the battle royale; the battle royale asked for on another map, the island.
     pub fn pair(map: map::MapId, mode: Mode) -> (map::MapId, Mode) {
-        if mode == Mode::Br || map == map::MapId::Island {
+        if map.is_br() {
+            (map, Mode::Br)
+        } else if mode == Mode::Br {
             (map::MapId::Island, Mode::Br)
         } else {
             (map, mode)

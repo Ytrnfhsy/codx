@@ -908,6 +908,93 @@ mod tests {
         }
     }
 
+    /// Every place of the canyon can be walked to: hubs joined across the map (over the
+    /// bridge, along the roads round the reservoir), the fords down to the canyon's floor
+    /// and up either rim, every place from the nearest hub, the observatory up the shelf
+    /// road. (From far off the
+    /// greedy search gives up before it finds its way round cliffs and water - the bots'
+    /// business, in step 4.)
+    #[test]
+    fn canyon_places_can_be_walked_to() {
+        let m = maps::build(MapId::Canyon);
+        let w = World::from_map(&m);
+        let t = std::time::Instant::now();
+        let nav = Nav::build(&m, &w);
+        eprintln!(
+            "canyon nav: {} nodes, {} reachable, built in {:?}",
+            nav.node_count(),
+            nav.reachable_count(),
+            t.elapsed()
+        );
+        let ground = m.terrain.as_ref().unwrap();
+        let at = |x: f32, z: f32| vec3(x, ground.height(x, z), z);
+        let reaches = |a: Vec3, b: Vec3| {
+            nav.path(a, b)
+                .and_then(|p| p.last().copied())
+                .is_some_and(|e| vec3(e.x - b.x, 0.0, e.z - b.z).length() < 6.0)
+        };
+        // hubs joined to one another (over the bridge, along the roads round the
+        // reservoir), the mesa road's foot among them; every place reached from the nearest
+        let hubs = [
+            at(270.0, -150.0),
+            at(0.0, 90.0),
+            at(0.0, 295.0),
+            at(85.0, 480.0),
+            at(-640.0, 230.0),
+            at(470.0, 620.0),
+            at(-120.0, -570.0),
+            at(372.0, -430.0),
+        ];
+        let names = [
+            "station",
+            "bridge north",
+            "bridge south",
+            "motel",
+            "quarry",
+            "oasis",
+            "town",
+            "mesa road",
+        ];
+        for (a, b) in [(0, 1), (1, 2), (2, 3), (2, 4), (3, 5), (0, 6), (0, 7)] {
+            assert!(reaches(hubs[a], hubs[b]), "{} to {}", names[a], names[b]);
+        }
+        // the fords: down from either rim to the floor and up again
+        let (mut rims, mut floors) = (Vec::new(), Vec::new());
+        for [n, so, mid] in toon_shared::maps_canyon::fords() {
+            let (n, so, mid) = (at(n.x, n.y), at(so.x, so.y), at(mid.x, mid.y));
+            for (a, b) in [(n, mid), (mid, so), (so, mid), (mid, n)] {
+                assert!(reaches(a, b), "the ford at {mid}: {a} to {b}");
+            }
+            rims.extend([n, so]);
+            floors.push(mid);
+        }
+        let n_plain = hubs.len() + rims.len();
+        let hubs: Vec<Vec3> = hubs.iter().copied().chain(rims).chain(floors).collect();
+        for p in &toon_shared::maps_canyon::PLACES {
+            // (beside the place's blocks: its pad's edge, or the dwellings' floor)
+            let to = if p.uk == "Скельні житла" {
+                at(p.x, p.z + 8.0)
+            } else {
+                at(p.x + p.w / 2.0 + 2.0, p.z)
+            };
+            // (up on the great mesa: from the road's foot; down on the canyon's floor: from
+            // a ford's; anywhere else from the nearest hub up on the plain)
+            let on_floor = p.uk == "Скельні житла";
+            let hub = if ground.height(p.x, p.z) > 80.0 {
+                hubs[7]
+            } else {
+                *hubs
+                    .iter()
+                    .enumerate()
+                    .filter(|(k, _)| *k != 7 && (*k >= n_plain) == on_floor)
+                    .map(|(_, h)| h)
+                    .min_by(|a, b| a.distance(to).total_cmp(&b.distance(to)))
+                    .unwrap()
+            };
+            assert!(reaches(hub, to), "{}: no way there from {hub}", p.uk);
+        }
+    }
+
     #[test]
     fn island_paths_cross_the_hills_and_the_river() {
         let m = maps::build(MapId::Island);

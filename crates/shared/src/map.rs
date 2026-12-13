@@ -10,8 +10,11 @@ pub enum MapId {
     Cargo,
     Wreck,
     Site,
-    /// 1 × 1 km battle royale test island (not in the normal rotation).
+    /// The 2 × 2 km battle royale island (not in the team modes' rotation).
     Island,
+    /// The 2 × 2 km desert of mesas and canyons, the battle royale's second map (not in
+    /// any rotation unless asked for).
+    Canyon,
 }
 
 impl MapId {
@@ -22,15 +25,23 @@ impl MapId {
         MapId::Market,
         MapId::Cargo,
     ];
-    /// Every map, the big test island included.
-    pub const EVERY: [MapId; 6] = [
+    /// Every map, the battle royale's too.
+    pub const EVERY: [MapId; 7] = [
         MapId::Wreck,
         MapId::Site,
         MapId::Depot,
         MapId::Market,
         MapId::Cargo,
         MapId::Island,
+        MapId::Canyon,
     ];
+    /// The battle royale's maps (they hold nothing else).
+    pub const BR: [MapId; 2] = [MapId::Island, MapId::Canyon];
+
+    /// A map for the battle royale (and for nothing else).
+    pub fn is_br(self) -> bool {
+        Self::BR.contains(&self)
+    }
     pub fn short(self) -> &'static str {
         match self {
             MapId::Depot => "depot",
@@ -39,6 +50,7 @@ impl MapId {
             MapId::Wreck => "wreck",
             MapId::Site => "site",
             MapId::Island => "island",
+            MapId::Canyon => "canyon",
         }
     }
     /// The map's name in the current language.
@@ -51,6 +63,7 @@ impl MapId {
             MapId::Wreck => t("Аварія", "Wreck"),
             MapId::Site => t("Будмайданчик", "Building Site"),
             MapId::Island => t("Острів", "Island"),
+            MapId::Canyon => t("Каньйон", "Canyon"),
         }
     }
     pub fn parse(s: &str) -> Option<MapId> {
@@ -174,6 +187,28 @@ pub struct Map {
     pub car_spots: Vec<crate::cars::CarSpot>,
     /// Doors that open and shut (houses on the island).
     pub doors: Vec<Door>,
+    /// Named places, for the maps (big maps; none elsewhere).
+    pub places: Vec<NamedPlace>,
+}
+
+/// A place on a big map with its name and how rich in loot it is.
+#[derive(Clone, Copy, Debug)]
+pub struct NamedPlace {
+    pub uk: &'static str,
+    pub en: &'static str,
+    /// Centre (x, z).
+    pub pos: Vec2,
+    /// Loot: 0 the most, 2 the least.
+    pub tier: u8,
+    /// Too small to name on the maps (a homestead).
+    pub small: bool,
+}
+
+impl NamedPlace {
+    /// Its name in the current language.
+    pub fn name(&self) -> &'static str {
+        crate::lang::t(self.uk, self.en)
+    }
 }
 
 /// A door: a wooden panel that shuts its doorway or swings into the room.
@@ -1025,6 +1060,31 @@ pub(crate) fn wall_segments(a: f32, b: f32, h: f32, ops: &[Opening]) -> Vec<(f32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The battle royale's maps hold it alone, and it is played on them alone: whatever
+    /// is asked for, the two go together (an older server.json that pairs the island with
+    /// a team mode, say).
+    #[test]
+    fn battle_royale_maps_and_the_battle_royale_go_together() {
+        use crate::Mode;
+        assert_eq!(MapId::BR, [MapId::Island, MapId::Canyon]);
+        for m in MapId::EVERY {
+            for mode in [Mode::Tdm, Mode::Sab, Mode::Br] {
+                let (pm, pmode) = Mode::pair(m, mode);
+                assert_eq!(pm.is_br(), pmode == Mode::Br, "{m:?} {mode:?}");
+                // a battle royale map stays itself; another map keeps its team mode
+                if m.is_br() || mode != Mode::Br {
+                    assert_eq!(pm, m);
+                } else {
+                    assert_eq!(pm, MapId::Island);
+                }
+            }
+        }
+        // (and asked for by either name)
+        assert_eq!(MapId::parse("canyon"), Some(MapId::Canyon));
+        assert_eq!(MapId::parse("каньйон"), Some(MapId::Canyon));
+        assert!(!MapId::ALL.contains(&MapId::Canyon));
+    }
 
     #[test]
     fn wall_with_door_and_window() {
