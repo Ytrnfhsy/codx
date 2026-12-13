@@ -262,6 +262,7 @@ pub fn test_yard() -> Map {
         nav_detail: Vec::new(),
         car_spots: Vec::new(),
         doors: Vec::new(),
+        places: Vec::new(),
     }
 }
 

@@ -187,6 +187,28 @@ pub struct Map {
     pub car_spots: Vec<crate::cars::CarSpot>,
     /// Doors that open and shut (houses on the island).
     pub doors: Vec<Door>,
+    /// Named places, for the maps (big maps; none elsewhere).
+    pub places: Vec<NamedPlace>,
+}
+
+/// A place on a big map with its name and how rich in loot it is.
+#[derive(Clone, Copy, Debug)]
+pub struct NamedPlace {
+    pub uk: &'static str,
+    pub en: &'static str,
+    /// Centre (x, z).
+    pub pos: Vec2,
+    /// Loot: 0 the most, 2 the least.
+    pub tier: u8,
+    /// Too small to name on the maps (a homestead).
+    pub small: bool,
+}
+
+impl NamedPlace {
+    /// Its name in the current language.
+    pub fn name(&self) -> &'static str {
+        crate::lang::t(self.uk, self.en)
+    }
 }
 
 /// A door: a wooden panel that shuts its doorway or swings into the room.

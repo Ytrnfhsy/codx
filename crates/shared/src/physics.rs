@@ -1299,6 +1299,7 @@ mod tests {
             nav_detail: Vec::new(),
             car_spots: Vec::new(),
             doors: Vec::new(),
+            places: Vec::new(),
         };
         let w = World::from_map(&map);
         let (stop, _, pierced) = w.bullet_trace(vec3(0.0, 1.5, 0.0), vec3(1.0, 0.0, 0.0), 50.0);
@@ -1352,6 +1353,7 @@ mod tests {
             nav_detail: Vec::new(),
             car_spots: Vec::new(),
             doors: Vec::new(),
+            places: Vec::new(),
         };
         let w = World::from_map(&map);
         let t = mt();
@@ -1441,6 +1443,7 @@ mod tests {
             nav_detail: Vec::new(),
             car_spots: Vec::new(),
             doors: Vec::new(),
+            places: Vec::new(),
         };
         World::from_map(&map)
     }

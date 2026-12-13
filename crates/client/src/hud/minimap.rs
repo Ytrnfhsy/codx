@@ -64,6 +64,21 @@ impl GameClient {
             };
             draw_mesh(&mesh);
         }
+        // the names of the places near (the painted map carries none)
+        for pl in self.map.places.iter().filter(|p| !p.small) {
+            let p = to_map(vec3(pl.pos.x, 0.0, pl.pos.y));
+            if (p - c).abs().max_element() < size / 2.0 {
+                let name = pl.name();
+                let tw = ui.width(name, 11, true);
+                ui.shadowed(
+                    name,
+                    p.x - tw / 2.0,
+                    p.y - 6.0,
+                    11,
+                    Color::new(1.0, 0.97, 0.88, 0.9),
+                );
+            }
+        }
         if let Some(br) = self.br.as_ref().filter(|b| b.zone[2] > 0.0) {
             let c = to_map(vec3(br.zone[0], 0.0, br.zone[1]));
             draw_circle_lines(
@@ -378,6 +393,20 @@ impl GameClient {
         )));
         let to_map =
             |x: f32, z: f32| vec2(x0 + (x - img.origin.x) * k, y0 + (z - img.origin.y) * k);
+        // the places' names, the richer ones larger
+        for pl in self.map.places.iter().filter(|p| !p.small) {
+            let p = to_map(pl.pos.x, pl.pos.y);
+            let size = if pl.tier == 0 { 16 } else { 13 };
+            let name = pl.name();
+            let tw = ui.width(name, size, true);
+            ui.shadowed(
+                name,
+                p.x - tw / 2.0,
+                p.y - size as f32 / 2.0,
+                size,
+                Color::new(1.0, 0.97, 0.88, 1.0),
+            );
+        }
         if br.zone[2] > 0.0 {
             let c = to_map(br.zone[0], br.zone[1]);
             draw_circle_lines(

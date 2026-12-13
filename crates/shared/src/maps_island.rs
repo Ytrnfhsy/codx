@@ -1302,6 +1302,7 @@ pub fn island() -> Map {
             .collect(),
         car_spots,
         doors: b.doors,
+        places: Vec::new(),
     }
 }
 

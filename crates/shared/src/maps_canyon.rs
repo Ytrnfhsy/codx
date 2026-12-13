@@ -9,9 +9,9 @@
 //!
 //! Everything comes from fixed seeds: the client and the server build the same desert.
 
-use crate::map::{pal, Map, MapBuilder, MapId, Spawn};
+use crate::map::{pal, Map, MapBuilder, MapId, NamedPlace, Spawn};
 use crate::rng::Rng;
-use crate::terrain::{fbm, paint, Heightmap};
+use crate::terrain::{fbm, paint, Biome, Heightmap};
 use glam::{vec2, vec3, Vec2, Vec3};
 use std::f32::consts::PI;
 use std::sync::Arc;
@@ -662,6 +662,8 @@ fn heightmap() -> Heightmap {
     let ext = HALF + 40.0;
     let mut m = Heightmap::flat(vec2(-ext, -ext), vec2(ext, ext), CELL, 0.0);
     m.water = WATER;
+    m.biome = Biome::Desert;
+    m.short_split = true;
     // where each slot meets the canyon floor and where it comes out on the plain
     let slot_ends: [(f32, f32); 3] = std::array::from_fn(|k| {
         let s = SLOTS[k];
@@ -1130,6 +1132,16 @@ pub fn canyon() -> Map {
         nav_detail,
         car_spots,
         doors: b.doors,
+        places: PLACES
+            .iter()
+            .map(|p| NamedPlace {
+                uk: p.uk,
+                en: p.en,
+                pos: vec2(p.x, p.z),
+                tier: p.tier as u8,
+                small: p.kind == Kind::Hamlet,
+            })
+            .collect(),
     }
 }
 
