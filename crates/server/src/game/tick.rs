@@ -185,6 +185,7 @@ impl Game {
                 alive: p.alive,
                 place: p.br_place,
                 squad: p.squad,
+                damage: p.br_dmg.round().min(u16::MAX as f32) as u16,
             })
             .collect()
     }

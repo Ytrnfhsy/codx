@@ -1,37 +1,19 @@
 //! The battle royale's own status: the panel, alerts, and the screen once knocked out.
 
 use super::*;
-use toon_shared::protocol::{BrMoment, BrSummary, MomentKind};
+use toon_shared::protocol::BrSummary;
 
 /// Where the report starts, as a share of the screen's height.
 const REPORT_TOP: f32 = 0.08;
 const KILLER_H: f32 = 28.0;
 const TITLE_H: f32 = 76.0;
 const STATS_H: f32 = 52.0;
-const ROW_H: f32 = 21.0;
-/// Moments shown at most.
-const MOMENTS: usize = 5;
-
-fn squad_height(s: &BrSummary) -> f32 {
-    if s.squad.is_empty() {
-        0.0
-    } else {
-        ROW_H * (s.squad.len() + 1) as f32 + 10.0
-    }
-}
-
-fn moments_height(s: &BrSummary) -> f32 {
-    if s.moments.is_empty() {
-        0.0
-    } else {
-        ROW_H * (s.moments.len().min(MOMENTS) + 1) as f32 + 10.0
-    }
-}
 
 /// The report's height (the line of records at the bottom included).
 fn report_height(s: &BrSummary, killer: bool) -> f32 {
     let k = if killer { KILLER_H } else { 0.0 };
-    k + TITLE_H + STATS_H + squad_height(s) + moments_height(s) + 32.0
+    let _ = s;
+    k + TITLE_H + STATS_H + 32.0
 }
 
 /// A way gone, in metres or kilometres.
@@ -43,43 +25,12 @@ fn way(m: f32) -> String {
     }
 }
 
-/// Who did what to whom, and how far.
-fn moment_line(m: &BrMoment) -> String {
-    let gun = m
-        .weapon
-        .map(|w| format!(" · {}", w.def().name()))
-        .unwrap_or_default();
-    match m.kind {
-        MomentKind::LastShot | MomentKind::LongKill => {
-            tr!(
-                "{} → {} · {:.0} м{gun}",
-                "{} → {} · {:.0} m{gun}",
-                m.who,
-                m.whom,
-                m.value
-            )
-        }
-        MomentKind::ReviveUnderFire => tr!("{} підняв {}", "{} picked up {}", m.who, m.whom),
-        MomentKind::SquadWipe => tr!(
-            "{} → {}, останній із загону{gun}",
-            "{} → {}, the last of their squad{gun}",
-            m.who,
-            m.whom
-        ),
-    }
-}
-
 impl GameClient {
     /// The battle royale report shown now, and who got us (None: not shown).
     fn br_report(&self) -> Option<(BrSummary, Option<String>)> {
-        let mut s = self.br.as_ref()?.summary.clone()?;
+        let s = self.br.as_ref()?.summary.clone()?;
         if !(self.br_out() || self.match_end.is_some()) || self.killcam.is_some() {
             return None;
-        }
-        // (the server leaves bots out when it hides them; the player may for themselves)
-        if self.hide_bot_stats {
-            s.squad.retain(|m| !m.bot);
-            s.moments.retain(|m| m.mine || !m.bot);
         }
         let killer = self
             .death_info
@@ -159,15 +110,7 @@ impl GameClient {
         // the place
         if won {
             ui.centered(t("ПЕРЕМОГА!", "WINNER!"), w / 2.0, y + 40.0, 36, ACCENT);
-            let of = if s.squad.is_empty() {
-                tr!("Останній із {}", "The last of {}", s.of)
-            } else {
-                tr!(
-                    "Ваш загін — останній із {} гравців",
-                    "Your squad outlasted {} players",
-                    s.of
-                )
-            };
+            let of = tr!("Останній із {} гравців", "The last of {} players", s.of);
             ui.centered(&of, w / 2.0, y + 64.0, 16, TEXT);
         } else if s.place == 0 {
             ui.centered(
@@ -237,61 +180,6 @@ impl GameClient {
             MUTED,
         );
         y += STATS_H;
-        // the squad, a row each
-        if !s.squad.is_empty() {
-            let (lx, cols) = (x + 20.0, x + pw - 330.0);
-            let heads: [&str; 6] = [
-                t("Вб.", "K"),
-                t("Зб.", "Kn"),
-                t("Доп.", "A"),
-                t("Урон", "Dmg"),
-                t("Підн.", "Rev"),
-                "",
-            ];
-            ui.text(t("Загін", "Squad"), lx, y + 18.0, 13, MUTED);
-            for (i, hd) in heads.iter().enumerate() {
-                ui.text(hd, cols + i as f32 * 52.0, y + 18.0, 13, MUTED);
-            }
-            for (k, m) in s.squad.iter().enumerate() {
-                let yy = y + 18.0 + (k + 1) as f32 * ROW_H;
-                let name = if m.bot {
-                    format!("{} ({})", m.name, t("бот", "bot"))
-                } else {
-                    m.name.clone()
-                };
-                let c = if m.alive { TEXT } else { MUTED };
-                ui.text(&ui.fit(&name, 15, false, cols - lx - 12.0), lx, yy, 15, c);
-                let st = &m.stats;
-                let cells = [
-                    st.kills.to_string(),
-                    st.knocks.to_string(),
-                    st.assists.to_string(),
-                    format!("{:.0}", st.damage),
-                    st.revives.to_string(),
-                ];
-                for (i, v) in cells.iter().enumerate() {
-                    ui.text(v, cols + i as f32 * 52.0, yy, 15, c);
-                }
-                let (state, sc) = if m.alive {
-                    (t("у грі", "in"), GOOD)
-                } else {
-                    (t("вибув", "out"), MUTED)
-                };
-                ui.text(state, cols + 5.0 * 52.0, yy, 14, sc);
-            }
-            y += squad_height(&s);
-        }
-        // the moments
-        if !s.moments.is_empty() {
-            ui.text(t("Моменти", "Moments"), x + 20.0, y + 18.0, 13, MUTED);
-            for (k, m) in s.moments.iter().take(MOMENTS).enumerate() {
-                let yy = y + 18.0 + (k + 1) as f32 * ROW_H;
-                let c = if m.mine { ACCENT } else { TEXT };
-                let line = format!("{} — {}", m.kind.title(), moment_line(m));
-                ui.text(&ui.fit(&line, 15, false, pw - 40.0), x + 20.0, yy, 15, c);
-            }
-            y += moments_height(&s);
-        }
         let total = tr!(
             "Усього на сервері: матчів {} · перемог {} · вбивств {} · найкраще місце #{}",
             "On this server: matches {} · wins {} · kills {} · best place #{}",

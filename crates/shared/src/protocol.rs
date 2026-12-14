@@ -711,16 +711,6 @@ pub struct BrStats {
     pub driven: f32,
 }
 
-/// A squadmate's round.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct BrMate {
-    pub name: String,
-    pub bot: bool,
-    /// Still in the round.
-    pub alive: bool,
-    pub stats: BrStats,
-}
-
 /// What a battle royale round remembers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MomentKind {
@@ -771,10 +761,6 @@ pub struct BrSummary {
     pub place: u16,
     pub of: u16,
     pub me: BrStats,
-    /// The others in our squad.
-    pub squad: Vec<BrMate>,
-    /// Ours, our squad's, and the round's last shot.
-    pub moments: Vec<BrMoment>,
     /// The round is over (not only for us).
     pub over: bool,
     pub matches: u32,
@@ -869,9 +855,10 @@ pub struct ScoreRow {
     pub ping: u16,
     pub bot: bool,
     pub alive: bool,
-    /// Battle royale: place once out (0 still in), and squad (0 none).
+    /// Battle royale: place once out (0 still in), squad (0 none), and damage dealt.
     pub place: u16,
     pub squad: u8,
+    pub damage: u16,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1131,6 +1118,11 @@ pub enum AwardKind {
     Knife,
     Plants,
     Defuses,
+    /// Battle royale: the most damage, squadmates picked up, seconds lasted, knocks.
+    Damage,
+    Revives,
+    Survived,
+    Knocks,
 }
 
 impl AwardKind {
@@ -1148,6 +1140,10 @@ impl AwardKind {
             AwardKind::Knife => t("Ніж", "Knife kills"),
             AwardKind::Plants => t("Підривник", "Bomb planter"),
             AwardKind::Defuses => t("Сапер", "Bomb defuser"),
+            AwardKind::Damage => t("Найбільше шкоди", "Most damage"),
+            AwardKind::Revives => t("Найкращий медик", "Best medic"),
+            AwardKind::Survived => t("Вижив найдовше", "Lasted longest"),
+            AwardKind::Knocks => t("Найбільше збиттів", "Most knocks"),
         }
     }
 }
@@ -1174,6 +1170,12 @@ pub struct MvpLine {
     pub deaths: u16,
     pub score: i32,
     pub weapon: WeaponId,
+    /// Battle royale: their character, damage, squadmates picked up and their squad's
+    /// place among the squads (0 in the team modes).
+    pub skin: u8,
+    pub damage: f32,
+    pub revives: u16,
+    pub place: u16,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

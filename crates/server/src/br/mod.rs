@@ -3,11 +3,13 @@
 //! shrinking. One life each; the last one standing wins.
 
 mod airdrop;
+mod awards;
 mod bot_goal;
 mod downed;
 mod inventory;
 mod loot;
 mod moments;
+pub use awards::*;
 mod plane;
 mod round;
 mod snap;

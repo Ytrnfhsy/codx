@@ -241,6 +241,8 @@ impl Game {
             winner: None,
             text: text(),
         });
+        // (the battle royale's end: its best players and moments, as in the team modes)
+        self.send_summary();
     }
 
     pub fn end_match(&mut self, winner: Option<Team>, reason: Text) {
@@ -441,19 +443,52 @@ impl Game {
             .flatten()
             .filter(|p| p.team.is_playing() && !(hide_bots && p.is_bot()))
             .collect();
-        let mvp = players
-            .iter()
-            .filter(|p| p.score > 0 || p.kills > 0)
-            .max_by_key(|p| (p.score, p.kills, std::cmp::Reverse(p.deaths)))
-            .map(|p| MvpLine {
-                id: p.id,
-                name: p.name.clone(),
-                team: p.team,
-                kills: p.kills,
-                deaths: p.deaths,
-                score: p.score,
-                weapon: p.loadout.primary,
-            });
+        let br = self.mode == Mode::Br;
+        let places = if br {
+            self.br_squad_places()
+        } else {
+            crate::br::SquadPlaces {
+                rank: Default::default(),
+                squads: 0,
+            }
+        };
+        let line = |p: &Player| MvpLine {
+            id: p.id,
+            name: p.name.clone(),
+            team: p.team,
+            kills: p.kills,
+            deaths: p.deaths,
+            score: p.score,
+            // (a battle royale's gun is what they found: the one of their longest kill)
+            weapon: if br {
+                p.ms.longest_with.unwrap_or(p.loadout.primary)
+            } else {
+                p.loadout.primary
+            },
+            skin: p.skin,
+            damage: p.br_dmg.round(),
+            revives: p.ms.revives,
+            place: places.rank.get(&p.id).copied().unwrap_or(0),
+        };
+        let mvp = if br {
+            // the most kills, then the most damage, settle a tie
+            players
+                .iter()
+                .filter(|p| p.kills > 0 || p.br_dmg > 0.0 || p.ms.revives > 0)
+                .max_by(|a, b| {
+                    let s = |p: &Player| crate::br::mvp_score(p, &places);
+                    s(a).total_cmp(&s(b))
+                        .then(a.kills.cmp(&b.kills))
+                        .then(a.br_dmg.total_cmp(&b.br_dmg))
+                })
+                .map(|p| line(p))
+        } else {
+            players
+                .iter()
+                .filter(|p| p.score > 0 || p.kills > 0)
+                .max_by_key(|p| (p.score, p.kills, std::cmp::Reverse(p.deaths)))
+                .map(|p| line(p))
+        };
         // the best at each thing (above a bar worth showing); nobody gets more than two
         // while somebody else also earned it, so more players are named
         let mut given: Vec<u8> = Vec::new();
@@ -485,19 +520,37 @@ impl Game {
                 0.0
             }
         };
-        let awards: Vec<Award> = [
-            best(AwardKind::Kills, 1.0, &|p| p.kills as f32),
-            best(AwardKind::Longest, 20.0, &|p| p.ms.longest.round()),
-            best(AwardKind::Streak, 3.0, &|p| p.ms.best_streak as f32),
-            best(AwardKind::Accuracy, 1.0, &accuracy),
-            best(AwardKind::Headshots, 1.0, &|p| p.ms.headshots as f32),
-            best(AwardKind::Blasts, 1.0, &|p| p.ms.blast_kills as f32),
-            best(AwardKind::Assists, 1.0, &|p| p.assists as f32),
-            best(AwardKind::Arrows, 1.0, &|p| p.ms.arrow_kills as f32),
-            best(AwardKind::Knife, 1.0, &|p| p.ms.knife_kills as f32),
-            best(AwardKind::Plants, 1.0, &|p| p.ms.plants as f32),
-            best(AwardKind::Defuses, 1.0, &|p| p.ms.defuses as f32),
-        ]
+        let survived = |p: &Player| self.br_survived(p);
+        let awards: Vec<Award> = if br {
+            vec![
+                best(AwardKind::Kills, 1.0, &|p| p.kills as f32),
+                best(AwardKind::Damage, 100.0, &|p| p.br_dmg.round()),
+                best(AwardKind::Longest, 20.0, &|p| p.ms.longest.round()),
+                best(AwardKind::Revives, 1.0, &|p| {
+                    // (under fire settles a tie)
+                    p.ms.revives as f32 + p.ms.revives_under_fire as f32 * 0.01
+                }),
+                best(AwardKind::Survived, 60.0, &survived),
+                best(AwardKind::Knocks, 1.0, &|p| p.ms.knocks as f32),
+                best(AwardKind::Assists, 1.0, &|p| p.assists as f32),
+                best(AwardKind::Headshots, 1.0, &|p| p.ms.headshots as f32),
+                best(AwardKind::Blasts, 1.0, &|p| p.ms.blast_kills as f32),
+            ]
+        } else {
+            vec![
+                best(AwardKind::Kills, 1.0, &|p| p.kills as f32),
+                best(AwardKind::Longest, 20.0, &|p| p.ms.longest.round()),
+                best(AwardKind::Streak, 3.0, &|p| p.ms.best_streak as f32),
+                best(AwardKind::Accuracy, 1.0, &accuracy),
+                best(AwardKind::Headshots, 1.0, &|p| p.ms.headshots as f32),
+                best(AwardKind::Blasts, 1.0, &|p| p.ms.blast_kills as f32),
+                best(AwardKind::Assists, 1.0, &|p| p.assists as f32),
+                best(AwardKind::Arrows, 1.0, &|p| p.ms.arrow_kills as f32),
+                best(AwardKind::Knife, 1.0, &|p| p.ms.knife_kills as f32),
+                best(AwardKind::Plants, 1.0, &|p| p.ms.plants as f32),
+                best(AwardKind::Defuses, 1.0, &|p| p.ms.defuses as f32),
+            ]
+        }
         .into_iter()
         .flatten()
         .take(9)

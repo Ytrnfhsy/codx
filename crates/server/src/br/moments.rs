@@ -157,11 +157,6 @@ impl Game {
 
     /// A player's numbers this round.
     fn br_numbers(&self, p: &Player) -> toon_shared::protocol::BrStats {
-        let till = if p.br_place != 0 && p.br_out_at > 0.0 {
-            p.br_out_at
-        } else {
-            self.time
-        };
         toon_shared::protocol::BrStats {
             kills: p.kills,
             knocks: p.ms.knocks,
@@ -170,58 +165,21 @@ impl Game {
             longest: p.br_longest.round(),
             revives: p.ms.revives,
             revives_under_fire: p.ms.revives_under_fire,
-            // (whole seconds and metres: a living squadmate's figures change less often)
-            survived: (till - self.br.plane_t0).max(0.0).floor() as f32,
+            // (whole seconds and metres: the figures change less often)
+            survived: self.br_survived(p).floor(),
             walked: (p.ms.walked / 10.0).floor() * 10.0,
             driven: (p.ms.driven / 10.0).floor() * 10.0,
         }
     }
 
-    /// `me`'s report of the round: their place and numbers, their squad's, the moments of
-    /// theirs and their squad's and the round's last shot (bots' left out when hidden),
-    /// and their records here.
+    /// `me`'s own report once out: their place and numbers, and their records here (the
+    /// squad, the best players and the moments are on the screen at the match's end).
     pub(crate) fn br_report(&self, me: &Player) -> toon_shared::protocol::BrSummary {
-        use toon_shared::protocol::{BrMate, BrMoment, BrSummary};
-        let hide = self.hide_bots();
         let rec = self.br_stats.get(&me.stats_key());
-        let squad = self
-            .players
-            .iter()
-            .flatten()
-            .filter(|p| me.squad != 0 && p.squad == me.squad && p.id != me.id)
-            .filter(|p| !(hide && p.is_bot()))
-            .map(|p| BrMate {
-                name: p.name.clone(),
-                bot: p.is_bot(),
-                alive: p.alive,
-                stats: self.br_numbers(p),
-            })
-            .collect();
-        let ours = |m: &Moment| m.who == me.id || me.squad != 0 && m.squad == me.squad;
-        let moments = self
-            .br
-            .moments
-            .iter()
-            .filter(|m| ours(m) || m.kind == MomentKind::LastShot)
-            .filter(|m| m.who == me.id || !(hide && m.bot))
-            .rev()
-            .take(8)
-            .map(|m| BrMoment {
-                kind: m.kind,
-                who: m.name.clone(),
-                whom: m.whom.clone(),
-                value: m.value,
-                weapon: m.weapon,
-                mine: m.who == me.id,
-                bot: m.bot,
-            })
-            .collect();
-        BrSummary {
+        toon_shared::protocol::BrSummary {
             place: me.br_place,
             of: self.br.entrants as u16,
             me: self.br_numbers(me),
-            squad,
-            moments,
             over: !self.br.running,
             matches: rec.matches,
             wins: rec.wins,

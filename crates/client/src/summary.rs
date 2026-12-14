@@ -28,6 +28,7 @@ fn award_value(a: &Award) -> String {
     match a.kind {
         AwardKind::Longest => tr!("{v} м", "{v} m"),
         AwardKind::Accuracy => format!("{v} %"),
+        AwardKind::Survived => clock(a.value),
         _ => format!("{v}"),
     }
 }
@@ -115,6 +116,56 @@ fn award_icon(kind: AwardKind, x: f32, y: f32, s: f32) {
             draw_rectangle(x - s * 0.3, y - s * 0.18, s * 0.6, s * 0.36, c);
             draw_rectangle(x - s * 0.06, y - s * 0.34, s * 0.12, s * 0.16, c);
         }
+        AwardKind::Damage => {
+            // three claw marks
+            for k in [-1.0f32, 0.0, 1.0] {
+                let dx = k * s * 0.16;
+                draw_line(
+                    x + dx + s * 0.12,
+                    y - s * 0.32,
+                    x + dx - s * 0.12,
+                    y + s * 0.32,
+                    w,
+                    c,
+                );
+            }
+        }
+        AwardKind::Revives => {
+            // a heart
+            draw_circle(x - s * 0.13, y - s * 0.08, s * 0.15, c);
+            draw_circle(x + s * 0.13, y - s * 0.08, s * 0.15, c);
+            draw_triangle(
+                vec2(x - s * 0.28, y - s * 0.02),
+                vec2(x + s * 0.28, y - s * 0.02),
+                vec2(x, y + s * 0.32),
+                c,
+            );
+        }
+        AwardKind::Survived => {
+            // an hourglass
+            draw_triangle(
+                vec2(x - s * 0.24, y - s * 0.32),
+                vec2(x + s * 0.24, y - s * 0.32),
+                vec2(x, y),
+                c,
+            );
+            draw_triangle(
+                vec2(x - s * 0.24, y + s * 0.32),
+                vec2(x + s * 0.24, y + s * 0.32),
+                vec2(x, y),
+                c,
+            );
+        }
+        AwardKind::Knocks => {
+            // down
+            draw_rectangle(x - s * 0.07, y - s * 0.34, s * 0.14, s * 0.36, c);
+            draw_triangle(
+                vec2(x - s * 0.26, y),
+                vec2(x + s * 0.26, y),
+                vec2(x, y + s * 0.34),
+                c,
+            );
+        }
     }
 }
 
@@ -131,6 +182,10 @@ fn award_colour(kind: AwardKind) -> Color {
         AwardKind::Knife => [190, 196, 210],
         AwardKind::Plants => [240, 120, 90],
         AwardKind::Defuses => [120, 200, 240],
+        AwardKind::Damage => [255, 140, 110],
+        AwardKind::Revives => [130, 230, 150],
+        AwardKind::Survived => [240, 220, 150],
+        AwardKind::Knocks => [180, 160, 255],
     };
     Color::from_rgba(c[0], c[1], c[2], 255)
 }

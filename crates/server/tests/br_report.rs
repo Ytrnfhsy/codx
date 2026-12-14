@@ -1,7 +1,8 @@
 //! The battle royale's report of a round: a player's numbers (kills, knock-downs,
-//! assists, squadmates picked up and how many under fire, metres walked), their squad's,
-//! the round's moments (a kill from 300 m, the last of a squad, a pick-up under fire, the
-//! last shot), and bots left out of it when the server hides them (`bot_stats`).
+//! assists, squadmates picked up and how many under fire, metres walked), the round's
+//! moments (a kill from 300 m, the last of a squad, a pick-up under fire, the last shot),
+//! and at the match's end its best player and awards, bots left out when the server hides
+//! them (`bot_stats`).
 
 use glam::{vec3, Vec3};
 use toon_server::config::ServerConfig;
@@ -10,7 +11,7 @@ use toon_shared::consts::TICK_DT;
 use toon_shared::interact::{Action, Kind};
 use toon_shared::map::MapId;
 use toon_shared::physics::Chute;
-use toon_shared::protocol::{BrSummary, MomentKind, C2S};
+use toon_shared::protocol::{AwardKind, BrSummary, MatchSummary, MomentKind, C2S, S2C};
 use toon_shared::weapons::{Cause, WeaponId};
 use toon_shared::Mode;
 
@@ -97,6 +98,15 @@ fn run(g: &mut Game, secs: f32, keep: &[u8]) {
         hang(g, keep);
         tick(g);
     }
+}
+
+/// The kinds of `who`'s moments this round.
+fn moments_of(g: &Game, who: u8) -> Vec<MomentKind> {
+    g.br.moments
+        .iter()
+        .filter(|m| m.who == who)
+        .map(|m| m.kind)
+        .collect()
 }
 
 fn report(g: &Game, id: u8) -> BrSummary {
@@ -213,19 +223,10 @@ fn the_round_is_told_in_numbers_and_moments() {
     assert!((s.longest - 350.0).abs() < 2.0, "{s:?}");
     assert!((25.0..=35.0).contains(&s.walked), "{s:?}");
     assert!(s.damage > 100.0 && s.survived > 1.0, "{s:?}");
-    // the squadmate's row: their assist
-    assert_eq!(r.squad.len(), 1);
-    assert_eq!(
-        (r.squad[0].name.as_str(), r.squad[0].stats.assists),
-        ("Напарник", 1)
-    );
+    // the squadmate's assist
+    assert_eq!(g.p(mate).unwrap().assists, 1);
     // our moments: the long kill, the squad wiped out, the pick-up under fire
-    let mine: Vec<MomentKind> = r
-        .moments
-        .iter()
-        .filter(|m| m.mine)
-        .map(|m| m.kind)
-        .collect();
+    let mine = moments_of(&g, me);
     for k in [
         MomentKind::LongKill,
         MomentKind::SquadWipe,
@@ -234,7 +235,7 @@ fn the_round_is_told_in_numbers_and_moments() {
         assert!(mine.contains(&k), "no {k:?} in {mine:?}");
     }
     assert!(
-        r.moments.iter().all(|m| m.kind != MomentKind::LastShot),
+        g.br.moments.iter().all(|m| m.kind != MomentKind::LastShot),
         "the round is not over"
     );
 
@@ -244,50 +245,133 @@ fn the_round_is_told_in_numbers_and_moments() {
     assert!(!g.br.running, "not over");
     let r = report(&g, me);
     assert!(r.over && r.place > 1, "{}", r.place);
-    let last = r
-        .moments
-        .iter()
-        .find(|m| m.kind == MomentKind::LastShot)
-        .expect("the last shot");
-    assert_eq!(last.whom, "Напарник");
-    assert!(!last.mine);
+    let last =
+        g.br.moments
+            .iter()
+            .find(|m| m.kind == MomentKind::LastShot)
+            .expect("the last shot");
+    assert_eq!((last.who, last.whom.as_str()), (b[1], "Напарник"));
 }
 
-/// Bots hidden (`hide`, or `auto` with enough people): their moments are not told; ours
-/// stay, bots we killed too.
+/// Runs on until the match's summary comes (the round is over).
+fn summary(g: &mut Game) -> MatchSummary {
+    for _ in 0..(20.0 / TICK_DT) as usize {
+        hang(g, &[]);
+        g.tick(TICK_DT);
+        g.shots.clear();
+        for (_, m, _) in g.outbox.drain(..) {
+            if let S2C::MatchSummary(s) = m {
+                return s;
+            }
+        }
+    }
+    panic!("no summary");
+}
+
+/// The squads of bots, by squad, in order.
+fn bot_squads(g: &Game) -> Vec<Vec<u8>> {
+    let mut s: Vec<u8> = g
+        .players
+        .iter()
+        .flatten()
+        .filter(|p| p.is_bot())
+        .map(|p| p.squad)
+        .collect();
+    s.sort();
+    s.dedup();
+    s.iter().map(|q| bots_of(g, *q)).collect()
+}
+
+/// The best player: kills, knocks, assists, damage, pick-ups and the squad's place (at
+/// most two kills' worth) — the winners' medic is not the best when somebody out second
+/// killed eight.
 #[test]
-fn hidden_bots_tell_no_moments() {
+fn the_best_player_is_not_always_the_winner() {
+    let (mut g, me, mate) = round("show", 5441);
+    let sq = bot_squads(&g);
+    assert_eq!(sq.len(), 3);
+    let (a, b, c) = (sq[0].clone(), sq[1].clone(), sq[2].clone());
+    {
+        let p = g.pm(a[0]).unwrap();
+        p.kills = 8;
+        p.br_dmg = 1400.0;
+    }
+    {
+        let p = g.pm(b[0]).unwrap();
+        p.kills = 2;
+        p.br_dmg = 400.0;
+        p.ms.revives = 3;
+        p.ms.revives_under_fire = 1;
+    }
+    // (a minute in: lasting longest is worth an award from then)
+    run(&mut g, 61.0, &[]);
+    // out in turn: C, then A, then us (the round ends with nobody left to watch it): B,
+    // still in, is first
+    for id in c.iter().chain(a.iter()).chain([me].iter()) {
+        g.kill(*id, None, Cause::Zone, false);
+        run(&mut g, 0.1, &[]);
+    }
+    g.kill(mate, None, Cause::Zone, false);
+    let s = summary(&mut g);
+    let places = g.br_squad_places();
+    assert_eq!(places.squads, 4);
+    assert_eq!(
+        [b[0], me, a[0], c[0]].map(|id| places.rank[&id]),
+        [1, 2, 3, 4]
+    );
+    assert_eq!(places.bonus(b[0]), 200.0);
+    assert_eq!(places.bonus(c[0]), 0.0);
+    let sa = toon_server::br::mvp_score(g.p(a[0]).unwrap(), &places);
+    let sb = toon_server::br::mvp_score(g.p(b[0]).unwrap(), &places);
+    // 800 + 0.3·1400 + 200·1/3, and 200 + 0.3·400 + 3·60 + 40 + 200
+    assert!(
+        (sa - 1286.7).abs() < 0.5 && (sb - 740.0).abs() < 0.5,
+        "{sa} {sb}"
+    );
+    let mvp = s.mvp.expect("a best player");
+    assert_eq!(mvp.id, a[0]);
+    assert_eq!((mvp.kills, mvp.damage, mvp.place), (8, 1400.0, 3));
+    let award = |k: AwardKind| s.awards.iter().find(|w| w.kind == k).map(|w| w.id);
+    assert_eq!(award(AwardKind::Kills), Some(a[0]));
+    assert_eq!(award(AwardKind::Damage), Some(a[0]));
+    assert_eq!(award(AwardKind::Revives), Some(b[0]));
+    assert!(
+        [Some(b[0]), Some(b[1])].contains(&award(AwardKind::Survived)),
+        "the winners lasted longest: {:?}",
+        s.awards
+    );
+    // (the table at the end: damage too)
+    let row = g.scoreboard().into_iter().find(|r| r.id == a[0]).unwrap();
+    assert_eq!(row.damage, 1400);
+}
+
+/// Bots hidden (`hide`, or `auto` with enough people): the best player and the awards go
+/// to people only.
+#[test]
+fn hidden_bots_win_nothing() {
     for (mode, hidden) in [("show", false), ("hide", true)] {
         let (mut g, me, mate) = round(mode, if hidden { 5411 } else { 5421 });
-        let bots: Vec<u8> = g
-            .players
-            .iter()
-            .flatten()
-            .filter(|p| p.is_bot() && p.alive)
-            .map(|p| p.id)
-            .collect();
-        // we kill a bot from afar: ours, shown either way
-        hang(&mut g, &[]);
-        let at = g.p(me).unwrap().body.pos + vec3(320.0, 0.0, 0.0);
-        g.pm(bots[0]).unwrap().body.pos = at;
-        g.kill(bots[0], Some(me), GUN, false);
-        // bots finish everybody else, the two of us last: the last shot is a bot's
-        g.kill(me, Some(bots[1]), GUN, false);
-        for &b in &bots[2..] {
-            g.kill(b, Some(bots[1]), GUN, false);
+        let sq = bot_squads(&g);
+        g.pm(sq[0][0]).unwrap().kills = 5;
+        g.pm(me).unwrap().kills = 1;
+        g.pm(me).unwrap().br_dmg = 150.0;
+        for id in sq[1].iter().chain(sq[2].iter()).chain([me].iter()) {
+            g.kill(*id, None, Cause::Zone, false);
+            run(&mut g, 0.1, &[]);
         }
-        g.kill(mate, Some(bots[1]), GUN, false);
-        run(&mut g, 0.5, &[]);
-        let r = report(&g, me);
-        assert!(
-            r.moments
-                .iter()
-                .any(|m| m.mine && m.kind == MomentKind::LongKill),
-            "{mode}: ours gone"
-        );
-        let bots_last = r.moments.iter().any(|m| m.kind == MomentKind::LastShot);
-        assert_eq!(bots_last, !hidden, "{mode}: a bot's last shot");
-        assert_eq!(g.hide_bots(), hidden);
+        g.kill(mate, None, Cause::Zone, false);
+        let s = summary(&mut g);
+        assert_eq!(s.hide_bots, hidden);
+        let mvp = s.mvp.expect("a best player").id;
+        if hidden {
+            assert_eq!(mvp, me);
+            assert!(
+                s.awards.iter().all(|w| [me, mate].contains(&w.id)),
+                "{mode}"
+            );
+        } else {
+            assert_eq!(mvp, sq[0][0]);
+        }
     }
     // auto: hidden from `bot_stats_humans` people on
     let (mut g, _, _) = round("auto", 5431);
