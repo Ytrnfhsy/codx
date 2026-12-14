@@ -1,9 +1,8 @@
 //! Who a key belongs to this frame. While the chat is open every key is the chat's:
 //! the Enter that sends a message (or the Esc that closes it) is not seen again by the
 //! screens under it, so it does not also take the player to the lobby or the pause menu.
-//! The results screens' own keys are letters bound to nothing by default (not Enter).
-
-use macroquad::prelude::KeyCode;
+//! The results screens' own keys are letters bound to nothing else by default (not
+//! Enter), and the player may bind them elsewhere (`binds::Action::Results*`).
 
 /// What came from the keyboard this frame, for the chat.
 #[derive(Default)]
@@ -58,12 +57,7 @@ pub fn chat(input: &mut Option<(String, bool)>, k: &ChatKeys) -> Chat {
     }
 }
 
-/// The results screens' keys (the report on being knocked out, the match's end).
-pub const HIDE: KeyCode = KeyCode::K;
-pub const LOBBY: KeyCode = KeyCode::L;
-pub const AGAIN: KeyCode = KeyCode::P;
-
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum EndKey {
     /// Put the report away and watch on.
     Hide,
@@ -75,18 +69,18 @@ pub enum EndKey {
 /// can be put away; `again`: playing again is offered).
 pub fn end_key(
     keys_free: bool,
-    pressed: impl Fn(KeyCode) -> bool,
+    pressed: impl Fn(EndKey) -> bool,
     hide: bool,
     again: bool,
 ) -> Option<EndKey> {
     if !keys_free {
         return None;
     }
-    if hide && pressed(HIDE) {
+    if hide && pressed(EndKey::Hide) {
         Some(EndKey::Hide)
-    } else if pressed(LOBBY) {
+    } else if pressed(EndKey::Lobby) {
         Some(EndKey::Lobby)
-    } else if again && pressed(AGAIN) {
+    } else if again && pressed(EndKey::PlayAgain) {
         Some(EndKey::PlayAgain)
     } else {
         None
@@ -108,11 +102,11 @@ mod tests {
         assert_eq!(c, Chat::Sent("gg".into(), false));
         assert!(input.is_none());
         // the same frame: every key held down, nothing on the screens under the chat acts
-        let all = |_: KeyCode| true;
+        let all = |_: EndKey| true;
         assert_eq!(end_key(!c.took_keys(), all, true, true), None);
-        // and Enter alone never leaves, even with the chat closed
-        let enter = |k: KeyCode| k == KeyCode::Enter;
-        assert_eq!(end_key(true, enter, true, true), None);
+        // and with nothing of the screens' pressed (Enter alone), nothing happens
+        let none = |_: EndKey| false;
+        assert_eq!(end_key(true, none, true, true), None);
     }
 
     #[test]
@@ -137,7 +131,7 @@ mod tests {
         let c = chat(&mut input, &keys);
         assert_eq!(c, Chat::Typing);
         assert_eq!(input.as_ref().unwrap().0, "lpk");
-        let all = |_: KeyCode| true;
+        let all = |_: EndKey| true;
         assert_eq!(end_key(!c.took_keys(), all, true, true), None);
     }
 
@@ -146,15 +140,12 @@ mod tests {
         let mut input = None;
         let c = chat(&mut input, &ChatKeys::default());
         assert!(!c.took_keys());
-        let key = |want: KeyCode| move |k: KeyCode| k == want;
-        assert_eq!(end_key(true, key(HIDE), true, true), Some(EndKey::Hide));
-        assert_eq!(end_key(true, key(LOBBY), true, true), Some(EndKey::Lobby));
-        assert_eq!(
-            end_key(true, key(AGAIN), true, true),
-            Some(EndKey::PlayAgain)
-        );
+        let key = |want: EndKey| move |k: EndKey| k == want;
+        for k in [EndKey::Hide, EndKey::Lobby, EndKey::PlayAgain] {
+            assert_eq!(end_key(true, key(k), true, true), Some(k));
+        }
         // no report to hide, no playing again offered: those keys do nothing
-        assert_eq!(end_key(true, key(HIDE), false, false), None);
-        assert_eq!(end_key(true, key(AGAIN), false, false), None);
+        assert_eq!(end_key(true, key(EndKey::Hide), false, false), None);
+        assert_eq!(end_key(true, key(EndKey::PlayAgain), false, false), None);
     }
 }

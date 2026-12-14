@@ -208,18 +208,23 @@ impl GameClient {
         if self.can_play_again() {
             // out while the round goes on: watch it, or go; at its end: play again
             // (letters bound to nothing by default; Enter is the chat's)
+            let (h, l, p) = (
+                key(Action::ResultsHide),
+                key(Action::ResultsLobby),
+                key(Action::ResultsAgain),
+            );
             let again = if self.match_end.is_none() {
-                t(
-                    "K — дивитися далі  ·  L — у лобі  ·  P — грати знову",
-                    "K — watch on  ·  L — to the lobby  ·  P — play again",
+                tr!(
+                    "{h} — дивитися далі  ·  {l} — у лобі  ·  {p} — грати знову",
+                    "{h} — watch on  ·  {l} — to the lobby  ·  {p} — play again"
                 )
             } else {
-                t(
-                    "L — у лобі  ·  P — грати знову (новий матч)",
-                    "L — to the lobby  ·  P — play again (a new match)",
+                tr!(
+                    "{l} — у лобі  ·  {p} — грати знову (новий матч)",
+                    "{l} — to the lobby  ·  {p} — play again (a new match)"
                 )
             };
-            let aw = ui.width(again, 17, true) + 32.0;
+            let aw = ui.width(&again, 17, true) + 32.0;
             soft_rect(
                 (w - aw) / 2.0,
                 y + 8.0,
@@ -227,7 +232,7 @@ impl GameClient {
                 34.0,
                 Color::new(0.1, 0.35, 0.15, 0.75),
             );
-            ui.centered(again, w / 2.0, y + 31.0, 17, GOOD);
+            ui.centered(&again, w / 2.0, y + 31.0, 17, GOOD);
         }
     }
 

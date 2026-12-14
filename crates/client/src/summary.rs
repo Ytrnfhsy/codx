@@ -751,7 +751,11 @@ impl GameClient {
         let mut bx = x(1876.0) - bw;
         if self.can_play_again() {
             if ui.button(
-                t("Грати знову  [P]", "Play again  [P]"),
+                &tr!(
+                    "Грати знову  [{}]",
+                    "Play again  [{}]",
+                    crate::binds::key(crate::binds::Action::ResultsAgain)
+                ),
                 bx,
                 y(1000.0),
                 bw,
@@ -761,7 +765,12 @@ impl GameClient {
             }
             bx -= bw + 14.0 * k;
         }
-        if ui.button(t("У лобі  [L]", "To the lobby  [L]"), bx, y(1000.0), bw, bh) {
+        let lobby = tr!(
+            "У лобі  [{}]",
+            "To the lobby  [{}]",
+            crate::binds::key(crate::binds::Action::ResultsLobby)
+        );
+        if ui.button(&lobby, bx, y(1000.0), bw, bh) {
             act = Some(crate::hud::HudAction::Leave);
         }
         let keys = tr!(
