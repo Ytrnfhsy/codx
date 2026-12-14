@@ -147,8 +147,16 @@ Modes:
   peeking at the enemy), and the round goes on as long as anyone in your squad still fights,
   even if only bots. Leaving the game in the middle of a round counts as being knocked out (a
   box with your things, a place, a kill for whoever downed you).
-  At the end there is a **round summary**: place, kills, damage, the longest kill, time in the
-  game, and the player's overall stats on this server (matches, wins, kills, best place). The
+  Once you are out, the **round report** comes up. While your squad is still in, it says "You are
+  out — your squad plays on" and keeps updating while your squadmates fight; once the squad is
+  out, "#7 of 64"; the winners get a gold "WINNER!" screen of their own. In it: your kills,
+  knocks, assists (a hit within 10 s before somebody else's kill), damage, the longest kill, how
+  many times you picked squadmates up (and how many under fire: you or the one on the ground was
+  hit while you did), time in the game, metres on foot and driving; a row for each squadmate
+  (kills, knocks, assists, damage, pick-ups, still in or out); the round's **moments**, yours and
+  your squad's: a kill from 300+ m, a squad wiped out (the last of it standing), a pick-up under
+  fire, and at the end the match's last shot; yours are in yellow. At the bottom, the player's
+  overall stats on this server (matches, wins, kills, best place). The
   server keeps them in `br_stats.json` under the game installation's key, so somebody else's
   name does not give you somebody else's stats.
   Items are picked up from up to 2.3 m away: the one you look at (it is lit with a ring). Jeeps

@@ -51,6 +51,8 @@ impl Game {
             boxes: Vec::new(),
             red: None,
             next_red: time + RED_FIRST,
+            moments: Vec::new(),
+            last_kill: None,
         };
         self.br_next_phase(time);
         // everyone boards
@@ -193,6 +195,7 @@ impl Game {
         if !self.br.running || self.state != MatchState::Playing {
             return;
         }
+        self.br_count_ways(dt);
         let time = self.time;
         // the plane: passengers ride along; at the far edge everybody left is pushed out
         let plane = self.br.plane_pos(time);
@@ -302,6 +305,7 @@ impl Game {
         });
         self.br_spectators();
         if !humans_in {
+            self.br_last_shot();
             self.br.running = false;
             self.end_match_text(|| {
                 t(
@@ -348,6 +352,7 @@ impl Game {
             for id in winners {
                 self.br_set_place(id, 1);
             }
+            self.br_last_shot();
             self.br.running = false;
             let text = || match &winner {
                 Some(n) => tr!("{n} — переможці!", "{n} win!"),

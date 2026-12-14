@@ -82,21 +82,13 @@ impl Game {
             watching: me
                 .filter(|m| !m.alive && !m.spec_free)
                 .and_then(|m| m.spectating),
-            summary: me.filter(|m| m.br_place != 0).map(|m| {
-                let rec = self.br_stats.get(&m.stats_key());
-                toon_shared::protocol::BrSummary {
-                    place: m.br_place,
-                    of: self.br.entrants as u16,
-                    kills: m.kills,
-                    damage: m.br_dmg,
-                    longest: m.br_longest,
-                    survived: (m.br_out_at - self.br.plane_t0).max(0.0) as f32,
-                    matches: rec.matches,
-                    wins: rec.wins,
-                    total_kills: rec.kills,
-                    best: rec.best,
-                }
-            }),
+            // (out: our report, our place once our squad's is settled)
+            summary: me
+                .filter(|m| {
+                    m.br_place != 0
+                        || self.br.running && m.team.is_playing() && !m.alive && !m.in_plane
+                })
+                .map(|m| self.br_report(m)),
         })
     }
 }

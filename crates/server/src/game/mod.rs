@@ -67,6 +67,14 @@ pub struct MatchStats {
     /// Shots fired and hits when the match began (the totals run on across matches).
     pub fired_at_start: u32,
     pub hit_at_start: u32,
+    /// Battle royale: enemies knocked down, squadmates picked up (and of those, under
+    /// fire), metres on foot and in a car, and where we were last tick for that.
+    pub knocks: u16,
+    pub revives: u16,
+    pub revives_under_fire: u16,
+    pub walked: f32,
+    pub driven: f32,
+    pub last_pos: Option<Vec3>,
 }
 
 pub enum Dest {

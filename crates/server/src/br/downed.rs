@@ -60,7 +60,12 @@ impl Game {
             );
             let Some(v) = self.pm(id) else { continue };
             match reviver {
-                Some(_) => v.revive += dt / revive_time,
+                Some(_) => {
+                    if v.revive <= 0.0 {
+                        v.revive_since = now;
+                    }
+                    v.revive += dt / revive_time
+                }
                 None => {
                     v.revive = 0.0;
                     v.hp -= DOWNED_HP / bleed * dt;
@@ -68,6 +73,8 @@ impl Game {
             }
             let revive = v.revive;
             if revive >= 1.0 {
+                // (told before the stamp below hides when it was last hit)
+                let hit = v.last_damage;
                 v.downed = false;
                 v.downed_by = None;
                 v.revive = 0.0;
@@ -75,6 +82,7 @@ impl Game {
                 v.last_damage = now;
                 let name = v.name.clone();
                 if let Some(r) = reviver {
+                    self.br_revived(r, id, hit);
                     // (done: the key has to come up and go down again for the next)
                     if let Some(rp) = self.pm(r) {
                         rp.hold = None;

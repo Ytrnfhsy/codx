@@ -690,17 +690,93 @@ pub struct Board {
     pub mine: Option<(u16, f32)>,
 }
 
-/// How our battle royale round went, and our records on this server.
+/// One player's battle royale round in numbers.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct BrStats {
+    pub kills: u16,
+    /// Enemies knocked down.
+    pub knocks: u16,
+    /// Enemies hurt within 10 s of somebody else killing them.
+    pub assists: u16,
+    pub damage: f32,
+    /// Longest kill, metres.
+    pub longest: f32,
+    /// Squadmates picked up, and how many of them under fire.
+    pub revives: u16,
+    pub revives_under_fire: u16,
+    /// Seconds from the plane taking off to being out (or to now, still in).
+    pub survived: f32,
+    /// Metres on foot and in a car.
+    pub walked: f32,
+    pub driven: f32,
+}
+
+/// A squadmate's round.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct BrMate {
+    pub name: String,
+    pub bot: bool,
+    /// Still in the round.
+    pub alive: bool,
+    pub stats: BrStats,
+}
+
+/// What a battle royale round remembers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MomentKind {
+    /// The kill that ended the round.
+    LastShot,
+    /// A kill from 300 m or further.
+    LongKill,
+    /// A squadmate picked up while somebody was shooting at them.
+    ReviveUnderFire,
+    /// The last of a whole squad.
+    SquadWipe,
+}
+
+impl MomentKind {
+    pub fn title(self) -> &'static str {
+        use crate::lang::t;
+        match self {
+            MomentKind::LastShot => t("Останній постріл матчу", "The match's last shot"),
+            MomentKind::LongKill => t("Вбивство з 300+ м", "A kill from 300+ m"),
+            MomentKind::ReviveUnderFire => t(
+                "Підняв напарника під вогнем",
+                "Picked up a squadmate under fire",
+            ),
+            MomentKind::SquadWipe => t("Знищив загін", "Wiped out a squad"),
+        }
+    }
+}
+
+/// One moment of the round: who, whom, how far (metres) and with what.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct BrMoment {
+    pub kind: MomentKind,
+    pub who: String,
+    pub whom: String,
+    pub value: f32,
+    pub weapon: Option<WeaponId>,
+    /// Ours (it was us).
+    pub mine: bool,
+    /// `who` is a bot (the player may hide bots' moments for themselves).
+    pub bot: bool,
+}
+
+/// How our battle royale round went: our place, our numbers and our squad's, the round's
+/// moments, and our records on this server.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct BrSummary {
+    /// Our place (0: we are out, but our squad is still in the round).
     pub place: u16,
     pub of: u16,
-    pub kills: u16,
-    pub damage: f32,
-    /// Longest kill this round, metres.
-    pub longest: f32,
-    /// Seconds from the plane taking off to being out.
-    pub survived: f32,
+    pub me: BrStats,
+    /// The others in our squad.
+    pub squad: Vec<BrMate>,
+    /// Ours, our squad's, and the round's last shot.
+    pub moments: Vec<BrMoment>,
+    /// The round is over (not only for us).
+    pub over: bool,
     pub matches: u32,
     pub wins: u32,
     pub total_kills: u32,

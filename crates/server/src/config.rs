@@ -208,6 +208,13 @@ pub struct ServerConfig {
     /// Seconds between matches: the final kill's replay, then the best players and the
     /// match's best moments (5..90).
     pub postmatch_time: f32,
+    /// Bots in the match's statistics: "show", "hide", or "auto" (hidden once
+    /// `bot_stats_humans` people play). Hidden, they are left out of the tables and the
+    /// summaries at the end, their moments are not told, and the best player and the
+    /// awards go to people only. A player's own moments (bots they killed too) and their
+    /// place in a battle royale stay; the scoreboard during the match shows everybody.
+    pub bot_stats: String,
+    pub bot_stats_humans: usize,
     /// Fine tuning of movement and every weapon (see `tune` admin command).
     /// Missing fields fall back to factory defaults.
     pub tuning: serde_json::Value,
@@ -261,6 +268,8 @@ impl Default for ServerConfig {
             friendly_fire: false,
             auto_balance: true,
             postmatch_time: 20.0,
+            bot_stats: "auto".into(),
+            bot_stats_humans: 8,
             bots: 6,
             bot_skill: 0.4,
             spawn_protection: 3.0,

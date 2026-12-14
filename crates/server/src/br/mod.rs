@@ -7,6 +7,7 @@ mod bot_goal;
 mod downed;
 mod inventory;
 mod loot;
+mod moments;
 mod plane;
 mod round;
 mod snap;
@@ -105,8 +106,25 @@ pub struct Loot {
     pub pos: Vec3,
 }
 
+/// A moment of the round: what, whose (id, squad, name), whom, how far, with what.
+#[derive(Clone, Debug)]
+pub struct Moment {
+    pub kind: toon_shared::protocol::MomentKind,
+    pub who: u8,
+    pub squad: u8,
+    pub name: String,
+    pub bot: bool,
+    pub whom: String,
+    pub value: f32,
+    pub weapon: Option<WeaponId>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct BrState {
+    /// The round's moments so far.
+    pub moments: Vec<Moment>,
+    /// The latest kill (the round's last shot once it is over).
+    pub last_kill: Option<Moment>,
     /// A round is under way (the plane took off).
     pub running: bool,
     pub plane_from: Vec3,
