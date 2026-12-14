@@ -191,9 +191,134 @@ impl Heightmap {
     }
 
     /// Where a ray from `o` along `d` (unit) first meets the ground, within `max`:
-    /// distance and normal. It steps in proportion to its height above the ground (big
-    /// steps high up, small ones near the surface) and then bisects to the crossing.
+    /// distance and normal. It goes from cell to cell of the grid along the ray, passes over
+    /// every cell it is above all four corners of, and meets the others' two triangles
+    /// exactly (split as `height` splits them). A ray that leaves the grid is stepped
+    /// along instead (`raycast_stepped`).
     pub fn raycast(&self, o: Vec3, d: Vec3, max: f32) -> Option<(f32, Vec3)> {
+        if o.y < self.height(o.x, o.z) {
+            return Some((0.0, self.normal(o.x, o.z)));
+        }
+        let e = o + d * max;
+        let (lo, hi) = self.bounds();
+        let inside = |p: Vec3| p.x >= lo.x && p.x <= hi.x && p.z >= lo.y && p.z <= hi.y;
+        if !inside(o) || !inside(e) || !max.is_finite() {
+            return self.raycast_stepped(o, d, max);
+        }
+        // the grid's cells along the ray (a 2D walk over x and z)
+        let gx = (o.x - self.origin.x) / self.cell;
+        let gz = (o.z - self.origin.y) / self.cell;
+        let last_i = self.w as i64 - 2;
+        let last_j = self.h as i64 - 2;
+        let mut i = (gx.floor() as i64).clamp(0, last_i);
+        let mut j = (gz.floor() as i64).clamp(0, last_j);
+        let (dx, dz) = (d.x / self.cell, d.z / self.cell);
+        let (step_i, step_j) = (if dx > 0.0 { 1 } else { -1 }, if dz > 0.0 { 1 } else { -1 });
+        let next = |g: f32, c: i64, dg: f32| -> (f32, f32) {
+            if dg.abs() < 1e-12 {
+                (f32::INFINITY, f32::INFINITY)
+            } else {
+                let edge = if dg > 0.0 { (c + 1) as f32 } else { c as f32 };
+                ((edge - g) / dg, 1.0 / dg.abs())
+            }
+        };
+        let (mut t_i, dt_i) = next(gx, i, dx);
+        let (mut t_j, dt_j) = next(gz, j, dz);
+        let mut t0 = 0.0f32;
+        loop {
+            let t1 = t_i.min(t_j).min(max);
+            let (h00, h10) = (self.at(i, j), self.at(i + 1, j));
+            let (h01, h11) = (self.at(i, j + 1), self.at(i + 1, j + 1));
+            let top = h00.max(h10).max(h01).max(h11);
+            let low = (o.y + d.y * t0).min(o.y + d.y * t1);
+            if low <= top {
+                if let Some(t) = self.cell_hit(o, d, i, j, [h00, h10, h01, h11], t0, t1) {
+                    let p = o + d * t;
+                    return Some((t, self.normal(p.x, p.z)));
+                }
+            }
+            if t1 >= max {
+                return None;
+            }
+            if t_i < t_j {
+                i += step_i;
+                t_i += dt_i;
+            } else {
+                j += step_j;
+                t_j += dt_j;
+            }
+            if i < 0 || j < 0 || i > last_i || j > last_j {
+                return None;
+            }
+            t0 = t1;
+        }
+    }
+
+    /// Where the ray meets cell (i, j)'s ground between `t0` and `t1`, if it does: its two
+    /// triangles (corner heights 00, 10, 01, 11), the nearer hit.
+    #[allow(clippy::too_many_arguments)]
+    fn cell_hit(
+        &self,
+        o: Vec3,
+        d: Vec3,
+        i: i64,
+        j: i64,
+        h: [f32; 4],
+        t0: f32,
+        t1: f32,
+    ) -> Option<f32> {
+        let [h00, h10, h01, h11] = h;
+        let x0 = self.origin.x + i as f32 * self.cell;
+        let z0 = self.origin.y + j as f32 * self.cell;
+        let c = self.cell;
+        let p00 = vec3(x0, h00, z0);
+        let p10 = vec3(x0 + c, h10, z0);
+        let p01 = vec3(x0, h01, z0 + c);
+        let p11 = vec3(x0 + c, h11, z0 + c);
+        // (a little slack at the cell's and the triangles' edges: a ray along one is not lost)
+        let eps_t = 1e-4 * (1.0 + t1);
+        let eps_uv = 1e-4;
+        let tri = |a: Vec3, b: Vec3, cc: Vec3, inside: &dyn Fn(f32, f32) -> bool| -> Option<f32> {
+            let n = (b - a).cross(cc - a);
+            let den = n.dot(d);
+            if den.abs() < 1e-12 {
+                return None;
+            }
+            let t = n.dot(a - o) / den;
+            if t < t0 - eps_t || t > t1 + eps_t {
+                return None;
+            }
+            let p = o + d * t;
+            let (u, v) = ((p.x - x0) / c, (p.z - z0) / c);
+            inside(u, v).then_some(t.max(0.0))
+        };
+        let in_cell =
+            |u: f32, v: f32| u >= -eps_uv && v >= -eps_uv && u <= 1.0 + eps_uv && v <= 1.0 + eps_uv;
+        let (a, b) = if self.flipped(i, j, 1) {
+            (
+                tri(p00, p10, p01, &|u, v| {
+                    in_cell(u, v) && u + v <= 1.0 + eps_uv
+                }),
+                tri(p10, p11, p01, &|u, v| {
+                    in_cell(u, v) && u + v >= 1.0 - eps_uv
+                }),
+            )
+        } else {
+            (
+                tri(p00, p10, p11, &|u, v| in_cell(u, v) && u >= v - eps_uv),
+                tri(p00, p11, p01, &|u, v| in_cell(u, v) && u <= v + eps_uv),
+            )
+        };
+        match (a, b) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// `raycast` by stepping along the ray, in proportion to its height above the ground
+    /// (big steps high up, small ones near the surface), and bisecting to the crossing:
+    /// for rays that leave the grid (where the ground is as at its edge).
+    pub fn raycast_stepped(&self, o: Vec3, d: Vec3, max: f32) -> Option<(f32, Vec3)> {
         let above = |t: f32| {
             let p = o + d * t;
             p.y - self.height(p.x, p.z)
@@ -325,6 +450,65 @@ mod tests {
             flips += m.flipped(i, j, 1) as usize;
         }
         assert!(flips > 400 && flips < 3600, "{flips}");
+    }
+
+    /// The ray from cell to cell meets the ground where a fine walk along it does (5 mm
+    /// steps), on bumpy ground split either way; it agrees with the stepped ray wherever
+    /// that one is sure (a crossing deeper than a few centimetres).
+    #[test]
+    fn the_ray_meets_the_ground_where_it_is() {
+        for short in [false, true] {
+            let mut m = hills();
+            m.short_split = short;
+            for j in 0..m.h {
+                for i in 0..m.w {
+                    let p = m.point(i, j);
+                    m.set(i, j, p.y + 5.0 * noise(9, p.x / 4.0, p.z / 4.0));
+                }
+            }
+            let mut rng = crate::rng::Rng::new(3);
+            let (mut wrong, mut n) = (0, 0);
+            while n < 600 {
+                let a = vec3(rng.range(-45.0, 45.0), 0.0, rng.range(-45.0, 45.0));
+                let b = vec3(rng.range(-45.0, 45.0), 0.0, rng.range(-45.0, 45.0));
+                let a = a + Vec3::Y * (m.height(a.x, a.z) + rng.range(0.2, 6.0));
+                let b = b + Vec3::Y * (m.height(b.x, b.z) + rng.range(-1.0, 6.0));
+                let len = (b - a).length();
+                if len < 1.0 {
+                    continue;
+                }
+                n += 1;
+                let d = (b - a) / len;
+                let fine = {
+                    let mut s = 0.0;
+                    loop {
+                        if s >= len {
+                            break None;
+                        }
+                        let p = a + d * s;
+                        if p.y < m.height(p.x, p.z) {
+                            break Some(s);
+                        }
+                        s += 0.005;
+                    }
+                };
+                let got = m.raycast(a, d, len).map(|h| h.0);
+                match (fine, got) {
+                    (Some(f), Some(g)) => assert!((f - g).abs() < 0.02, "{f} vs {g}"),
+                    (None, None) => {}
+                    _ => wrong += 1,
+                }
+                // (and the stepped ray, where the crossing is no graze)
+                if let (Some(f), Some(_)) = (fine, got) {
+                    let p = a + d * (f + 0.5).min(len);
+                    if m.height(p.x, p.z) - p.y > 0.05 {
+                        assert!(m.raycast_stepped(a, d, len).is_some());
+                    }
+                }
+            }
+            // (a graze within a few millimetres either way may go either way)
+            assert!(wrong <= 3, "{wrong} of {n} wrong (short split {short})");
+        }
     }
 
     fn hills() -> Heightmap {
