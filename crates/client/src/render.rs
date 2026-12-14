@@ -1623,7 +1623,8 @@ pub fn draw_model_gallery(mats: &Materials) {
         use toon_shared::protocol::LootKind;
         let mut kinds: Vec<LootKind> = AmmoType::ALL.iter().map(|a| LootKind::Ammo(*a)).collect();
         kinds.push(LootKind::Medkit);
-        kinds.push(LootKind::Grenades);
+        kinds.push(LootKind::Frag);
+        kinds.push(LootKind::Smoke);
         kinds.extend((1..=4).map(LootKind::Sight));
         for lv in 1..=3 {
             kinds.push(LootKind::Armor(lv));

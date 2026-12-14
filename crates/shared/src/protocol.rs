@@ -318,6 +318,8 @@ pub enum Item {
     Drinks,
     Molotovs,
     Flashes,
+    Frags,
+    Smokes,
     /// The gun in this hand slot.
     Weapon(u8),
 }
@@ -564,8 +566,10 @@ pub enum LootKind {
     Helmet(u8),
     /// A backpack of a level 1..3.
     Backpack(u8),
-    /// Two grenades and a smoke.
-    Grenades,
+    /// `amount` frag grenades.
+    Frag,
+    /// `amount` smoke grenades.
+    Smoke,
     /// A sight for a gun (level 1..4: red dot, 2×, 4×, 8×).
     Sight(u8),
     /// Another attachment (`inventory::MOD_*`).
@@ -587,7 +591,8 @@ impl LootKind {
             LootKind::Armor(l) => format!("{} {}", t("Бронежилет", "Vest"), level_name(l)),
             LootKind::Helmet(l) => format!("{} {}", t("Шолом", "Helmet"), level_name(l)),
             LootKind::Backpack(l) => format!("{} {}", t("Рюкзак", "Backpack"), level_name(l)),
-            LootKind::Grenades => t("Гранати", "Grenades").into(),
+            LootKind::Frag => t("Осколкова граната", "Frag grenade").into(),
+            LootKind::Smoke => t("Димова граната", "Smoke grenade").into(),
             LootKind::Sight(l) => crate::inventory::sight_name(l).into(),
             LootKind::Mod(k) => crate::inventory::mod_name(k).into(),
             LootKind::Bandages => t("Бинти", "Bandages").into(),

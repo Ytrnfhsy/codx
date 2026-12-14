@@ -42,7 +42,7 @@ impl GameClient {
             0,
             Icon::Medkit,
             0,
-            &format!("{}/{}", inv.medkits, inv.medkit_cap()),
+            &format!("{}", inv.medkits),
             0.0,
             Color::new(1.0, 0.4, 0.4, 1.0),
         );
@@ -75,7 +75,16 @@ impl GameClient {
             },
             blue,
         );
-        tile(3, Icon::Backpack, inv.backpack, "", 0.0, ACCENT);
+        // the backpack's bar: how full (red when over: a vest gone)
+        let (load, cap) = self.br_load();
+        tile(
+            3,
+            Icon::Backpack,
+            inv.backpack,
+            "",
+            (load / cap.max(1.0)).max(0.01),
+            if load > cap + 0.01 { BAD } else { ACCENT },
+        );
         {
             use toon_shared::inventory::sight_short;
             let l = self.sight();
@@ -215,6 +224,36 @@ impl GameClient {
             14,
             MUTED,
         );
+        // what is carried, of what may be
+        {
+            let (load, cap) = self.br_load();
+            let over = load > cap + 0.01;
+            let (bx, by, bw) = (x + 24.0, y + ph - 22.0, pw - 48.0);
+            draw_rectangle(bx, by, bw, 8.0, Color::new(0.0, 0.0, 0.0, 0.4));
+            draw_rectangle(
+                bx,
+                by,
+                bw * (load / cap.max(1.0)).min(1.0),
+                8.0,
+                if over { BAD } else { ACCENT },
+            );
+            let txt = if over {
+                tr!(
+                    "Вага {load:.0} / {cap:.0} — перевантаження: нічого не підняти",
+                    "Load {load:.0} / {cap:.0} — overloaded: you can pick nothing up"
+                )
+            } else {
+                tr!("Вага {load:.0} / {cap:.0}", "Load {load:.0} / {cap:.0}")
+            };
+            let tw = ui.width(&txt, 14, false);
+            ui.text(
+                &txt,
+                bx + bw - tw,
+                by - 6.0,
+                14,
+                if over { BAD } else { MUTED },
+            );
+        }
         let mut act: Option<ItemAction> = None;
         let small = |ui: &mut Ui, label: &str, bx: f32, by: f32, bw: f32| -> bool {
             ui.button2(label, bx, by, bw, 28.0)
@@ -313,13 +352,12 @@ impl GameClient {
         ly += 16.0;
         ui.bold(
             &format!(
-                "{} ({}/{})",
+                "{} ({})",
                 t(
                     "Приціли й обвіси в рюкзаку",
                     "Sights and mods in the backpack"
                 ),
-                inv.spare_count(),
-                inv.sight_cap()
+                inv.spare_count()
             ),
             lx,
             ly,
@@ -460,12 +498,7 @@ impl GameClient {
         }
         row(
             ui,
-            &format!(
-                "{}: {}/{}",
-                t("Аптечки", "Medkits"),
-                inv.medkits,
-                inv.medkit_cap()
-            ),
+            &format!("{}: {}", t("Аптечки", "Medkits"), inv.medkits),
             inv.medkits > 0,
             ry,
         );
@@ -481,6 +514,16 @@ impl GameClient {
                 Item::Molotovs,
             ),
             (t("Світлошумові", "Flashbangs"), inv.flashes, Item::Flashes),
+            (
+                t("Осколкові гранати", "Frag grenades"),
+                self.grenades,
+                Item::Frags,
+            ),
+            (
+                t("Димові гранати", "Smoke grenades"),
+                self.smokes,
+                Item::Smokes,
+            ),
         ] {
             if n == 0 {
                 continue;
@@ -501,12 +544,7 @@ impl GameClient {
                 continue;
             }
             shown = true;
-            row(
-                ui,
-                &format!("{}: {n}/{}", a.name(), inv.ammo_cap(a)),
-                true,
-                ry,
-            );
+            row(ui, &format!("{}: {n}", a.name()), true, ry);
             if small(ui, t("Усе", "All"), rx + cw - 66.0, ry + 3.0, 58.0) {
                 act = Some(ItemAction::Drop(Item::Ammo(a), n));
             }

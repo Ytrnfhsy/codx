@@ -121,18 +121,30 @@ Modes:
   (pistol, SMG, rifle, buckshot, sniper, machine gun; you can carry it without the gun),
   medkits (they stack, `H` to use, 3 s, +60 HP; a shot or a hit interrupts), vests and helmets
   in three levels (they take 30/40/55 % and 30/45/60 % of the damage until worn out) and
-  backpacks in three levels (×1.5/×2/×2.5 room for ammo, more medkits and grenades), sights (a
+  backpacks in three levels, sights (a
   red dot, 2×, variable 2–4× and 3–8×: the mouse wheel turns the magnification while aiming).
   They go on the gun in your hand, or on the other one if they do not fit this one: a pistol
   takes only a red dot, a shotgun a red dot or 2×, an SMG and a machine gun up to 2–4×, an
   assault rifle any, an RPG a red dot or 2×; sniper and marksman rifles and the crossbow have their own optic and take none, nor does the bow; what fits is shown in the inventory next to
   the gun's name. When you swap a gun, the sight moves to the new one if it fits. Bottom left
   is a panel with the number of medkits, the gear levels, the sight and the ammo. A sight that
-  fits no gun in your hands (or is no better) goes into the backpack (2 + the backpack's level
-  places) and goes on a gun it fits by itself when you pick one up. **`I` is the inventory**:
+  fits no gun in your hands (or is no better) goes into the backpack (if it weighs no more than the room left) and goes on a gun it fits by itself when you pick one up. **`I` is the inventory**:
   guns with their sights, spare sights (put on gun 1 / 2, take off, drop), vest, helmet,
   backpack, medkits and ammo; anything can be dropped in front of you (ammo a box at a time or
-  all; with the backpack goes what does not fit without it; any gun, even the last). A player
+  all; medkits, bandages, grenades one at a time; any gun, even the last).
+  **Load.** Everything you carry weighs: with no backpack you carry 50, with a backpack I/II/III
+  150/200/250, and 50 more while you wear a vest. Rounds weigh (each: pistol 0.35, SMG 0.4,
+  rifle and machine gun 0.5, sniper 1, buckshot 1.2, arrow or bolt 1.5, rocket 15), a medkit 10,
+  a bandage 2, an energy drink 4, grenades (frag 10, molotov 10, smoke 8, flashbang 6) and spare
+  sights (2/3/4/5 from the red dot to the 3–8×) and attachments in the backpack (suppressor 3,
+  compensator 2, magazine 3, grip 2); guns in hand, what is on them and what you wear weigh
+  nothing. Rounds come as many as fit (the rest stays on the ground), everything else only
+  whole. Above the panel at the bottom a bar shows how full the backpack is, the inventory says
+  "Load 123 / 200". When a vest wears out and you carry more than you now may, nothing falls
+  out, but you cannot pick anything up until you drop some. The backpack does not come off
+  while what you carry would not fit without it (drop something first). Bots carry by the same
+  rules and drop rounds for guns they do not have by themselves. The numbers are in `tune br`
+  (to change: `tune br.medkit 12`, `tune br.capacity.0 60`). A player
   who is out leaves a **box** with everything they had (guns, ammo, gear, sights and
   attachments): `F` to search it, a click takes an item by the usual rules (what does not fit
   or is no better stays; a gun goes into an empty slot or is swapped for the one in your hand,
@@ -628,7 +640,7 @@ says who pinged what. A map marker (`M`) is a different thing: a yellow pin.
   then the arms start to shake. `R` lets the string down without a shot. A weak draw is a slower arrow that drops sooner and hits softer (down to 30 % of
   the damage). The server never allows more draw than the time since the last shot gave.
 * Battle royale ammo: assault and marksman rifles take rifle rounds, machine guns MG rounds, the
-  RPG rockets (at most 3 in the backpack), the crossbow and the bow "arrows and bolts".
+  RPG rockets (15 each: with no backpack only three), the crossbow and the bow "arrows and bolts".
 
 **Ballistics.** Bullets are not instant: every gun has its own muzzle velocity and range
 (pistols 260–470 m/s and 120–180 m, SMGs 400–735 m/s and up to 350 m, shotguns 400 m/s and

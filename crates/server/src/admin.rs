@@ -385,8 +385,8 @@ fn testing(g: &mut Game, caller: Option<u8>, line: &str) -> Option<String> {
             };
             if br {
                 p.empty &= !(1 << slot);
-                p.inv
-                    .add_ammo(toon_shared::inventory::AmmoType::of(w), mag * 4);
+                // (an admin's: whatever it weighs)
+                p.inv.ammo[toon_shared::inventory::AmmoType::of(w).index()] += mag * 4;
                 p.br_refresh_reserve();
             }
             format!("{} у руках", w.def().name())
@@ -1200,10 +1200,84 @@ const BOT_SPREAD: &[FieldInfo] = &[(
     0.3,
 )];
 
+/// `tune br` (show), `tune br.<what> <n>` or `tune br.<list>.<place> <n>`.
+fn tune_br(g: &mut Game, path: &str, value: Option<&str>) -> String {
+    let mut t = g.tuning.clone();
+    let b = &mut t.br;
+    let parts: Vec<&str> = path.split('.').skip(1).collect();
+    let Some(value) = value else {
+        let list = |v: &[f32]| {
+            v.iter()
+                .map(|x| fmt_num(*x))
+                .collect::<Vec<_>>()
+                .join(" / ")
+        };
+        return format!(
+            "Вага в королівській битві (tune br.<ключ> <n>, tune br.<список>.<місце> <n>):\n\
+             capacity (без рюкзака, I, II, III): {}\n\
+             vest_bonus (з бронежилетом): {}\n\
+             ammo (за патрон: пістолет, ПП, гвинтівка, дріб, снайпер, кулемет, ракета, болт): {}\n\
+             medkit {}, bandage {}, drink {}, frag {}, molotov {}, smoke {}, flash {}\n\
+             sights (коліматор, 2×, 2–4×, 3–8×): {}\n\
+             mods (глушник, компенсатор, магазин, рукоять): {}",
+            list(&b.capacity),
+            fmt_num(b.vest_bonus),
+            list(&b.ammo),
+            fmt_num(b.medkit),
+            fmt_num(b.bandage),
+            fmt_num(b.drink),
+            fmt_num(b.frag),
+            fmt_num(b.molotov),
+            fmt_num(b.smoke),
+            fmt_num(b.flash),
+            list(&b.sights),
+            list(&b.mods),
+        );
+    };
+    let Ok(v) = value.replace(',', ".").parse::<f32>() else {
+        return format!("Очікується число: «{value}»");
+    };
+    let slot: Option<&mut f32> = match parts.as_slice() {
+        ["vest_bonus"] => Some(&mut b.vest_bonus),
+        ["medkit"] => Some(&mut b.medkit),
+        ["bandage"] => Some(&mut b.bandage),
+        ["drink"] => Some(&mut b.drink),
+        ["frag"] => Some(&mut b.frag),
+        ["molotov"] => Some(&mut b.molotov),
+        ["smoke"] => Some(&mut b.smoke),
+        ["flash"] => Some(&mut b.flash),
+        [list, i] => {
+            let i: usize = i.parse().unwrap_or(usize::MAX);
+            match *list {
+                "capacity" => b.capacity.get_mut(i),
+                "ammo" => b.ammo.get_mut(i),
+                "sights" => b.sights.get_mut(i),
+                "mods" => b.mods.get_mut(i),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    let Some(slot) = slot else {
+        return format!("Невірний шлях «{path}». Список: tune br");
+    };
+    *slot = v;
+    t.finalize();
+    g.set_tuning(t);
+    let msg = format!("{path} = {}", fmt_num(v));
+    g.logf(format!("Тюнінг: {msg}"));
+    msg
+}
+
+fn fmt_num(x: f32) -> String {
+    let s = format!("{x:.2}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
 pub fn tune(g: &mut Game, rest: &str) -> String {
     let mut args = rest.split_whitespace();
     let Some(first) = args.next() else {
-        return "Тонке налаштування:\n  tune movement — параметри руху\n  tune grenade — гранати (дальність кидка тощо)\n  tune streaks — кілстріки (пороги вбивств, урон, тривалість…)\n  tune bots — боти за складністю (реакція, цілення…)\n  tune weapons — список зброї\n  tune <зброя> — параметри зброї (напр. tune negev)\n  tune <шлях> <значення> — tune movement.sprint_speed 8, tune negev.weight 10\n  tune reset [movement|grenade|streaks|<зброя>|all]".into();
+        return "Тонке налаштування:\n  tune movement — параметри руху\n  tune grenade — гранати (дальність кидка тощо)\n  tune streaks — кілстріки (пороги вбивств, урон, тривалість…)\n  tune bots — боти за складністю (реакція, цілення…)\n  tune br — вага й місткість у королівській битві\n  tune weapons — список зброї\n  tune <зброя> — параметри зброї (напр. tune negev)\n  tune <шлях> <значення> — tune movement.sprint_speed 8, tune negev.weight 10\n  tune reset [movement|grenade|streaks|<зброя>|all]".into();
     };
     let json = serde_json::to_value(&g.tuning).unwrap_or_default();
     let first_l = first.to_lowercase();
@@ -1217,6 +1291,7 @@ pub fn tune(g: &mut Game, rest: &str) -> String {
             "grenade" | "grenades" => t.grenade = def.grenade,
             "streaks" | "streak" | "killstreaks" => t.streaks = def.streaks,
             "bots" => t.bots = def.bots,
+            "br" => t.br = def.br,
             w => match WeaponId::from_key(w) {
                 Some(id) => {
                     t.weapons.insert(id.key().into(), def.weapon(id).clone());
@@ -1226,6 +1301,11 @@ pub fn tune(g: &mut Game, rest: &str) -> String {
         }
         g.set_tuning(t);
         return format!("Скинуто до заводських: {what}");
+    }
+    // the battle royale's load: numbers, and lists by place (br.capacity.0 is without a
+    // backpack)
+    if first_l == "br" || first_l.starts_with("br.") {
+        return tune_br(g, &first_l, args.next());
     }
     let Some(value) = args.next() else {
         // show

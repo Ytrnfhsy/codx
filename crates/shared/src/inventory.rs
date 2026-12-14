@@ -3,6 +3,7 @@
 //! backpack that decides how much of it all fits.
 
 use crate::lang::t;
+use crate::tuning::BrTuning;
 use crate::weapons::{WeaponClass, WeaponId};
 use serde::{Deserialize, Serialize};
 
@@ -346,36 +347,44 @@ pub struct Inventory {
 }
 
 impl Inventory {
-    fn bag(&self) -> f32 {
-        [1.0, 1.5, 2.0, 2.5][self.backpack.min(MAX_LEVEL) as usize]
+    /// What may be carried: the backpack's room, and more while a vest is worn.
+    pub fn capacity(&self, w: &BrTuning) -> f32 {
+        w.capacity[self.backpack.min(MAX_LEVEL) as usize]
+            + if self.armor > 0 { w.vest_bonus } else { 0.0 }
     }
-    pub fn ammo_cap(&self, t: AmmoType) -> u16 {
-        (t.base_cap() as f32 * self.bag()) as u16
+    /// What is carried: rounds, supplies, throwables and the spare sights and attachments
+    /// (`frags` and `smokes`: the grenades, kept with the player). Guns, what is on them
+    /// and what is worn weigh nothing.
+    pub fn load(&self, w: &BrTuning, frags: u8, smokes: u8) -> f32 {
+        let ammo: f32 = AmmoType::ALL
+            .iter()
+            .map(|t| self.ammo(*t) as f32 * w.ammo[t.index()])
+            .sum();
+        let spares: f32 = (0..4)
+            .map(|k| {
+                self.spare_sights[k] as f32 * w.sights[k] + self.spare_mods[k] as f32 * w.mods[k]
+            })
+            .sum();
+        ammo + spares
+            + self.medkits as f32 * w.medkit
+            + self.bandages as f32 * w.bandage
+            + self.drinks as f32 * w.drink
+            + self.molotovs as f32 * w.molotov
+            + self.flashes as f32 * w.flash
+            + frags as f32 * w.frag
+            + smokes as f32 * w.smoke
     }
-    pub fn bandage_cap(&self) -> u8 {
-        5 + self.backpack * 3
+    /// Room left (none when over: a vest that broke may leave a player carrying more).
+    pub fn room(&self, w: &BrTuning, frags: u8, smokes: u8) -> f32 {
+        (self.capacity(w) - self.load(w, frags, smokes)).max(0.0)
     }
-    pub fn drink_cap(&self) -> u8 {
-        2 + self.backpack
-    }
-    /// Molotovs and flashbangs, each.
-    pub fn throwable_cap(&self) -> u8 {
-        1 + self.backpack
-    }
-    pub fn medkit_cap(&self) -> u8 {
-        2 + self.backpack * 2
-    }
-    /// How many spare sights the backpack holds.
-    pub fn sight_cap(&self) -> u8 {
-        2 + self.backpack
-    }
-    /// Spare sights and attachments (they share the room).
+    /// Spare sights and attachments.
     pub fn spare_count(&self) -> u8 {
         self.spare_sights.iter().sum::<u8>() + self.spare_mods.iter().sum::<u8>()
     }
-    /// Puts an attachment in the backpack; false when there is no room.
+    /// Puts an attachment in the backpack (its weight checked by the caller: `fits`).
     pub fn stash_mod(&mut self, kind: u8) -> bool {
-        if !MODS.contains(&kind) || self.spare_count() >= self.sight_cap() {
+        if !MODS.contains(&kind) {
             return false;
         }
         self.spare_mods[kind as usize - 1] += 1;
@@ -385,9 +394,9 @@ impl Inventory {
     pub fn has_mod(&self, slot: usize, kind: u8) -> bool {
         self.mods[slot & 1][mod_place(kind)] == kind
     }
-    /// Puts a sight in the backpack; false when there is no room.
+    /// Puts a sight in the backpack (its weight checked by the caller: `fits`).
     pub fn stash_sight(&mut self, level: u8) -> bool {
-        if level == 0 || level > MAX_SIGHT || self.spare_count() >= self.sight_cap() {
+        if level == 0 || level > MAX_SIGHT {
             return false;
         }
         self.spare_sights[level as usize - 1] += 1;
@@ -404,19 +413,21 @@ impl Inventory {
         }
         0
     }
-    pub fn grenade_cap(&self) -> u8 {
-        2 + self.backpack
-    }
     pub fn ammo(&self, t: AmmoType) -> u16 {
         self.ammo[t.index()]
     }
-    /// Adds up to `n` rounds; returns how many fitted.
-    pub fn add_ammo(&mut self, t: AmmoType, n: u16) -> u16 {
-        let room = self.ammo_cap(t).saturating_sub(self.ammo[t.index()]);
-        let take = room.min(n);
-        self.ammo[t.index()] += take;
-        take
+}
+
+/// How many of a thing weighing `each` fit in `room`.
+pub fn fits(room: f32, each: f32) -> u16 {
+    if each <= 0.0 {
+        return u16::MAX;
     }
+    // (a hair over for the sums' rounding)
+    ((room + 1e-3) / each).floor().clamp(0.0, u16::MAX as f32) as u16
+}
+
+impl Inventory {
     /// Damage after the vest or the helmet took its share (and wore down).
     pub fn soak(&mut self, amount: f32, head: bool) -> f32 {
         let absorb = if head {
@@ -494,14 +505,61 @@ mod tests {
     }
 
     #[test]
-    fn the_backpack_decides_what_fits() {
+    fn the_load_is_what_is_carried_and_the_backpack_and_vest_its_room() {
+        let w = BrTuning::default();
         let mut inv = Inventory::default();
-        assert_eq!(inv.add_ammo(AmmoType::Sniper, 100), 25);
-        inv.backpack = 3;
-        assert_eq!(inv.add_ammo(AmmoType::Sniper, 100), 37);
-        assert_eq!(inv.medkit_cap(), 8);
+        assert_eq!(inv.capacity(&w), 50.0);
+        inv.backpack = 2;
+        assert_eq!(inv.capacity(&w), 200.0);
+        inv.armor = 1;
+        assert_eq!(inv.capacity(&w), 250.0, "a vest worn: 50 more");
+        // 60 rifle rounds, two medkits, a spare 4× sight, a grip, 2 frags and a smoke
+        inv.ammo[AmmoType::Rifle.index()] = 60;
+        inv.medkits = 2;
+        inv.spare_sights[2] = 1;
+        inv.spare_mods[MOD_GRIP as usize - 1] = 1;
+        let load = 60.0 * 0.5 + 2.0 * 10.0 + 4.0 + 2.0 + 2.0 * 10.0 + 8.0;
+        assert!((inv.load(&w, 2, 1) - load).abs() < 1e-3);
+        assert!((inv.room(&w, 2, 1) - (250.0 - load)).abs() < 1e-3);
+        // a vest gone: over, and the room is none
+        inv.armor = 0;
+        inv.ammo[AmmoType::Rocket.index()] = 10;
+        assert!(inv.load(&w, 2, 1) > inv.capacity(&w) && inv.room(&w, 2, 1) == 0.0);
+        // what fits: whole ones only
+        assert_eq!(fits(25.0, 10.0), 2);
+        assert_eq!(fits(30.0, 10.0), 3, "exactly full fits");
+        assert_eq!(fits(4.9, 0.5), 9);
+        assert_eq!(fits(0.0, 15.0), 0);
         assert_eq!(AmmoType::of(WeaponId::Awm), AmmoType::Sniper);
         assert!(AmmoType::Rifle.guns().contains(&"UAR-15"));
+    }
+
+    #[test]
+    fn the_agreed_weights() {
+        let w = BrTuning::default();
+        assert_eq!(w.capacity, [50.0, 150.0, 200.0, 250.0]);
+        assert_eq!(w.vest_bonus, 50.0);
+        let ammo = |t: AmmoType| w.ammo[t.index()];
+        assert_eq!(
+            [
+                ammo(AmmoType::Pistol),
+                ammo(AmmoType::Smg),
+                ammo(AmmoType::Rifle),
+                ammo(AmmoType::Lmg),
+                ammo(AmmoType::Sniper),
+                ammo(AmmoType::Shotgun),
+                ammo(AmmoType::Bolt),
+                ammo(AmmoType::Rocket)
+            ],
+            [0.35, 0.4, 0.5, 0.5, 1.0, 1.2, 1.5, 15.0]
+        );
+        assert_eq!((w.medkit, w.bandage, w.drink), (10.0, 2.0, 4.0));
+        assert_eq!(
+            (w.frag, w.molotov, w.smoke, w.flash),
+            (10.0, 10.0, 8.0, 6.0)
+        );
+        assert_eq!(w.sights, [2.0, 3.0, 4.0, 5.0]);
+        assert_eq!(w.mods, [3.0, 2.0, 3.0, 2.0]);
     }
 
     #[test]
@@ -513,7 +571,7 @@ mod tests {
         assert!(mod_fits(MOD_GRIP, WeaponId::Uar15) && !mod_fits(MOD_GRIP, WeaponId::Awm));
         assert_eq!(mag_size(30, true), 45);
         let mut inv = Inventory::default();
-        assert!(inv.stash_sight(2) && inv.stash_mod(MOD_GRIP) && !inv.stash_mod(MOD_EXTMAG));
+        assert!(inv.stash_sight(2) && inv.stash_mod(MOD_GRIP) && !inv.stash_mod(9));
         assert_eq!(mod_place(MOD_COMPENSATOR), mod_place(MOD_SUPPRESSOR));
     }
 
@@ -546,7 +604,7 @@ mod tests {
         assert_eq!(sight_zoom_range(4), (3.0, 8.0));
         // spares: as many as the backpack holds, the best fitting one comes out first
         let mut inv = Inventory::default();
-        assert!(inv.stash_sight(4) && inv.stash_sight(1) && !inv.stash_sight(2));
+        assert!(inv.stash_sight(4) && inv.stash_sight(1) && !inv.stash_sight(5));
         assert_eq!(inv.take_best_sight(WeaponId::Fort17), 1);
         assert_eq!(inv.take_best_sight(WeaponId::Fort17), 0);
         assert_eq!(inv.take_best_sight(WeaponId::Uar15), 4);

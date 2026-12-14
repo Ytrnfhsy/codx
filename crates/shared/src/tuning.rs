@@ -501,6 +501,76 @@ impl WeaponStats {
     }
 }
 
+/// The battle royale's load: how much a player carries, and what each thing weighs (in
+/// the same units: a round of rifle ammo 0.5, a medkit 10).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BrTuning {
+    /// With no backpack, and with one of level 1, 2, 3.
+    pub capacity: [f32; 4],
+    /// More while a vest is worn.
+    pub vest_bonus: f32,
+    /// A round of each kind of ammunition (`AmmoType` order: pistol, SMG, rifle, shotgun,
+    /// sniper, machine gun, rocket, bolt).
+    pub ammo: [f32; 8],
+    pub medkit: f32,
+    pub bandage: f32,
+    pub drink: f32,
+    pub frag: f32,
+    pub molotov: f32,
+    pub smoke: f32,
+    pub flash: f32,
+    /// A spare sight of level 1..4 (red dot, 2×, 4×, 8×), and a spare attachment by kind
+    /// (suppressor, compensator, extended magazine, grip). On a gun they weigh nothing.
+    pub sights: [f32; 4],
+    pub mods: [f32; 4],
+}
+
+impl Default for BrTuning {
+    fn default() -> Self {
+        BrTuning {
+            capacity: [50.0, 150.0, 200.0, 250.0],
+            vest_bonus: 50.0,
+            ammo: [0.35, 0.4, 0.5, 1.2, 1.0, 0.5, 15.0, 1.5],
+            medkit: 10.0,
+            bandage: 2.0,
+            drink: 4.0,
+            frag: 10.0,
+            molotov: 10.0,
+            smoke: 8.0,
+            flash: 6.0,
+            sights: [2.0, 3.0, 4.0, 5.0],
+            mods: [3.0, 2.0, 3.0, 2.0],
+        }
+    }
+}
+
+impl BrTuning {
+    fn clamp_all(&mut self) {
+        for c in &mut self.capacity {
+            *c = c.clamp(1.0, 10_000.0);
+        }
+        self.vest_bonus = self.vest_bonus.clamp(0.0, 10_000.0);
+        for v in self
+            .ammo
+            .iter_mut()
+            .chain(self.sights.iter_mut())
+            .chain(self.mods.iter_mut())
+            .chain([
+                &mut self.medkit,
+                &mut self.bandage,
+                &mut self.drink,
+                &mut self.frag,
+                &mut self.molotov,
+                &mut self.smoke,
+                &mut self.flash,
+            ])
+        {
+            *v = v.clamp(0.0, 1000.0);
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Tuning {
@@ -509,6 +579,8 @@ pub struct Tuning {
     pub streaks: StreakTuning,
     /// How bots play at each difficulty.
     pub bots: BotTuning,
+    /// The battle royale's load.
+    pub br: BrTuning,
     /// Keyed by [`WeaponId::key`] for readable configs.
     pub weapons: BTreeMap<String, WeaponStats>,
     /// Fast lookup by weapon id, rebuilt by [`Tuning::finalize`].
@@ -532,6 +604,7 @@ impl Default for Tuning {
             grenade: GrenadeTuning::default(),
             streaks: StreakTuning::default(),
             bots: BotTuning::default(),
+            br: BrTuning::default(),
             weapons,
             cache: Vec::new(),
         };
@@ -548,6 +621,7 @@ impl Tuning {
         self.grenade.clamp_all();
         self.streaks.clamp_all();
         self.bots.clamp_all();
+        self.br.clamp_all();
         self.weapons.retain(|k, _| WeaponId::from_key(k).is_some());
         for d in WEAPONS.iter() {
             self.weapons

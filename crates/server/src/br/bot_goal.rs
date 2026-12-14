@@ -11,6 +11,8 @@ impl Game {
         bot: &mut crate::bots::Bot,
         pos: Vec3,
     ) -> (Option<Vec3>, bool, bool) {
+        // (nearly full: rounds for no gun in hand go first)
+        self.br_bot_shed(id);
         let time = self.time;
         let zone = self.br.zone;
         let flat = vec2(pos.x, pos.z);
@@ -96,6 +98,10 @@ impl Game {
             w.id.def().class != toon_shared::weapons::WeaponClass::Pistol && w.mag + w.reserve > 0
         });
         let (hp, inv) = (me.hp, me.inv);
+        // (what still fits: a bot carries what a player may)
+        let wt = self.tuning.br.clone();
+        let room = inv.room(&wt, me.grenades, me.smokes);
+        let fit = |each: f32| room >= each;
         let carried: Vec<AmmoType> = me.weapons.iter().map(|w| AmmoType::of(w.id)).collect();
         let have_ids: Vec<WeaponId> = me.weapons.iter().map(|w| w.id).collect();
         let have: Vec<WeaponId> = me
@@ -203,17 +209,20 @@ impl Game {
                 }
             }
             let want = |k: LootKind| match k {
-                LootKind::Medkit => inv.medkits < inv.medkit_cap(),
+                LootKind::Medkit => inv.medkits < 4 && fit(wt.medkit),
                 LootKind::Armor(l) => l > inv.armor,
                 LootKind::Helmet(l) => l > inv.helmet,
                 LootKind::Backpack(l) => l > inv.backpack,
                 LootKind::Ammo(t) => {
-                    carried.contains(&t) && inv.ammo(t) < inv.ammo_cap(t) / 2 && low_ammo
-                        || carried.contains(&t) && inv.ammo(t) < t.box_size() * 2
+                    let box_weight = wt.ammo[t.index()] * t.box_size() as f32;
+                    carried.contains(&t)
+                        && fit(box_weight)
+                        && (inv.ammo(t) < t.box_size() * 4 && low_ammo
+                            || inv.ammo(t) < t.box_size() * 2)
                 }
-                LootKind::Grenades | LootKind::Molotov | LootKind::Flash => false,
-                LootKind::Bandages => inv.bandages < 5,
-                LootKind::Drink => inv.drinks < inv.drink_cap(),
+                LootKind::Frag | LootKind::Smoke | LootKind::Molotov | LootKind::Flash => false,
+                LootKind::Bandages => inv.bandages < 5 && fit(wt.bandage),
+                LootKind::Drink => inv.drinks < 3 && fit(wt.drink),
                 LootKind::Mod(m) => (0..2).any(|k| {
                     have_ids.get(k).is_some_and(|w| {
                         w.def().class != toon_shared::weapons::WeaponClass::Pistol
@@ -294,6 +303,30 @@ impl Game {
     /// A bot heading for item `ent` at `at`: true once it has stood next to it for a few
     /// seconds without getting it (on another floor, behind something); it is then left
     /// alone for a while.
+    /// A bot nearly full drops the rounds for guns it does not hold (the heaviest
+    /// first), to make room for what it wants.
+    fn br_bot_shed(&mut self, id: u8) {
+        let Some(me) = self.p(id) else { return };
+        if !me.alive || me.body.chute != Chute::None {
+            return;
+        }
+        let wt = &self.tuning.br;
+        let inv = me.inv;
+        if inv.room(wt, me.grenades, me.smokes) >= inv.capacity(wt) * 0.15 {
+            return;
+        }
+        let carried: Vec<AmmoType> = me.weapons.iter().map(|w| AmmoType::of(w.id)).collect();
+        let w = |t: &AmmoType| inv.ammo(*t) as f32 * wt.ammo[t.index()];
+        let spare = AmmoType::ALL
+            .into_iter()
+            .filter(|t| !carried.contains(t) && inv.ammo(*t) > 0)
+            .max_by(|a, b| w(a).total_cmp(&w(b)));
+        if let Some(t) = spare {
+            use toon_shared::protocol::{Item, ItemAction};
+            self.br_item(id, ItemAction::Drop(Item::Ammo(t), inv.ammo(t)));
+        }
+    }
+
     fn br_bot_gave_up(
         bot: &mut crate::bots::Bot,
         ent: u16,

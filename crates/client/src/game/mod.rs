@@ -1203,6 +1203,18 @@ impl GameClient {
     /// Battle royale: we are out of the round and fly around watching (a few seconds
     /// after dying, once the death cam has had its moment).
     /// (Battle royale) out of the round, or the round over: "Play again" is offered.
+    /// What we carry in a battle royale, and what we may (`tuning.br`).
+    pub fn br_load(&self) -> (f32, f32) {
+        let Some(br) = &self.br else {
+            return (0.0, 1.0);
+        };
+        let w = &self.tuning.br;
+        (
+            br.inv.load(w, self.grenades, self.smokes),
+            br.inv.capacity(w),
+        )
+    }
+
     /// The keyboard is free for the screens this frame (the chat is not using it).
     pub fn keys_free(&self) -> bool {
         !self.chat_took_keys && self.chat_input.is_none()
