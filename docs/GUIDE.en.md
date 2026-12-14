@@ -54,7 +54,7 @@ Modes:
   is as new: loot, damage, health and the warm-up's score are reset. Squads come together in the
   main lobby (see "Playing"): the server keeps places for the rest of a squad for 30 s and does
   not start the match before. Once out (or when the round is
-  over), `Enter` or "Play again" in the `Esc` menu goes back to the main lobby and looks for a
+  over), `P` or "Play again" in the `Esc` menu goes back to the main lobby and looks for a
   new match at once (a squad's leader looks, the others get ready). Players who picked no squad fill the incomplete ones in
   the order they joined, then bots. Squadmates do not hurt each other, see each other's
   markers, their marks on the map, the squad panel on the left with their health and
@@ -151,7 +151,8 @@ Modes:
   on"), your kills, knocks, assists (a hit within 10 s before somebody else's kill), damage, the
   longest kill, how many times you picked squadmates up (and how many under fire: you or the
   one on the ground was hit while you did), time in the game, metres on foot and driving.
-  `Enter` puts it away to watch on; `Esc` opens the menu ("To the lobby", "Play again"). At the
+  `K` puts it away to watch on, `L` goes to the lobby, `P` plays again (also in the `Esc` menu;
+  `Enter` is the chat's: while the chat is open no key acts on the screens under it). At the
   match's end everybody, those watching too, gets **the same results screen as TDM and
   Sabotage**: the winner at the top (the winners get a gold "WINNER!" banner) and your place;
   the **MVP** on the stand in their own character (kills, damage, pick-ups, squad place);
@@ -265,8 +266,8 @@ installs updates by itself (see [Updates](#updates)). Builds of a release tag ar
 * A list of an older version (v0.23) does not look for servers itself: "PLAY" then asks the
   servers from the game and takes the whole squad there.
 * **In a match**: `Esc`, "Leave the match" leads back to the lobby, the squad stays. Out of a
-  battle royale or the round over: `Enter` or "Play again" (the squad looks for a new match at
-  once) or "To the lobby".
+  battle royale or the round over: `P` or "Play again" (the squad looks for a new match at
+  once) or `L` / "To the lobby" (with the mouse too on the results screen).
 * Without the public list (none set, or down) "PLAY" asks the known servers itself and picks
   the closest; there is no squad then.
 * An older version of the game sees "Update the game" from a newer list or server: the Update
@@ -1107,7 +1108,7 @@ toon-warfare --host --map island --mode br --bots 15 --squad 2 --rcon test
    results screen.
 2. `/rcon zone next`: the zone shrinks now, over 15 s; repeat every ~20 s.
 3. **Your report:** die (or `/rcon kill <your name>`) while your squadmate lives: "You are out —
-   your squad plays on"; `Enter` to watch on.
+   your squad plays on"; `K` to watch on.
 4. **The end:** when one squad is left (or every person is out), the results screen as in
    Sabotage; `Tab` for the table, `Space` for the next moment.
 5. **Winning:** `/rcon status` (the squad is in the "team" column), then `/rcon kill <id>` for

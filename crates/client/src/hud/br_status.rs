@@ -54,6 +54,11 @@ impl GameClient {
         Some((s, killer))
     }
 
+    /// Our report on being knocked out is up, and may be put away (the round goes on).
+    pub(super) fn br_report_up(&self) -> bool {
+        self.match_end.is_none() && self.br_out() && self.br_report().is_some()
+    }
+
     /// Where the battle royale's round summary ends on the screen (None: not shown).
     pub(super) fn br_summary_bottom(&self) -> Option<f32> {
         let (s, killer) = self.br_report()?;
@@ -202,15 +207,16 @@ impl GameClient {
         y = y0 + ph;
         if self.can_play_again() {
             // out while the round goes on: watch it, or go; at its end: play again
+            // (letters bound to nothing by default; Enter is the chat's)
             let again = if self.match_end.is_none() {
                 t(
-                    "Enter — дивитися далі  ·  Esc → «У лобі» або «Грати знову»",
-                    "Enter — watch on  ·  Esc → «To the lobby» or «Play again»",
+                    "K — дивитися далі  ·  L — у лобі  ·  P — грати знову",
+                    "K — watch on  ·  L — to the lobby  ·  P — play again",
                 )
             } else {
                 t(
-                    "Enter — грати знову (новий матч)  ·  Esc → «У лобі»",
-                    "Enter — play again (a new match)  ·  Esc → «To the lobby»",
+                    "L — у лобі  ·  P — грати знову (новий матч)",
+                    "L — to the lobby  ·  P — play again (a new match)",
                 )
             };
             let aw = ui.width(again, 17, true) + 32.0;

@@ -205,10 +205,9 @@ impl GameClient {
         }
     }
 
-    pub fn draw_summary(&mut self, ui: &mut Ui) {
-        let Some((sum, _)) = self.summary.clone() else {
-            return;
-        };
+    /// The results screen; a click on its buttons (to the lobby, play again).
+    pub fn draw_summary(&mut self, ui: &mut Ui) -> Option<crate::hud::HudAction> {
+        let (sum, _) = self.summary.clone()?;
         let (w, h) = (screen_width(), screen_height());
         let k = unit();
         let fs = |px: f32| (px * k).round().max(9.0) as u16;
@@ -746,13 +745,33 @@ impl GameClient {
             round_rect(x(44.0), y(1000.0), sw + 44.0 * k, 46.0 * k, 14.0 * k, CARD);
             ui.text(&s, x(66.0), y(1030.0), fs(18.0), TEXT);
         }
+        // the buttons (and their keys: Enter is the chat's), then the other keys
+        let mut act = None;
+        let (bw, bh) = (230.0 * k, 46.0 * k);
+        let mut bx = x(1876.0) - bw;
+        if self.can_play_again() {
+            if ui.button(
+                t("Грати знову  [P]", "Play again  [P]"),
+                bx,
+                y(1000.0),
+                bw,
+                bh,
+            ) {
+                act = Some(crate::hud::HudAction::PlayAgain);
+            }
+            bx -= bw + 14.0 * k;
+        }
+        if ui.button(t("У лобі  [L]", "To the lobby  [L]"), bx, y(1000.0), bw, bh) {
+            act = Some(crate::hud::HudAction::Leave);
+        }
         let keys = tr!(
             "Tab — таблиця рахунку  ·  {} — наступний момент",
             "Tab — scoreboard  ·  {} — next moment",
             t("Пробіл", "Space")
         );
         let kw = ui.width(&keys, fs(18.0), false);
-        ui.text(&keys, x(1876.0) - kw, y(1030.0), fs(18.0), MUTED);
+        ui.text(&keys, bx - 24.0 * k - kw, y(1030.0), fs(18.0), MUTED);
+        act
     }
 }
 

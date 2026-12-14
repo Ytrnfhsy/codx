@@ -263,7 +263,7 @@ impl GameClient {
                 .retain(|c| c.who().0 == me || c.who().1 == me || !bot(c.who().0));
         }
         if self.summary_active() && self.killcam.is_none() && !self.highlights.clips.is_empty() {
-            if is_key_pressed(KeyCode::Space) {
+            if self.keys_free() && is_key_pressed(KeyCode::Space) {
                 self.reel += 1;
             }
             let n = self.highlights.clips.len();
@@ -275,7 +275,7 @@ impl GameClient {
                 }
                 self.reel += 1;
             }
-        } else if self.summary_active() && is_key_pressed(KeyCode::Space) {
+        } else if self.summary_active() && self.keys_free() && is_key_pressed(KeyCode::Space) {
             // next moment now
             self.killcam = None;
             self.reel += 1;

@@ -634,7 +634,10 @@ pub struct GameClient {
     pub highlights: crate::highlights::Highlights,
     /// The results of the match just over (the screen between matches), and when.
     pub summary: Option<(MatchSummary, f64)>,
-    /// The report on being knocked out was put away (Enter) to watch the round on.
+    /// The chat had the keyboard this frame (it was open, or a key closed it): nothing
+    /// else acts on a key.
+    pub chat_took_keys: bool,
+    /// The report on being knocked out was put away to watch the round on.
     pub br_report_closed: bool,
     /// The battle royale moments' replays, as their pieces come in.
     pub clips: crate::clips::ClipsIn,
@@ -999,6 +1002,7 @@ impl GameClient {
             hide_bot_stats: false,
             clips: Default::default(),
             br_report_closed: false,
+            chat_took_keys: false,
             reel: 0,
             reel_texture: None,
             mvp_preview: None,
@@ -1199,6 +1203,11 @@ impl GameClient {
     /// Battle royale: we are out of the round and fly around watching (a few seconds
     /// after dying, once the death cam has had its moment).
     /// (Battle royale) out of the round, or the round over: "Play again" is offered.
+    /// The keyboard is free for the screens this frame (the chat is not using it).
+    pub fn keys_free(&self) -> bool {
+        !self.chat_took_keys && self.chat_input.is_none()
+    }
+
     pub fn can_play_again(&self) -> bool {
         self.mode == Mode::Br
             && self.team.is_playing()
