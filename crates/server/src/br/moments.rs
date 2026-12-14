@@ -226,7 +226,8 @@ impl Game {
         let rec = self.br_stats.get(&me.stats_key());
         toon_shared::protocol::BrSummary {
             place: me.br_place,
-            of: self.br.entrants as u16,
+            // (places are the sides': squads, and players on their own)
+            of: self.br.sides.max(1) as u16,
             me: self.br_numbers(me),
             over: !self.br.running,
             matches: rec.matches,

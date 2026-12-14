@@ -66,6 +66,10 @@ pub struct Clips {
     /// What each player watching has been sent: (clip, its next piece, bytes they may
     /// be sent now, bytes sent).
     pub sending: HashMap<u8, (usize, usize, f32, usize)>,
+    /// When the sending began (the match's end), and who has had all of it (told in the
+    /// server log once).
+    pub since: f64,
+    pub done: Vec<u8>,
     pub stats: ClipStats,
 }
 
@@ -317,6 +321,8 @@ impl Game {
             .collect();
         self.br.clips.shown = shown;
         self.br.clips.sending.clear();
+        self.br.clips.since = self.time;
+        self.br.clips.done.clear();
         out
     }
 
@@ -378,6 +384,35 @@ impl Game {
         c.stats.sent_most = c.sending.values().map(|s| s.3).max().unwrap_or(0);
         for (id, m) in out {
             self.send(id, m);
+        }
+        // (the log tells when each had them all: what it takes on a real server)
+        let c = &self.br.clips;
+        let finished: Vec<(u8, usize)> = c
+            .sending
+            .iter()
+            .filter(|(id, s)| s.0 >= c.shown.len() && !c.done.contains(id))
+            .map(|(id, s)| (*id, s.3))
+            .collect();
+        let sizes: Vec<String> = c
+            .shown
+            .iter()
+            .map(|i| {
+                c.cut.get(i).map_or("—".into(), |k| {
+                    let packed: usize = k.parts.iter().map(Vec::len).sum();
+                    format!("{:.1}/{:.1}", packed as f32 / 1024.0, k.raw as f32 / 1024.0)
+                })
+            })
+            .collect();
+        let secs = self.time - c.since;
+        for (id, bytes) in finished {
+            self.br.clips.done.push(id);
+            let name = self.p(id).map(|p| p.name.clone()).unwrap_or_default();
+            self.logf(format!(
+                "Повтори моментів: {name} має всі {} за {secs:.1} с, {:.1} КБ (КБ стиснено/до: {})",
+                sizes.len(),
+                bytes as f32 / 1024.0,
+                sizes.join(", ")
+            ));
         }
     }
 }

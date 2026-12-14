@@ -73,6 +73,7 @@ pub const HELP: &str = "Команди:
   kill <id|ім'я>             — вбити гравця
   bots <n>                   — заповнювати ботами до n гравців (командні режими)
   brbots <n>                 — те саме для королівської битви
+  zone next                  — зона королівської битви звужується зараз, за 15 с (швидко дійти до фіналу)
   givestreak <id|ім'я> <radar|airstrike|artillery|heli|fpv|bomber|nrk> — видати кілстрік
   boom <x> <y> <z> [радіус] | boom <гравець> [відстань] [радіус] — вибух (перевірити, як ламаються речі)
   givebomb <id|ім'я> — дати бомбу гравцю (Саботаж)
@@ -871,6 +872,19 @@ pub fn exec_as(g: &mut Game, caller: Option<u8>, line: &str) -> String {
             };
             g.kill(id, None, toon_shared::weapons::Cause::World, false);
             "Готово".into()
+        }
+        "zone" => {
+            if g.mode != Mode::Br || !g.br.running {
+                return "Зона є лише в раунді королівської битви".into();
+            }
+            if args.next() != Some("next") {
+                return "Використання: zone next".into();
+            }
+            g.br_zone_hurry();
+            format!(
+                "Зона звужується зараз (фаза {}), за 15 с",
+                g.br.zone.phase + 1
+            )
         }
         "brbots" => match args.next().and_then(|v| v.parse::<usize>().ok()) {
             Some(n) => {

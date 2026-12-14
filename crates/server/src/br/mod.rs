@@ -146,6 +146,8 @@ pub struct BrState {
     pub zone: Zone,
     /// Players who boarded the plane.
     pub entrants: usize,
+    /// Sides at the start: squads, and players on their own (places go up to this).
+    pub sides: usize,
     pub loot: Vec<Loot>,
     /// Next whole second at which the zone hurts those outside it.
     pub next_burn: f64,

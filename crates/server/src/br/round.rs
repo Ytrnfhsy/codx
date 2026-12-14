@@ -43,6 +43,7 @@ impl Game {
                 ..Default::default()
             },
             entrants: 0,
+            sides: 0,
             loot: Vec::new(),
             next_burn: time + 1.0,
             drops: Vec::new(),
@@ -96,6 +97,7 @@ impl Game {
         }
         self.br.entrants = entrants;
         self.br_make_squads();
+        self.br.sides = self.br_sides();
         self.br_scatter_loot();
         self.spawn_cars();
         self.br_assign_drops(&jumps);
@@ -306,6 +308,17 @@ impl Game {
         });
         self.br_spectators();
         if !humans_in {
+            // (those still in share the first place: nobody is left to watch them on)
+            let still: Vec<u8> = self
+                .players
+                .iter()
+                .flatten()
+                .filter(|p| p.team.is_playing() && p.br_place == 0)
+                .map(|p| p.id)
+                .collect();
+            for id in still {
+                self.br_set_place(id, 1);
+            }
             self.br_last_shot();
             self.br.running = false;
             self.end_match_text(|| {
