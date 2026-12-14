@@ -614,6 +614,40 @@ fn a_match_ends_with_its_best_players() {
     assert_eq!((s.next_map, s.next_mode), g.peek_next());
 }
 
+/// `bot_stats`: "auto" shows bots while fewer than `bot_stats_humans` people play;
+/// "hide" leaves them out of the best player and the awards (the scoreboard keeps them).
+#[test]
+fn hidden_bots_win_no_awards() {
+    let end = |bot_stats: &str| {
+        let (mut g, me) = setup(MapId::Depot, Mode::Tdm);
+        g.cfg.tdm.score_limit = 4;
+        g.cfg.bot_stats = bot_stats.into();
+        for _ in 0..(240.0 / TICK_DT) as usize {
+            g.tick(TICK_DT);
+            let _ = g.snapshot_for(0);
+            g.shots.clear();
+            for (_, m, _) in g.outbox.drain(..) {
+                if let S2C::MatchSummary(s) = m {
+                    return (s, me);
+                }
+            }
+        }
+        panic!("the match did not end");
+    };
+    let (shown, _) = end("auto");
+    assert!(!shown.hide_bots, "one person of the 8 needed");
+    assert!(shown.mvp.is_some() && !shown.awards.is_empty());
+    let (hidden, me) = end("hide");
+    assert!(hidden.hide_bots);
+    // (the one person here only watches: nobody is left to name)
+    assert!(hidden.mvp.as_ref().is_none_or(|m| m.id == me));
+    assert!(
+        hidden.awards.iter().all(|a| a.id == me),
+        "{:?}",
+        hidden.awards
+    );
+}
+
 #[test]
 fn joining_between_matches_plays_the_next_one() {
     let (mut g, _) = setup(MapId::Depot, Mode::Tdm);

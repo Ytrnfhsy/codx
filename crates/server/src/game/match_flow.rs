@@ -433,11 +433,13 @@ impl Game {
     /// The match's best players to everybody, for the screen between matches.
     pub fn send_summary(&mut self) {
         use toon_shared::protocol::{Award, AwardKind, MatchSummary, MvpLine};
+        // (bots hidden from the statistics: the best player and the awards among people)
+        let hide_bots = self.hide_bots();
         let players: Vec<&Player> = self
             .players
             .iter()
             .flatten()
-            .filter(|p| p.team.is_playing())
+            .filter(|p| p.team.is_playing() && !(hide_bots && p.is_bot()))
             .collect();
         let mvp = players
             .iter()
@@ -504,6 +506,7 @@ impl Game {
         let summary = MatchSummary {
             mvp,
             awards,
+            hide_bots,
             next_map,
             next_mode,
             secs: self.cfg.postmatch_time,

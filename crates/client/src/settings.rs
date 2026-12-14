@@ -157,6 +157,10 @@ pub struct Settings {
     /// (Battle royale) squadmates' shapes in their colour through walls. Off by default.
     #[serde(default)]
     pub xray_squad: bool,
+    /// Leave bots out of the statistics at a match's end (the tables, the best moments
+    /// and a battle royale's report), whatever the server does.
+    #[serde(default)]
+    pub hide_bot_stats: bool,
     pub show_fps: bool,
     pub fullscreen: bool,
     /// Draw cartoon outlines on characters (slightly slower).
@@ -249,6 +253,7 @@ impl Settings {
             swap_hold: 0.25,
             instant_swap: false,
             xray_squad: false,
+            hide_bot_stats: false,
             show_fps: true,
             fullscreen: false,
             outlines: true,

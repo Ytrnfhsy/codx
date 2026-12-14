@@ -1180,6 +1180,9 @@ pub struct MvpLine {
 pub struct MatchSummary {
     pub mvp: Option<MvpLine>,
     pub awards: Vec<Award>,
+    /// Bots are left out of the match's statistics (`bot_stats`): the tables at the end
+    /// show people only.
+    pub hide_bots: bool,
     pub next_map: MapId,
     pub next_mode: Mode,
     /// Seconds until the next match.

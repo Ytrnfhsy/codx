@@ -87,7 +87,12 @@ impl GameClient {
         let w = screen_width();
         let pw = (w - 80.0).min(980.0);
         let x0 = (w - pw) / 2.0;
-        let rows_per = self.scoreboard.len().max(4) as f32;
+        let rows_per = self
+            .scoreboard
+            .iter()
+            .filter(|r| self.end_row(r))
+            .count()
+            .max(4) as f32;
         ui.panel(x0, top, pw, 90.0 + rows_per * 24.0);
         self.draw_net_line(ui, w / 2.0, top + 90.0 + rows_per * 24.0 + 8.0);
         ui.bold(&self.server_name, x0 + 16.0, top + 30.0, 20, ACCENT);
@@ -122,7 +127,11 @@ impl GameClient {
                 14,
                 MUTED,
             );
-            let mut rows: Vec<_> = self.scoreboard.iter().filter(|r| r.team == *team).collect();
+            let mut rows: Vec<_> = self
+                .scoreboard
+                .iter()
+                .filter(|r| r.team == *team && self.end_row(r))
+                .collect();
             rows.sort_by_key(|r| std::cmp::Reverse(r.score));
             for (k, r) in rows.iter().enumerate() {
                 let yy = y + 24.0 + k as f32 * 24.0;
@@ -185,11 +194,7 @@ impl GameClient {
     /// kills), in as many columns as it takes to fit the screen.
     fn draw_br_scoreboard(&self, ui: &Ui, top: f32) {
         let (w, h) = (screen_width(), screen_height());
-        let mut rows: Vec<_> = self
-            .scoreboard
-            .iter()
-            .filter(|r| r.team.is_playing())
-            .collect();
+        let mut rows: Vec<_> = self.scoreboard.iter().filter(|r| self.end_row(r)).collect();
         rows.sort_by_key(|r| {
             (
                 if r.place == 0 { 0 } else { r.place },

@@ -634,6 +634,8 @@ pub struct GameClient {
     pub highlights: crate::highlights::Highlights,
     /// The results of the match just over (the screen between matches), and when.
     pub summary: Option<(MatchSummary, f64)>,
+    /// The player's own choice to leave bots out of the statistics (from the settings).
+    pub hide_bot_stats: bool,
     /// Where the results screen shows its best player (side, gun).
     pub mvp_preview: Option<(Rect, Team, WeaponId)>,
     /// The results screen's replay window, as drawn this frame.
@@ -989,6 +991,7 @@ impl GameClient {
             killcam: None,
             highlights: Default::default(),
             summary: None,
+            hide_bot_stats: false,
             reel: 0,
             reel_texture: None,
             mvp_preview: None,
@@ -1193,6 +1196,17 @@ impl GameClient {
         self.mode == Mode::Br
             && self.team.is_playing()
             && (self.br_out() || self.match_end.is_some() && self.killcam.is_none())
+    }
+
+    /// Bots are left out of the statistics at the match's end: the server hides them
+    /// (`MatchSummary::hide_bots`), or the player does.
+    pub fn stats_hide_bots(&self) -> bool {
+        self.hide_bot_stats || self.summary.as_ref().is_some_and(|s| s.0.hide_bots)
+    }
+
+    /// A row of the table at the match's end (all rows during the match).
+    pub fn end_row(&self, r: &ScoreRow) -> bool {
+        r.team.is_playing() && !(r.bot && self.match_end.is_some() && self.stats_hide_bots())
     }
 
     pub fn br_out(&self) -> bool {

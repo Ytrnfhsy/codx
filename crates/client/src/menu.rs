@@ -192,6 +192,12 @@ pub fn settings_widgets(ui: &mut Ui, s: &mut Settings, x: f32, y: f32, w: f32) {
         x,
         row(2),
     );
+    ui.toggle(
+        t("Ховати ботів у статистиці", "Hide bots in the statistics"),
+        &mut s.hide_bot_stats,
+        col2,
+        row(2),
+    );
     let li = Lang::ALL.iter().position(|l| *l == s.lang).unwrap_or(0);
     // in the panel's title row, top right
     let d = ui.stepper(

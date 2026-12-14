@@ -50,6 +50,11 @@ pub struct Clip {
 }
 
 impl Clip {
+    /// Who made it, and who was killed last in it.
+    pub fn who(&self) -> (u8, u8) {
+        (self.info.killer, self.info.victim)
+    }
+
     /// Its replay from the start.
     pub fn replay(&self) -> Option<Killcam> {
         Killcam::span(

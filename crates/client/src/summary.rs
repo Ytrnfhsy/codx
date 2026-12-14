@@ -178,10 +178,7 @@ impl GameClient {
             "{} · {} · {} {}",
             self.mode.name(),
             self.map.id.name(),
-            self.scoreboard
-                .iter()
-                .filter(|r| r.team.is_playing())
-                .count(),
+            self.scoreboard.iter().filter(|r| self.end_row(r)).count(),
             t("гравців", "players")
         );
         ui.text(&sub, x(76.0), y(134.0), fs(20.0), MUTED);
@@ -541,7 +538,7 @@ impl GameClient {
         let mut mine = self
             .scoreboard
             .iter()
-            .filter(|r| r.team.is_playing())
+            .filter(|r| self.end_row(r))
             .collect::<Vec<_>>();
         mine.sort_by_key(|r| std::cmp::Reverse(r.score));
         if let Some((place, me)) = mine.iter().enumerate().find(|(_, r)| r.id == self.my_id) {

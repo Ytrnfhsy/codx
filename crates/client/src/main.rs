@@ -1272,6 +1272,7 @@ fn render_game(app: &mut App, g: &mut GameClient) -> (render::View, Vec<render::
     }
     // between matches the world is seen only in the results screen's window,
     // through the eyes of whoever made the moment
+    g.hide_bot_stats = settings.hide_bot_stats;
     let summary = g.summary_active();
     let (view, tags) = if summary {
         let (rw, rh) = summary::reel_size();

@@ -72,9 +72,14 @@ fn moment_line(m: &BrMoment) -> String {
 impl GameClient {
     /// The battle royale report shown now, and who got us (None: not shown).
     fn br_report(&self) -> Option<(BrSummary, Option<String>)> {
-        let s = self.br.as_ref()?.summary.clone()?;
+        let mut s = self.br.as_ref()?.summary.clone()?;
         if !(self.br_out() || self.match_end.is_some()) || self.killcam.is_some() {
             return None;
+        }
+        // (the server leaves bots out when it hides them; the player may for themselves)
+        if self.hide_bot_stats {
+            s.squad.retain(|m| !m.bot);
+            s.moments.retain(|m| m.mine || !m.bot);
         }
         let killer = self
             .death_info
