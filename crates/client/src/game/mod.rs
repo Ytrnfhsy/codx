@@ -634,8 +634,18 @@ pub struct GameClient {
     pub highlights: crate::highlights::Highlights,
     /// The results of the match just over (the screen between matches), and when.
     pub summary: Option<(MatchSummary, f64)>,
+    /// The chat had the keyboard this frame (it was open, or a key closed it): nothing
+    /// else acts on a key.
+    pub chat_took_keys: bool,
+    /// The report on being knocked out was put away to watch the round on.
+    pub br_report_closed: bool,
+    /// The battle royale moments' replays, as their pieces come in.
+    pub clips: crate::clips::ClipsIn,
+    /// The player's own choice to leave bots out of the statistics (from the settings).
+    pub hide_bot_stats: bool,
     /// Where the results screen shows its best player (side, gun).
-    pub mvp_preview: Option<(Rect, Team, WeaponId)>,
+    /// (… and the character, in a battle royale)
+    pub mvp_preview: Option<(Rect, Team, WeaponId, u8)>,
     /// The results screen's replay window, as drawn this frame.
     pub reel_texture: Option<Texture2D>,
     /// Which moment the results screen plays (index into the highlights).
@@ -989,6 +999,10 @@ impl GameClient {
             killcam: None,
             highlights: Default::default(),
             summary: None,
+            hide_bot_stats: false,
+            clips: Default::default(),
+            br_report_closed: false,
+            chat_took_keys: false,
             reel: 0,
             reel_texture: None,
             mvp_preview: None,
@@ -1189,10 +1203,26 @@ impl GameClient {
     /// Battle royale: we are out of the round and fly around watching (a few seconds
     /// after dying, once the death cam has had its moment).
     /// (Battle royale) out of the round, or the round over: "Play again" is offered.
+    /// The keyboard is free for the screens this frame (the chat is not using it).
+    pub fn keys_free(&self) -> bool {
+        !self.chat_took_keys && self.chat_input.is_none()
+    }
+
     pub fn can_play_again(&self) -> bool {
         self.mode == Mode::Br
             && self.team.is_playing()
             && (self.br_out() || self.match_end.is_some() && self.killcam.is_none())
+    }
+
+    /// Bots are left out of the statistics at the match's end: the server hides them
+    /// (`MatchSummary::hide_bots`), or the player does.
+    pub fn stats_hide_bots(&self) -> bool {
+        self.hide_bot_stats || self.summary.as_ref().is_some_and(|s| s.0.hide_bots)
+    }
+
+    /// A row of the table at the match's end (all rows during the match).
+    pub fn end_row(&self, r: &ScoreRow) -> bool {
+        r.team.is_playing() && !(r.bot && self.match_end.is_some() && self.stats_hide_bots())
     }
 
     pub fn br_out(&self) -> bool {

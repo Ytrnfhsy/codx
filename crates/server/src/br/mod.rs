@@ -3,10 +3,14 @@
 //! shrinking. One life each; the last one standing wins.
 
 mod airdrop;
+mod awards;
 mod bot_goal;
+pub mod clips;
 mod downed;
 mod inventory;
 mod loot;
+mod moments;
+pub use awards::*;
 mod plane;
 mod round;
 mod snap;
@@ -105,8 +109,33 @@ pub struct Loot {
     pub pos: Vec3,
 }
 
+/// A moment of the round: what, whose (id, squad, name), whom, how far, with what.
+#[derive(Clone, Debug)]
+pub struct Moment {
+    pub kind: toon_shared::protocol::MomentKind,
+    pub who: u8,
+    pub squad: u8,
+    pub name: String,
+    pub bot: bool,
+    pub whom: String,
+    pub whom_id: Option<u8>,
+    pub value: f32,
+    pub weapon: Option<WeaponId>,
+    /// When it happened (a streak: from its first kill to its latest), and where its two
+    /// players were (what its replay shows is around them).
+    pub t0: f64,
+    pub t: f64,
+    pub at: Vec<Vec3>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct BrState {
+    /// The round's moments so far.
+    pub moments: Vec<Moment>,
+    /// The latest kill (the round's last shot once it is over).
+    pub last_kill: Option<Moment>,
+    /// The moments' replays.
+    pub clips: clips::Clips,
     /// A round is under way (the plane took off).
     pub running: bool,
     pub plane_from: Vec3,
@@ -117,6 +146,8 @@ pub struct BrState {
     pub zone: Zone,
     /// Players who boarded the plane.
     pub entrants: usize,
+    /// Sides at the start: squads, and players on their own (places go up to this).
+    pub sides: usize,
     pub loot: Vec<Loot>,
     /// Next whole second at which the zone hurts those outside it.
     pub next_burn: f64,

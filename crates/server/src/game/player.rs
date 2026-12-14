@@ -80,6 +80,8 @@ pub struct Player {
     pub downed_by: Option<u8>,
     /// Revive progress 0..1 (on the one being revived).
     pub revive: f32,
+    /// When the pick-up going on began (to tell if it was under fire).
+    pub revive_since: f64,
     /// The map marker this player shares with the squad.
     pub marker: Option<[f32; 2]>,
     /// The death box they look into.
@@ -344,6 +346,7 @@ impl Player {
             downed: false,
             downed_by: None,
             revive: 0.0,
+            revive_since: 0.0,
             marker: None,
             open_box: None,
             hold: None,

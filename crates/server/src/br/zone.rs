@@ -69,6 +69,20 @@ impl Game {
         }
     }
 
+    /// The zone shrinks now, over 15 s (an admin's `zone next`: to the final quickly).
+    pub fn br_zone_hurry(&mut self) {
+        let now = self.time;
+        let z = &mut self.br.zone;
+        if z.shrink_at == f64::MAX {
+            return;
+        }
+        let (c, r) = z.at(now);
+        z.from_c = c;
+        z.from_r = r;
+        z.shrink_at = now;
+        z.shrink_end = now + 15.0;
+    }
+
     /// Picks where the zone shrinks to next.
     pub(super) fn br_next_phase(&mut self, now: f64) {
         let z = self.br.zone;

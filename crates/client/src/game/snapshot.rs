@@ -120,6 +120,7 @@ impl GameClient {
             {
                 self.highlights.clear();
                 self.summary = None;
+                self.br_report_closed = false;
                 self.reel = 0;
                 self.match_t0 = self.now;
             }

@@ -1,17 +1,69 @@
 //! The battle royale's own status: the panel, alerts, and the screen once knocked out.
 
 use super::*;
+use toon_shared::protocol::BrSummary;
+
+/// Where the report starts, as a share of the screen's height.
+const REPORT_TOP: f32 = 0.08;
+const KILLER_H: f32 = 28.0;
+const TITLE_H: f32 = 76.0;
+const STATS_H: f32 = 52.0;
+
+/// The report's height (the line of records at the bottom included).
+fn report_height(s: &BrSummary, killer: bool) -> f32 {
+    let k = if killer { KILLER_H } else { 0.0 };
+    let _ = s;
+    k + TITLE_H + STATS_H + 32.0
+}
+
+/// A way gone, in metres or kilometres.
+fn way(m: f32) -> String {
+    if m < 1000.0 {
+        tr!("{:.0} м", "{:.0} m", m)
+    } else {
+        tr!("{:.1} км", "{:.1} km", m / 1000.0)
+    }
+}
 
 impl GameClient {
-    /// Where the battle royale's round summary ends on the screen (None: not shown).
-    pub(super) fn br_summary_bottom(&self) -> Option<f32> {
-        let s = self.br.as_ref()?.summary.as_ref()?;
+    /// The battle royale report shown now, and who got us (None: not shown).
+    fn br_report(&self) -> Option<(BrSummary, Option<String>)> {
+        let s = self.br.as_ref()?.summary.clone()?;
+        // (put away to watch on: the round's end brings the results)
+        if self.br_report_closed && self.match_end.is_none() {
+            return None;
+        }
         if !(self.br_out() || self.match_end.is_some()) || self.killcam.is_some() {
             return None;
         }
-        let killer = self.death_info.is_some() && s.place != 1;
+        let killer = self
+            .death_info
+            .as_ref()
+            .filter(|_| s.place != 1)
+            .map(|(killer, cause, _)| {
+                if killer.is_empty() {
+                    tr!("Ти вибув ({})", "You are out ({})", cause.name())
+                } else {
+                    tr!(
+                        "Тебе вибив {killer} — {}",
+                        "Knocked out by {killer} — {}",
+                        cause.name()
+                    )
+                }
+            });
+        Some((s, killer))
+    }
+
+    /// Our report on being knocked out is up, and may be put away (the round goes on).
+    pub(super) fn br_report_up(&self) -> bool {
+        self.match_end.is_none() && self.br_out() && self.br_report().is_some()
+    }
+
+    /// Where the battle royale's round summary ends on the screen (None: not shown).
+    pub(super) fn br_summary_bottom(&self) -> Option<f32> {
+        let (s, killer) = self.br_report()?;
         let again = if self.can_play_again() { 44.0 } else { 0.0 };
-        Some(screen_height() * 0.12 + 100.0 + if killer { 28.0 } else { 0.0 } + again)
+        Some(screen_height() * REPORT_TOP + report_height(&s, killer.is_some()) + again)
     }
 
     /// Out of the battle royale: whom we watch, and how the round went.
@@ -37,60 +89,106 @@ impl GameClient {
             ui.centered(&line, w / 2.0, h - 14.0, 16, TEXT);
         }
         // the round in numbers (once out, or when it is over)
-        let Some(s) = self.br.as_ref().and_then(|b| b.summary.clone()) else {
+        let Some((s, killer)) = self.br_report() else {
             return;
         };
-        if !(self.br_out() || self.match_end.is_some()) || self.killcam.is_some() {
-            return;
+        let won = s.place == 1;
+        let pw = 700.0f32.min(w - 20.0);
+        let (x, y0) = ((w - pw) / 2.0, h * REPORT_TOP);
+        let ph = report_height(&s, killer.is_some());
+        soft_rect(
+            x,
+            y0,
+            pw,
+            ph,
+            if won {
+                Color::new(0.22, 0.16, 0.02, 0.8)
+            } else {
+                Color::new(0.0, 0.0, 0.0, 0.6)
+            },
+        );
+        if won {
+            round_rect(x, y0, pw, 4.0, 2.0, ACCENT);
         }
-        let pw = 620.0f32.min(w - 20.0);
-        let (x, y0) = ((w - pw) / 2.0, h * 0.12);
+        let mut y = y0;
         // who got us, above the rest
-        let killer = self
-            .death_info
-            .as_ref()
-            .filter(|_| s.place != 1)
-            .map(|(killer, cause, _)| {
-                if killer.is_empty() {
-                    tr!("Ти вибув ({})", "You are out ({})", cause.name())
-                } else {
-                    tr!(
-                        "Тебе вибив {killer} — {}",
-                        "Knocked out by {killer} — {}",
-                        cause.name()
-                    )
-                }
-            });
-        let extra = if killer.is_some() { 28.0 } else { 0.0 };
-        soft_rect(x, y0, pw, 100.0 + extra, Color::new(0.0, 0.0, 0.0, 0.55));
         if let Some(k) = &killer {
-            ui.centered(k, w / 2.0, y0 + 26.0, 17, MUTED);
+            ui.centered(k, w / 2.0, y + 26.0, 17, MUTED);
+            y += KILLER_H;
         }
-        let y = y0 + extra;
-        let title = if s.place == 1 {
-            t("ПЕРЕМОГА!", "WINNER!").to_string()
+        // the place
+        if won {
+            ui.centered(t("ПЕРЕМОГА!", "WINNER!"), w / 2.0, y + 40.0, 36, ACCENT);
+            let of = tr!("Останній із {} гравців", "The last of {} players", s.of);
+            ui.centered(&of, w / 2.0, y + 64.0, 16, TEXT);
+        } else if s.place == 0 {
+            ui.centered(
+                t(
+                    "Ти вибув — загін ще в грі",
+                    "You are out — your squad plays on",
+                ),
+                w / 2.0,
+                y + 40.0,
+                24,
+                TEXT,
+            );
+            ui.centered(
+                t(
+                    "Підсумок оновлюється, поки загін воює",
+                    "The report updates while your squad fights",
+                ),
+                w / 2.0,
+                y + 64.0,
+                14,
+                MUTED,
+            );
         } else {
-            tr!("Місце #{} з {}", "Place #{} of {}", s.place, s.of)
-        };
-        ui.centered(
-            &title,
-            w / 2.0,
-            y + 30.0,
-            26,
-            if s.place == 1 { ACCENT } else { TEXT },
-        );
-        let mins = (s.survived / 60.0) as u32;
-        let secs = (s.survived % 60.0) as u32;
+            ui.centered(
+                &tr!("#{} із {}", "#{} of {}", s.place, s.of),
+                w / 2.0,
+                y + 44.0,
+                32,
+                TEXT,
+            );
+        }
+        y += TITLE_H;
+        // our numbers
+        let me = &s.me;
         let line = tr!(
-            "Вбивства {} · Урон {:.0} · Найдальше {:.0} м · Протримався {}:{:02}",
-            "Kills {} · Damage {:.0} · Longest {:.0} m · Survived {}:{:02}",
-            s.kills,
-            s.damage,
-            s.longest,
-            mins,
-            secs
+            "Вбивства {} · Збиття {} · Допомоги {} · Шкода {:.0} · Найдальше {:.0} м",
+            "Kills {} · Knocks {} · Assists {} · Damage {:.0} · Longest {:.0} m",
+            me.kills,
+            me.knocks,
+            me.assists,
+            me.damage,
+            me.longest
         );
-        ui.centered(&line, w / 2.0, y + 58.0, 16, TEXT);
+        ui.centered(
+            &ui.fit(&line, 16, false, pw - 24.0),
+            w / 2.0,
+            y + 18.0,
+            16,
+            TEXT,
+        );
+        let secs = me.survived as u32;
+        let line = tr!(
+            "Підняв {} (під вогнем {}) · Протримався {}:{:02} · Пішки {} · За кермом {}",
+            "Picked up {} ({} under fire) · Survived {}:{:02} · On foot {} · Driving {}",
+            me.revives,
+            me.revives_under_fire,
+            secs / 60,
+            secs % 60,
+            way(me.walked),
+            way(me.driven)
+        );
+        ui.centered(
+            &ui.fit(&line, 15, false, pw - 24.0),
+            w / 2.0,
+            y + 40.0,
+            15,
+            MUTED,
+        );
+        y += STATS_H;
         let total = tr!(
             "Усього на сервері: матчів {} · перемог {} · вбивств {} · найкраще місце #{}",
             "On this server: matches {} · wins {} · kills {} · best place #{}",
@@ -99,21 +197,37 @@ impl GameClient {
             s.total_kills,
             s.best.max(1)
         );
-        ui.centered(&total, w / 2.0, y + 82.0, 14, MUTED);
+        ui.centered(
+            &ui.fit(&total, 14, false, pw - 24.0),
+            w / 2.0,
+            y + 20.0,
+            14,
+            MUTED,
+        );
+        y = y0 + ph;
         if self.can_play_again() {
-            let again = t(
-                "Enter — грати знову (новий матч)  ·  Esc → «У лобі»",
-                "Enter — play again (a new match)  ·  Esc → «To the lobby»",
-            );
+            // out while the round goes on: watch it, or go; at its end: play again
+            // (letters bound to nothing by default; Enter is the chat's)
+            let again = if self.match_end.is_none() {
+                t(
+                    "K — дивитися далі  ·  L — у лобі  ·  P — грати знову",
+                    "K — watch on  ·  L — to the lobby  ·  P — play again",
+                )
+            } else {
+                t(
+                    "L — у лобі  ·  P — грати знову (новий матч)",
+                    "L — to the lobby  ·  P — play again (a new match)",
+                )
+            };
             let aw = ui.width(again, 17, true) + 32.0;
             soft_rect(
                 (w - aw) / 2.0,
-                y + 108.0,
+                y + 8.0,
                 aw,
                 34.0,
                 Color::new(0.1, 0.35, 0.15, 0.75),
             );
-            ui.centered(again, w / 2.0, y + 131.0, 17, GOOD);
+            ui.centered(again, w / 2.0, y + 31.0, 17, GOOD);
         }
     }
 

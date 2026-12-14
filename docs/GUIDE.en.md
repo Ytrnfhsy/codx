@@ -54,7 +54,7 @@ Modes:
   is as new: loot, damage, health and the warm-up's score are reset. Squads come together in the
   main lobby (see "Playing"): the server keeps places for the rest of a squad for 30 s and does
   not start the match before. Once out (or when the round is
-  over), `Enter` or "Play again" in the `Esc` menu goes back to the main lobby and looks for a
+  over), `P` or "Play again" in the `Esc` menu goes back to the main lobby and looks for a
   new match at once (a squad's leader looks, the others get ready). Players who picked no squad fill the incomplete ones in
   the order they joined, then bots. Squadmates do not hurt each other, see each other's
   markers, their marks on the map, the squad panel on the left with their health and
@@ -147,8 +147,26 @@ Modes:
   peeking at the enemy), and the round goes on as long as anyone in your squad still fights,
   even if only bots. Leaving the game in the middle of a round counts as being knocked out (a
   box with your things, a place, a kill for whoever downed you).
-  At the end there is a **round summary**: place, kills, damage, the longest kill, time in the
-  game, and the player's overall stats on this server (matches, wins, kills, best place). The
+  Once you are out, **your report** comes up: "#7 of 64" (or "You are out — your squad plays
+  on"), your kills, knocks, assists (a hit within 10 s before somebody else's kill), damage, the
+  longest kill, how many times you picked squadmates up (and how many under fire: you or the
+  one on the ground was hit while you did), time in the game, metres on foot and driving.
+  `K` puts it away to watch on, `L` goes to the lobby, `P` plays again (also in the `Esc` menu;
+  `Enter` is the chat's: while the chat is open no key acts on the screens under it). At the
+  match's end everybody, those watching too, gets **the same results screen as TDM and
+  Sabotage**: the winner at the top (the winners get a gold "WINNER!" banner) and your place;
+  the **MVP** on the stand in their own character (kills, damage, pick-ups, squad place);
+  **awards**: most kills, most damage, longest kill, best medic, lasted longest (from a minute),
+  knocks, squad player, headshots, blasts; **best moments with replays**: the match's last shot
+  (the main one), kills from 300+ m, squads wiped out, pick-ups under fire, streaks (3+ kills,
+  each within 6 s of the one before). The server records these replays (it sees the whole
+  island) and sends them during the final killcam and the results, the main one first; one
+  that has not arrived is shown as a card. The battle royale's best player scores 100 a kill,
+  40 a knock, 40 an assist, 0.3 a point of damage, 60 a pick-up (+40 under fire) and up to 200
+  for the squad's place (all of it for the winners, nothing for the first squad out); the
+  winner is not always the MVP. `Tab`: the table with the squad's place, kills, assists and
+  damage. At the bottom of your report, the player's
+  overall stats on this server (matches, wins, kills, best place). Theoverall stats on this server (matches, wins, kills, best place). The
   server keeps them in `br_stats.json` under the game installation's key, so somebody else's
   name does not give you somebody else's stats.
   Items are picked up from up to 2.3 m away: the one you look at (it is lit with a ring). Jeeps
@@ -248,8 +266,8 @@ installs updates by itself (see [Updates](#updates)). Builds of a release tag ar
 * A list of an older version (v0.23) does not look for servers itself: "PLAY" then asks the
   servers from the game and takes the whole squad there.
 * **In a match**: `Esc`, "Leave the match" leads back to the lobby, the squad stays. Out of a
-  battle royale or the round over: `Enter` or "Play again" (the squad looks for a new match at
-  once) or "To the lobby".
+  battle royale or the round over: `P` or "Play again" (the squad looks for a new match at
+  once) or `L` / "To the lobby" (with the mouse too on the results screen).
 * Without the public list (none set, or down) "PLAY" asks the known servers itself and picks
   the closest; there is no squad then.
 * An older version of the game sees "Update the game" from a newer list or server: the Update
@@ -815,6 +833,7 @@ An example: [`server.example.json`](../server.example.json). The main fields:
 | `max_rewind` | how many seconds lag compensation rewinds hits at most (0.4 by default; 0-1). A trade-off: more, and players with a high ping need not lead a moving target, but those they shoot die "behind cover already" more often; less, the other way round. 0.4 s covers a ping of ~250 ms and ~150 ms of interpolation |
 | `reconnect` | how many seconds to keep the place of a player whose connection dropped (not one who left): `{"br": 60, "team": 120}` (0-600; 0: keep nothing). In TDM and Sabotage the player leaves the field while their team, scoreboard row and score wait for them (they drop the bomb); in a battle royale, only while the round runs and they are alive, they stand where they were and can be shot. Back with the same player key (see "What records are kept under"), they go on as they were; not in time, in a team mode they are removed, in a battle royale they are out. A new connection with the same key takes the place at once: the old game (crashed, or in another window or on another computer) is told "you joined this game from another window or computer" |
 | `postmatch_time` | seconds between matches: the final killcam, the results and the best moments (5–90, 20 by default) |
+| `bot_stats`, `bot_stats_humans` | bots in the statistics at a match's end: `"show"`, `"hide"`, or `"auto"` (the default): hidden once `bot_stats_humans` people play (8 by default). Hidden bots are left out of the tables at the end, the MVP and the awards, the best moments, and the battle royale's report (bot squadmates' rows and their moments). Your own moments (bots you killed too) and your place in a battle royale stay; the `Tab` table during the match shows everybody. For TDM, Sabotage and the battle royale. A player can hide bots for themselves too: "Hide bots in the statistics" in the settings |
 | `min_players` | how many players a match needs to start (until then, warm-up) |
 | `ready_check`, `ready_timeout` | wait for everybody's "Ready", but not for ever: once somebody is ready the rest get `ready_timeout` seconds (30), and with nobody ready twice as long (0: wait for everyone); the battle royale asks for no "Ready": it has the `br.warmup` warm-up, and with `ready_check: false` it starts at once |
 | `br.warmup` | seconds of warm-up on the island before the plane (60); no more than 10 on a full server |
@@ -1053,6 +1072,7 @@ Three ways, all with the same commands:
 | `down <id\|name> [here\|<id\|name>]` | knock a player (a bot) of your own squad down, lying 1.5 m in front of you |
 | `bring <id\|name> [metres]` | put a player N m (3 by default) in front of you |
 | `bots passive on\|off` | bots walk about but never shoot or throw |
+| `zone next` | battle royale: the zone shrinks now, over 15 s (repeat it to get to the final quickly) |
 | `plant here` | the bomb is planted on the site nearest you (Sabotage), to try defusing |
 | `give gun <gun>` / `give sight <0..4>` | a gun in your hand / a sight on it (battle royale) |
 | `land` | onto dry ground below you (straight out of the plane) |
@@ -1075,6 +1095,27 @@ toon-warfare --host --map depot --mode sab --bots 5 --rcon test             # Sa
 In the game: `T` (chat) → `/rcon login test`, then `/rcon drop here`, `/rcon down <mate's name>`
 (the name is in the squad list or `/rcon status`), `/rcon give bomb`. Without `--rcon`, in-game
 administration is off.
+
+**Getting to a battle royale's end quickly** (your report, the results screen, the MVP, the
+awards, the moments' replays):
+
+```sh
+toon-warfare --host --map island --mode br --bots 15 --squad 2 --rcon test
+```
+
+1. Jump, and let the bots fight for 2–3 minutes (that is where moments come from: kills from
+   afar, squads wiped out, streaks). `T` → `/rcon login test; set postmatch 40` for a longer
+   results screen.
+2. `/rcon zone next`: the zone shrinks now, over 15 s; repeat every ~20 s.
+3. **Your report:** die (or `/rcon kill <your name>`) while your squadmate lives: "You are out —
+   your squad plays on"; `K` to watch on.
+4. **The end:** when one squad is left (or every person is out), the results screen as in
+   Sabotage; `Tab` for the table, `Space` for the next moment.
+5. **Winning:** `/rcon status` (the squad is in the "team" column), then `/rcon kill <id>` for
+   everybody not in your squad: the gold "WINNER!" banner.
+
+How long the replays took and how much they weighed is in the server log: "Повтори моментів:
+… має всі 6 за 4.8 с, 65.6 КБ".
 
 > ⚠️ The web panel works over plain HTTP. To manage it over the internet, put an HTTPS proxy
 > (nginx/Caddy, or a Cloudflare Tunnel) in front of it or open the TCP port only to your own IPs.

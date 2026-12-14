@@ -746,6 +746,7 @@ impl Game {
                 }
                 if let Some(ap) = self.pm(a) {
                     ap.br_dmg += dealt;
+                    ap.ms.knocks += 1;
                 }
                 self.send(
                     a,
@@ -858,6 +859,13 @@ impl Game {
                     name,
                     far
                 ))]);
+            }
+        }
+        // the battle royale's moments: a kill from afar, the last of a squad, and the
+        // latest kill (the round's last shot, once it is over)
+        if self.mode == Mode::Br && self.br.running && !warmup {
+            if let Some(a) = attacker.filter(|a| *a != victim) {
+                self.br_kill_moments(a, victim, dist as f32, cause, vsquad);
             }
         }
         let Some(v) = self.pm(victim) else { return };
@@ -1030,6 +1038,14 @@ impl Game {
             self.record_fight(victim, attacker, cause, headshot, dist as f32);
             self.note_for_awards(victim, attacker, cause, headshot, dist as f32);
         }
+        self.br_clip_kill(toon_shared::protocol::ClipKill {
+            t: self.time,
+            killer: attacker,
+            victim,
+            cause,
+            headshot,
+            gear,
+        });
         self.broadcast(S2C::Kill {
             killer: attacker,
             victim,

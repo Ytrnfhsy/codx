@@ -192,7 +192,7 @@ impl GameClient {
             return;
         }
         let again = crate::binds::pressed(Action::Inventory) && self.now > self.inventory_opened;
-        if is_key_pressed(KeyCode::Escape) || again {
+        if self.keys_free() && is_key_pressed(KeyCode::Escape) || again {
             self.overlay = Overlay::None;
             return;
         }
@@ -532,7 +532,7 @@ impl GameClient {
             g.net.send(toon_shared::protocol::C2S::Box(BoxCmd::Close));
         };
         let again = crate::binds::pressed(Action::Use) && self.now > self.inventory_opened;
-        if is_key_pressed(KeyCode::Escape) || again || !self.alive {
+        if self.keys_free() && is_key_pressed(KeyCode::Escape) || again || !self.alive {
             close(self);
             return;
         }

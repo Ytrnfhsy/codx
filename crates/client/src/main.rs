@@ -5,12 +5,14 @@ mod args;
 mod audio;
 mod binds;
 mod character;
+mod clips;
 mod clock;
 mod effects;
 mod game;
 mod gpu_timer;
 mod highlights;
 mod hud;
+mod keys;
 mod killcam;
 mod level;
 mod loadout_menu;
@@ -1012,22 +1014,21 @@ fn game_keys(g: &mut GameClient, input: &FrameInput, settings: &mut Settings) ->
     } = *input;
     // ---- keyboard routing
     let mut chars_for_ui: Vec<char> = Vec::new();
-    if let Some((text, team)) = g.chat_input.as_mut() {
-        for c in chars {
-            if !c.is_control() && text.chars().count() < 120 {
-                text.push(*c);
-            }
-        }
-        if backspace {
-            text.pop();
-        }
-        if enter {
-            let (t, team) = (text.clone(), *team);
-            g.chat_input = None;
-            g.send_chat(t, team);
-        } else if is_key_pressed(KeyCode::Escape) {
-            g.chat_input = None;
-        }
+    // (the chat open, every key of this frame is its own: see `keys`)
+    let chat = keys::chat(
+        &mut g.chat_input,
+        &keys::ChatKeys {
+            chars: chars.clone(),
+            backspace,
+            enter,
+            escape: is_key_pressed(KeyCode::Escape),
+        },
+    );
+    g.chat_took_keys = chat.took_keys();
+    if let keys::Chat::Sent(t, team) = chat {
+        g.send_chat(t, team);
+    } else if g.chat_took_keys {
+        // (typing, or put away with Esc: no other key acts this frame)
     } else if g.overlay == Overlay::None {
         use binds::Action;
         if binds::pressed(Action::ChatAll) {
@@ -1087,7 +1088,9 @@ fn grab_mouse(app: &mut App, g: &mut GameClient) {
     } = app;
     // ---- cursor grab
     // (the big map wants the cursor too: a click puts a marker on it)
-    let want_grab = g.overlay == Overlay::None && g.chat_input.is_none() && !g.big_map;
+    // (the results screen too: its buttons)
+    let want_grab =
+        g.overlay == Overlay::None && g.chat_input.is_none() && !g.big_map && !g.summary_active();
     if want_grab != *grabbed {
         set_cursor_grab(want_grab);
         show_mouse(!want_grab);
@@ -1272,6 +1275,7 @@ fn render_game(app: &mut App, g: &mut GameClient) -> (render::View, Vec<render::
     }
     // between matches the world is seen only in the results screen's window,
     // through the eyes of whoever made the moment
+    g.hide_bot_stats = settings.hide_bot_stats;
     let summary = g.summary_active();
     let (view, tags) = if summary {
         let (rw, rh) = summary::reel_size();
@@ -1429,8 +1433,8 @@ fn draw_game_hud(
     if let Some(rect) = g.skin_preview {
         render::draw_skin_preview(mats, settings.skin, rect, clock::now() as f32);
     }
-    if let Some((rect, team, weapon)) = g.mvp_preview.filter(|_| g.summary_active()) {
-        render::draw_soldier_preview(mats, 0, team, weapon, rect, clock::now() as f32);
+    if let Some((rect, team, weapon, skin)) = g.mvp_preview.filter(|_| g.summary_active()) {
+        render::draw_soldier_preview(mats, skin, team, weapon, rect, clock::now() as f32);
     }
     if let Some(a @ (hud::HudAction::Leave | hud::HudAction::PlayAgain)) = action {
         forget_match(settings);

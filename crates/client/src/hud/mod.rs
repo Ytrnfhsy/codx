@@ -55,6 +55,25 @@ fn with_alpha(c: Color, a: f32) -> Color {
 }
 
 impl GameClient {
+    /// The results screens' keys (not Enter: it sends the chat): K puts the report on
+    /// being knocked out away, L goes to the lobby, P plays again (a battle royale).
+    fn end_keys(&mut self) -> Option<HudAction> {
+        let report = self.br_report_up();
+        let on_results = self.can_play_again() || self.summary_active();
+        if !on_results {
+            return None;
+        }
+        let again = self.can_play_again();
+        match crate::keys::end_key(self.keys_free(), is_key_pressed, report, again)? {
+            crate::keys::EndKey::Hide => {
+                self.br_report_closed = true;
+                None
+            }
+            crate::keys::EndKey::Lobby => Some(HudAction::Leave),
+            crate::keys::EndKey::PlayAgain => Some(HudAction::PlayAgain),
+        }
+    }
+
     pub fn draw_hud(
         &mut self,
         ui: &mut Ui,
@@ -69,10 +88,16 @@ impl GameClient {
 
         // between matches: the results, the best moments (Tab shows the table)
         let tab = crate::binds::down(Action::Scoreboard) && self.chat_input.is_none();
+        if self.summary_active() && tab {
+            // (the table over it: the best player's figure is not drawn on top)
+            self.mvp_preview = None;
+        }
         if self.summary_active() && !tab {
-            self.draw_summary(ui);
+            let clicked = self.draw_summary(ui);
             self.draw_chat(ui);
-            return self.draw_overlay(ui, settings);
+            let keyed = self.end_keys();
+            let overlay = self.draw_overlay(ui, settings);
+            return overlay.or(clicked).or(keyed);
         }
         if self.killcam.is_some() && !self.summary_active() {
             self.draw_killcam(ui);
@@ -227,8 +252,8 @@ impl GameClient {
             self.draw_squad_panel(ui);
             self.draw_br_out(ui);
         }
-        if self.can_play_again() && self.chat_input.is_none() && is_key_pressed(KeyCode::Enter) {
-            return Some(HudAction::PlayAgain);
+        if let Some(a) = self.end_keys() {
+            return Some(a);
         }
         if self.alive && self.body.swimming(&self.world) {
             let (w, h) = (screen_width(), screen_height());

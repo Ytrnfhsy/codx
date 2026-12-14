@@ -252,8 +252,18 @@ impl GameClient {
             let clock = (now - self.match_t0) as f32;
             self.highlights.update(&self.recorder, clock);
         }
+        // (a battle royale's moments come from the server: their replays as they arrive)
+        self.sync_br_moments();
+        // (bots' moments left out when bots are hidden, unless they are ours)
+        if self.summary_active() && self.stats_hide_bots() {
+            let bot = |id: u8| self.scoreboard.iter().any(|r| r.id == id && r.bot);
+            let me = self.my_id;
+            self.highlights
+                .clips
+                .retain(|c| c.who().0 == me || c.who().1 == me || !bot(c.who().0));
+        }
         if self.summary_active() && self.killcam.is_none() && !self.highlights.clips.is_empty() {
-            if is_key_pressed(KeyCode::Space) {
+            if self.keys_free() && is_key_pressed(KeyCode::Space) {
                 self.reel += 1;
             }
             let n = self.highlights.clips.len();
@@ -265,7 +275,7 @@ impl GameClient {
                 }
                 self.reel += 1;
             }
-        } else if self.summary_active() && is_key_pressed(KeyCode::Space) {
+        } else if self.summary_active() && self.keys_free() && is_key_pressed(KeyCode::Space) {
             // next moment now
             self.killcam = None;
             self.reel += 1;
