@@ -142,6 +142,9 @@ impl Game {
             self.sync_lying();
         }
 
+        // (the battle royale's moments are replayed from what the server saw)
+        self.br_clip_record();
+
         if self.time >= self.next_housekeeping {
             let _p = prof::scope("housekeeping (bots, scoreboard)");
             self.next_housekeeping = self.time + 1.0;

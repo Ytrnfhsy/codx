@@ -1038,6 +1038,14 @@ impl Game {
             self.record_fight(victim, attacker, cause, headshot, dist as f32);
             self.note_for_awards(victim, attacker, cause, headshot, dist as f32);
         }
+        self.br_clip_kill(toon_shared::protocol::ClipKill {
+            t: self.time,
+            killer: attacker,
+            victim,
+            cause,
+            headshot,
+            gear,
+        });
         self.broadcast(S2C::Kill {
             killer: attacker,
             victim,

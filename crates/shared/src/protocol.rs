@@ -722,6 +722,8 @@ pub enum MomentKind {
     ReviveUnderFire,
     /// The last of a whole squad.
     SquadWipe,
+    /// Three kills or more in a row, each within seconds of the one before.
+    Streak,
 }
 
 impl MomentKind {
@@ -735,22 +737,76 @@ impl MomentKind {
                 "Picked up a squadmate under fire",
             ),
             MomentKind::SquadWipe => t("Знищив загін", "Wiped out a squad"),
+            MomentKind::Streak => t("Серія вбивств", "A killing streak"),
         }
     }
 }
 
-/// One moment of the round: who, whom, how far (metres) and with what.
+/// One moment of the round, for the screen at the match's end: who, whom, how far
+/// (metres; kills in a streak) and with what, and when (seconds into the match). Its
+/// replay comes in `S2C::ClipPart`s numbered by its place in `MatchSummary::moments`.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct BrMoment {
     pub kind: MomentKind,
-    pub who: String,
+    pub who: u8,
+    pub who_name: String,
     pub whom: String,
     pub value: f32,
     pub weapon: Option<WeaponId>,
-    /// Ours (it was us).
-    pub mine: bool,
+    pub clock: f32,
     /// `who` is a bot (the player may hide bots' moments for themselves).
     pub bot: bool,
+    /// A replay of it is coming.
+    pub clip: bool,
+}
+
+/// A kill in a moment's replay.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ClipKill {
+    pub t: f64,
+    pub killer: Option<u8>,
+    pub victim: u8,
+    pub cause: Cause,
+    pub headshot: bool,
+    pub gear: Gear,
+}
+
+/// One tick of a moment's replay: the players, the vehicles and things around, and the
+/// shots fired.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ClipFrame {
+    pub t: f64,
+    pub players: Vec<PlayerSnap>,
+    pub ents: Vec<EntSnap>,
+    pub shots: Vec<ShotFx>,
+}
+
+/// A moment's replay, recorded by the server (a player's game sees only what is near
+/// them): a few seconds around it, the players and vehicles within reach of it.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Clip {
+    /// The moment itself, and whose eyes see it.
+    pub t: f64,
+    pub who: u8,
+    pub whom: Option<u8>,
+    pub frames: Vec<ClipFrame>,
+    pub kills: Vec<ClipKill>,
+    /// Names and sides of the players in it.
+    pub names: Vec<(u8, String, Team)>,
+}
+
+impl Clip {
+    /// Encoded and squeezed (LZ4), to be cut in pieces; and how big it was before.
+    pub fn pack(&self) -> (Vec<u8>, usize) {
+        let raw = crate::net::encode(self);
+        (lz4_flex::compress_prepend_size(&raw), raw.len())
+    }
+
+    /// From the pieces put back together (None: broken).
+    pub fn unpack(data: &[u8]) -> Option<Clip> {
+        let raw = lz4_flex::decompress_size_prepended(data).ok()?;
+        crate::net::decode(&raw)
+    }
 }
 
 /// How our battle royale round went: our place, our numbers and our squad's, the round's
@@ -1001,6 +1057,14 @@ pub enum S2C {
     },
     /// The match's best players, for the screen between matches.
     MatchSummary(MatchSummary),
+    /// A piece of a moment's replay (`MatchSummary::moments[clip]`): a `Clip`, encoded
+    /// and squeezed with LZ4, cut in `parts`, sent a little at a time between matches.
+    ClipPart {
+        clip: u8,
+        part: u16,
+        parts: u16,
+        data: Vec<u8>,
+    },
     RoundEnd {
         winner: Option<Team>,
         text: String,
@@ -1066,6 +1130,7 @@ impl S2C {
             S2C::Artillery { .. } => "Artillery",
             S2C::MatchEnd { .. } => "MatchEnd",
             S2C::MatchSummary(..) => "MatchSummary",
+            S2C::ClipPart { .. } => "ClipPart",
             S2C::RoundEnd { .. } => "RoundEnd",
             S2C::BombEvent { .. } => "BombEvent",
             S2C::RconReply(..) => "RconReply",
@@ -1185,6 +1250,8 @@ pub struct MatchSummary {
     /// Bots are left out of the match's statistics (`bot_stats`): the tables at the end
     /// show people only.
     pub hide_bots: bool,
+    /// Battle royale: the match's moments, the main one first.
+    pub moments: Vec<BrMoment>,
     pub next_map: MapId,
     pub next_mode: Mode,
     /// Seconds until the next match.

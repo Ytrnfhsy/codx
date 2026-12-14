@@ -634,6 +634,8 @@ pub struct GameClient {
     pub highlights: crate::highlights::Highlights,
     /// The results of the match just over (the screen between matches), and when.
     pub summary: Option<(MatchSummary, f64)>,
+    /// The battle royale moments' replays, as their pieces come in.
+    pub clips: crate::clips::ClipsIn,
     /// The player's own choice to leave bots out of the statistics (from the settings).
     pub hide_bot_stats: bool,
     /// Where the results screen shows its best player (side, gun).
@@ -992,6 +994,7 @@ impl GameClient {
             highlights: Default::default(),
             summary: None,
             hide_bot_stats: false,
+            clips: Default::default(),
             reel: 0,
             reel_texture: None,
             mvp_preview: None,

@@ -597,7 +597,14 @@ impl GameClient {
             S2C::MatchSummary(sum) => {
                 self.summary = Some((sum, now));
                 self.reel = 0;
+                self.clips = Default::default();
             }
+            S2C::ClipPart {
+                clip,
+                part,
+                parts,
+                data,
+            } => self.clips.add(clip, part, parts, data),
             S2C::MatchEnd { winner, text } => {
                 self.match_end = Some((text, winner, now));
                 self.queue_final_killcam(now);

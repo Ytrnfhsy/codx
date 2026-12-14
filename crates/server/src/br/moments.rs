@@ -2,6 +2,7 @@
 //! picked up under fire, the last shot) and each player's numbers for the report at the
 //! end (`BrSummary`).
 
+use super::clips::{STREAK, STREAK_GAP};
 use super::*;
 use crate::game::Player;
 use toon_shared::physics::Chute;
@@ -12,26 +13,39 @@ use toon_shared::weapons::Cause;
 pub const LONG_KILL: f32 = 300.0;
 
 impl Game {
-    /// A moment of `who`'s.
+    /// A moment of `who`'s, to `whom`, now.
     fn br_moment(
         &self,
         kind: MomentKind,
         who: u8,
-        whom: &str,
+        whom: u8,
         value: f32,
         weapon: Option<WeaponId>,
     ) -> Option<Moment> {
         let p = self.p(who)?;
+        let v = self.p(whom);
         Some(Moment {
             kind,
             who,
             squad: p.squad,
             name: p.name.clone(),
             bot: p.is_bot(),
-            whom: whom.to_string(),
+            whom: v.map(|v| v.name.clone()).unwrap_or_default(),
+            whom_id: v.map(|v| v.id),
             value,
             weapon,
+            t0: self.time,
+            t: self.time,
+            at: std::iter::once(p.body.pos)
+                .chain(v.map(|v| v.body.pos))
+                .collect(),
         })
+    }
+
+    /// Keeps a moment, its replay cut once its tail is in.
+    fn br_keep(&mut self, m: Moment) {
+        self.br.moments.push(m);
+        self.br_clip_later(self.br.moments.len() - 1);
     }
 
     /// `killer` killed `victim` (of squad `vsquad`) from `far` m: a long kill, the last of
@@ -44,14 +58,13 @@ impl Game {
         cause: Cause,
         vsquad: u8,
     ) {
-        let whom = self.p(victim).map(|v| v.name.clone()).unwrap_or_default();
         let weapon = match cause {
             Cause::Weapon(w) => Some(w),
             _ => None,
         };
         if far >= LONG_KILL {
-            if let Some(m) = self.br_moment(MomentKind::LongKill, killer, &whom, far, weapon) {
-                self.br.moments.push(m);
+            if let Some(m) = self.br_moment(MomentKind::LongKill, killer, victim, far, weapon) {
+                self.br_keep(m);
             }
         }
         // the last of a squad of two or more standing (those knocked down bleed out)
@@ -67,15 +80,48 @@ impl Game {
                 if let Some(m) = self.br_moment(
                     MomentKind::SquadWipe,
                     killer,
-                    &whom,
+                    victim,
                     squad.len() as f32,
                     weapon,
                 ) {
-                    self.br.moments.push(m);
+                    self.br_keep(m);
                 }
             }
         }
-        self.br.last_kill = self.br_moment(MomentKind::LastShot, killer, &whom, far, weapon);
+        // kills in a row: a streak from the third, one moment growing with each
+        let now = self.time;
+        let run = self.br.clips.runs.entry(killer).or_default();
+        if run.last().is_some_and(|t| now - t > STREAK_GAP) {
+            run.clear();
+        }
+        run.push(now);
+        let (n, first) = (run.len(), run[0]);
+        if n >= STREAK {
+            let open =
+                self.br.moments.iter().rposition(|m| {
+                    m.kind == MomentKind::Streak && m.who == killer && m.t0 == first
+                });
+            match open {
+                Some(i) => {
+                    let pos = self.p(killer).map(|p| p.body.pos);
+                    let vpos = self.p(victim).map(|p| p.body.pos);
+                    let m = &mut self.br.moments[i];
+                    m.value = n as f32;
+                    m.t = now;
+                    m.at.extend(pos.into_iter().chain(vpos));
+                    self.br_clip_later(i);
+                }
+                None => {
+                    if let Some(mut m) =
+                        self.br_moment(MomentKind::Streak, killer, victim, n as f32, weapon)
+                    {
+                        m.t0 = first;
+                        self.br_keep(m);
+                    }
+                }
+            }
+        }
+        self.br.last_kill = self.br_moment(MomentKind::LastShot, killer, victim, far, weapon);
     }
 
     /// `reviver` picked `downed` up: counted, and remembered if somebody was shooting at
@@ -83,7 +129,7 @@ impl Game {
     /// `hit_down`: when the one picked up was last hit, read before the revive stamps it.
     pub(crate) fn br_revived(&mut self, reviver: u8, downed: u8, hit_down: f64) {
         let Some(v) = self.p(downed) else { return };
-        let (since, whom) = (v.revive_since, v.name.clone());
+        let since = v.revive_since;
         let hit_up = self.p(reviver).map_or(f64::NEG_INFINITY, |r| r.last_damage);
         // (hit after it began: the hit that knocked them down may come the same moment)
         let under_fire = hit_down > since || hit_up > since;
@@ -92,9 +138,11 @@ impl Game {
             r.ms.revives_under_fire += under_fire as u16;
         }
         if under_fire {
-            if let Some(m) = self.br_moment(MomentKind::ReviveUnderFire, reviver, &whom, 0.0, None)
+            if let Some(mut m) =
+                self.br_moment(MomentKind::ReviveUnderFire, reviver, downed, 0.0, None)
             {
-                self.br.moments.push(m);
+                m.t0 = since;
+                self.br_keep(m);
             }
         }
     }
@@ -102,7 +150,7 @@ impl Game {
     /// The round is over: its latest kill is its last shot.
     pub(crate) fn br_last_shot(&mut self) {
         if let Some(m) = self.br.last_kill.take() {
-            self.br.moments.push(m);
+            self.br_keep(m);
         }
     }
 

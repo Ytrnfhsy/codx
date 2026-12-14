@@ -53,6 +53,7 @@ impl Game {
             next_red: time + RED_FIRST,
             moments: Vec::new(),
             last_kill: None,
+            clips: Default::default(),
         };
         self.br_next_phase(time);
         // everyone boards

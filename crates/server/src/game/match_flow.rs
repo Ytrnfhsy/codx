@@ -556,10 +556,16 @@ impl Game {
         .take(9)
         .collect();
         let (next_map, next_mode) = self.peek_next();
+        let moments = if br {
+            self.br_pick_moments()
+        } else {
+            Vec::new()
+        };
         let summary = MatchSummary {
             mvp,
             awards,
             hide_bots,
+            moments,
             next_map,
             next_mode,
             secs: self.cfg.postmatch_time,

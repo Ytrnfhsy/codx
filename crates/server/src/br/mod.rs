@@ -5,6 +5,7 @@
 mod airdrop;
 mod awards;
 mod bot_goal;
+pub mod clips;
 mod downed;
 mod inventory;
 mod loot;
@@ -117,8 +118,14 @@ pub struct Moment {
     pub name: String,
     pub bot: bool,
     pub whom: String,
+    pub whom_id: Option<u8>,
     pub value: f32,
     pub weapon: Option<WeaponId>,
+    /// When it happened (a streak: from its first kill to its latest), and where its two
+    /// players were (what its replay shows is around them).
+    pub t0: f64,
+    pub t: f64,
+    pub at: Vec<Vec3>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -127,6 +134,8 @@ pub struct BrState {
     pub moments: Vec<Moment>,
     /// The latest kill (the round's last shot once it is over).
     pub last_kill: Option<Moment>,
+    /// The moments' replays.
+    pub clips: clips::Clips,
     /// A round is under way (the plane took off).
     pub running: bool,
     pub plane_from: Vec3,

@@ -328,7 +328,50 @@ fn run(s: &Scene, threads: usize, whole: bool, plain: bool) {
         mean("down, the busiest client (B/tick)") * tps / 1000.0,
         mean("up per client (B/tick)") * tps / 1000.0,
     );
+    if s.mode == Mode::Br {
+        clip_report(&mut g);
+    }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The moments' replays: the history kept, the clips cut so far, and what a player
+/// watching the results would be sent if the match ended now.
+fn clip_report(g: &mut Game) {
+    let history = g.br.clips.ring_bytes();
+    let frames = g.br.clips.ring.len();
+    let moments = g.br.moments.len();
+    let shown = g.br_pick_moments();
+    // (their tails recorded, the last ones cut)
+    for _ in 0..(2.0 / TICK_DT) as usize {
+        g.tick(TICK_DT);
+        g.outbox.clear();
+    }
+    let st = g.br.clips.stats.clone();
+    let packed: Vec<usize> =
+        g.br.clips
+            .shown
+            .iter()
+            .filter_map(|i| g.br.clips.cut.get(i))
+            .map(|c| c.parts.iter().map(Vec::len).sum())
+            .collect();
+    let each: usize = packed.iter().sum();
+    println!("Moment replays:\n");
+    println!(
+        "* history: {frames} ticks, {:.0} KB; moments {moments}, clips cut {} ({:.0} KB → {:.0} KB squeezed, {:.0}%)",
+        history as f64 / 1024.0,
+        st.cut,
+        st.raw as f64 / 1024.0,
+        st.packed as f64 / 1024.0,
+        st.packed as f64 / st.raw.max(1) as f64 * 100.0
+    );
+    println!(
+        "* shown at the end: {} clips, {:?} B each; {:.1} KB to each player watching, {:.1} s at {:.0} KB/s\n",
+        shown.len(),
+        packed,
+        each as f64 / 1024.0,
+        each as f32 / toon_server::br::clips::RATE,
+        toon_server::br::clips::RATE / 1000.0
+    );
 }
 
 /// The most memory the process held (MB), where the system tells it (Linux).

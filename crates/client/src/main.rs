@@ -5,6 +5,7 @@ mod args;
 mod audio;
 mod binds;
 mod character;
+mod clips;
 mod clock;
 mod effects;
 mod game;
