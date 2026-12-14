@@ -29,6 +29,10 @@ impl GameClient {
     /// The battle royale report shown now, and who got us (None: not shown).
     fn br_report(&self) -> Option<(BrSummary, Option<String>)> {
         let s = self.br.as_ref()?.summary.clone()?;
+        // (put away to watch on: the round's end brings the results)
+        if self.br_report_closed && self.match_end.is_none() {
+            return None;
+        }
         if !(self.br_out() || self.match_end.is_some()) || self.killcam.is_some() {
             return None;
         }
@@ -146,7 +150,7 @@ impl GameClient {
         // our numbers
         let me = &s.me;
         let line = tr!(
-            "Вбивства {} · Збиття {} · Допомоги {} · Урон {:.0} · Найдальше {:.0} м",
+            "Вбивства {} · Збиття {} · Допомоги {} · Шкода {:.0} · Найдальше {:.0} м",
             "Kills {} · Knocks {} · Assists {} · Damage {:.0} · Longest {:.0} m",
             me.kills,
             me.knocks,
@@ -197,10 +201,18 @@ impl GameClient {
         );
         y = y0 + ph;
         if self.can_play_again() {
-            let again = t(
-                "Enter — грати знову (новий матч)  ·  Esc → «У лобі»",
-                "Enter — play again (a new match)  ·  Esc → «To the lobby»",
-            );
+            // out while the round goes on: watch it, or go; at its end: play again
+            let again = if self.match_end.is_none() {
+                t(
+                    "Enter — дивитися далі  ·  Esc → «У лобі» або «Грати знову»",
+                    "Enter — watch on  ·  Esc → «To the lobby» or «Play again»",
+                )
+            } else {
+                t(
+                    "Enter — грати знову (новий матч)  ·  Esc → «У лобі»",
+                    "Enter — play again (a new match)  ·  Esc → «To the lobby»",
+                )
+            };
             let aw = ui.width(again, 17, true) + 32.0;
             soft_rect(
                 (w - aw) / 2.0,

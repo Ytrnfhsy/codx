@@ -206,13 +206,13 @@ impl GameClient {
         let per_col = ((room / row_h).floor() as usize).max(4);
         let cols = rows.len().div_ceil(per_col).clamp(1, 4);
         let per_col = rows.len().div_ceil(cols).max(1);
-        let pw = (w - 40.0).min(330.0 * cols as f32 + 32.0);
+        let pw = (w - 40.0).min(360.0 * cols as f32 + 32.0);
         let x0 = (w - pw) / 2.0;
         let ph = 96.0 + per_col as f32 * row_h;
         ui.panel(x0, top, pw, ph);
         self.draw_net_line(ui, w / 2.0, top + ph + 8.0);
         ui.bold(&self.server_name, x0 + 16.0, top + 30.0, 20, ACCENT);
-        let alive = rows.iter().filter(|r| r.place == 0).count();
+        let alive = rows.iter().filter(|r| r.alive).count();
         ui.text(
             &tr!(
                 "{} · {} · живих {} з {}{}",
@@ -231,8 +231,11 @@ impl GameClient {
         let col_w = (pw - 32.0) / cols as f32;
         for c in 0..cols {
             let x = x0 + 16.0 + c as f32 * col_w;
+            // (the place is the squad's: they go out together)
             ui.text(t("#   Гравець", "#   Player"), x, top + 80.0, 13, MUTED);
-            ui.text(t("Вб.", "K"), x + col_w - 40.0, top + 80.0, 13, MUTED);
+            ui.text(t("Вб.", "K"), x + col_w - 150.0, top + 80.0, 13, MUTED);
+            ui.text(t("Доп.", "A"), x + col_w - 110.0, top + 80.0, 13, MUTED);
+            ui.text(t("Шкода", "Dmg"), x + col_w - 62.0, top + 80.0, 13, MUTED);
         }
         for (i, r) in rows.iter().enumerate() {
             let (c, k) = (i / per_col, i % per_col);
@@ -265,7 +268,7 @@ impl GameClient {
             if r.squad != 0 && self.br.as_ref().is_some_and(|b| b.squad.len() > 1) {
                 name = format!("{name} ·{}", r.squad);
             }
-            while name.chars().count() > 3 && ui.width(&name, 15, false) > col_w - 80.0 {
+            while name.chars().count() > 3 && ui.width(&name, 15, false) > col_w - 190.0 {
                 name.pop();
             }
             // real players stand out from the bots
@@ -277,7 +280,9 @@ impl GameClient {
                 with_alpha(HUMAN, 0.6)
             };
             ui.text(&name, x + 30.0, yy, 15, name_c);
-            ui.text(&r.kills.to_string(), x + col_w - 40.0, yy, 15, colour);
+            ui.text(&r.kills.to_string(), x + col_w - 150.0, yy, 15, colour);
+            ui.text(&r.assists.to_string(), x + col_w - 110.0, yy, 15, colour);
+            ui.text(&r.damage.to_string(), x + col_w - 62.0, yy, 15, colour);
         }
         let specs: Vec<String> = self
             .scoreboard

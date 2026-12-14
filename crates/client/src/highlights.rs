@@ -2,9 +2,10 @@
 //! a few seconds, a very long shot, an arrow, a knife…) are kept as short replays through
 //! the killer's eyes; between matches the best three play on the results screen.
 
-use crate::killcam::{has_killcam, KillInfo, Killcam, Recorder};
+use crate::killcam::{has_killcam, Event, Frame, KillInfo, Killcam, Recorder};
 use macroquad::prelude::Texture2D;
 use toon_shared::lang::t;
+use toon_shared::protocol::{BrMoment, Clip as ServerClip, MomentKind};
 use toon_shared::tr;
 use toon_shared::weapons::{Cause, WeaponId};
 
@@ -47,12 +48,130 @@ pub struct Clip {
     pub clock: f32,
     /// A still of it for the small windows (made the first time it is shown).
     pub thumb: Option<Texture2D>,
+    /// A battle royale moment the server tells (its place in `MatchSummary::moments`),
+    /// and whether it is only a card so far: its replay has not come (yet).
+    pub moment: Option<u8>,
+    pub card: bool,
+}
+
+/// Who did what to whom in a battle royale moment, and how far.
+fn moment_line(m: &BrMoment) -> String {
+    let gun = m
+        .weapon
+        .map(|w| format!(" · {}", w.def().name()))
+        .unwrap_or_default();
+    match m.kind {
+        MomentKind::LastShot | MomentKind::LongKill => tr!(
+            "{} → {} · {:.0} м{gun}",
+            "{} → {} · {:.0} m{gun}",
+            m.who_name,
+            m.whom,
+            m.value
+        ),
+        MomentKind::ReviveUnderFire => {
+            tr!("{} підняв {}", "{} picked up {}", m.who_name, m.whom)
+        }
+        MomentKind::SquadWipe => tr!(
+            "{} → {}, останній із загону{gun}",
+            "{} → {}, the last of their squad{gun}",
+            m.who_name,
+            m.whom
+        ),
+        MomentKind::Streak => tr!(
+            "{} · {:.0} вбивств поспіль{gun}",
+            "{} · {:.0} kills in a row{gun}",
+            m.who_name,
+            m.value
+        ),
+    }
 }
 
 impl Clip {
+    /// A battle royale moment `i` of the match's summary: its replay from the server's
+    /// `clip`, or a card until it comes.
+    pub fn of_moment(i: u8, m: &BrMoment, clip: Option<&ServerClip>) -> Clip {
+        let title = match m.kind {
+            MomentKind::Streak => tr!("Серія: {:.0} вбивств", "A streak of {:.0} kills", m.value),
+            MomentKind::LongKill => tr!("Вбивство з {:.0} м", "A kill from {:.0} m", m.value),
+            k => k.title().to_string(),
+        };
+        let mut out = Clip {
+            rec: Recorder::default(),
+            info: KillInfo {
+                killer: m.who,
+                victim: u8::MAX,
+                killer_name: m.who_name.clone(),
+                victim_name: m.whom.clone(),
+                killer_team: toon_shared::Team::Allies,
+                cause: m.weapon.map_or(Cause::World, Cause::Weapon),
+                headshot: false,
+                gear: Default::default(),
+            },
+            t0: 0.0,
+            t_kill: 0.0,
+            t1: 0.0,
+            title,
+            sub: moment_line(m),
+            score: 0.0,
+            clock: m.clock,
+            thumb: None,
+            moment: Some(i),
+            card: true,
+        };
+        let Some(c) = clip else { return out };
+        let mut rec = Recorder::default();
+        for f in &c.frames {
+            rec.push(Frame {
+                t: f.t,
+                players: f.players.clone(),
+                ents: f.ents.clone(),
+                shots: f.shots.clone(),
+                bomb: None,
+            });
+        }
+        for k in &c.kills {
+            rec.event(
+                k.t,
+                Event::Kill {
+                    killer: k.killer,
+                    victim: k.victim,
+                    cause: k.cause,
+                    headshot: k.headshot,
+                    gear: k.gear,
+                },
+            );
+        }
+        // the kill itself, as it was (a pick-up has none: its moment is the end)
+        if let Some(k) = c
+            .kills
+            .iter()
+            .rev()
+            .find(|k| k.killer == Some(c.who) && Some(k.victim) == c.whom)
+        {
+            out.info.victim = k.victim;
+            out.info.cause = k.cause;
+            out.info.headshot = k.headshot;
+            out.info.gear = k.gear;
+        } else if let Some(v) = c.whom {
+            out.info.victim = v;
+        }
+        let first = c.frames.first().map_or(c.t, |f| f.t);
+        let last = c.frames.last().map_or(c.t, |f| f.t);
+        out.t0 = first;
+        out.t_kill = c.t.min(last);
+        out.t1 = last;
+        out.rec = rec;
+        out.card = out.replay().is_none();
+        out
+    }
+
     /// Who made it, and who was killed last in it.
     pub fn who(&self) -> (u8, u8) {
         (self.info.killer, self.info.victim)
+    }
+
+    pub fn info_victim_name(&self) -> &str {
+        &self.info.victim_name
     }
 
     /// Its replay from the start.
@@ -194,6 +313,8 @@ impl Highlights {
                 score,
                 clock: clock - (now - last) as f32,
                 thumb: None,
+                moment: None,
+                card: false,
             };
             // (one that cannot be replayed, the killer out of sight, is no use)
             if clip.replay().is_none() {

@@ -634,12 +634,15 @@ pub struct GameClient {
     pub highlights: crate::highlights::Highlights,
     /// The results of the match just over (the screen between matches), and when.
     pub summary: Option<(MatchSummary, f64)>,
+    /// The report on being knocked out was put away (Enter) to watch the round on.
+    pub br_report_closed: bool,
     /// The battle royale moments' replays, as their pieces come in.
     pub clips: crate::clips::ClipsIn,
     /// The player's own choice to leave bots out of the statistics (from the settings).
     pub hide_bot_stats: bool,
     /// Where the results screen shows its best player (side, gun).
-    pub mvp_preview: Option<(Rect, Team, WeaponId)>,
+    /// (… and the character, in a battle royale)
+    pub mvp_preview: Option<(Rect, Team, WeaponId, u8)>,
     /// The results screen's replay window, as drawn this frame.
     pub reel_texture: Option<Texture2D>,
     /// Which moment the results screen plays (index into the highlights).
@@ -995,6 +998,7 @@ impl GameClient {
             summary: None,
             hide_bot_stats: false,
             clips: Default::default(),
+            br_report_closed: false,
             reel: 0,
             reel_texture: None,
             mvp_preview: None,

@@ -252,6 +252,8 @@ impl GameClient {
             let clock = (now - self.match_t0) as f32;
             self.highlights.update(&self.recorder, clock);
         }
+        // (a battle royale's moments come from the server: their replays as they arrive)
+        self.sync_br_moments();
         // (bots' moments left out when bots are hidden, unless they are ours)
         if self.summary_active() && self.stats_hide_bots() {
             let bot = |id: u8| self.scoreboard.iter().any(|r| r.id == id && r.bot);

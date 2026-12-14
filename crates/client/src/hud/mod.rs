@@ -69,6 +69,10 @@ impl GameClient {
 
         // between matches: the results, the best moments (Tab shows the table)
         let tab = crate::binds::down(Action::Scoreboard) && self.chat_input.is_none();
+        if self.summary_active() && tab {
+            // (the table over it: the best player's figure is not drawn on top)
+            self.mvp_preview = None;
+        }
         if self.summary_active() && !tab {
             self.draw_summary(ui);
             self.draw_chat(ui);
@@ -228,7 +232,12 @@ impl GameClient {
             self.draw_br_out(ui);
         }
         if self.can_play_again() && self.chat_input.is_none() && is_key_pressed(KeyCode::Enter) {
-            return Some(HudAction::PlayAgain);
+            // (out while the round goes on: Enter puts the report away to watch on)
+            if self.match_end.is_none() {
+                self.br_report_closed = true;
+            } else {
+                return Some(HudAction::PlayAgain);
+            }
         }
         if self.alive && self.body.swimming(&self.world) {
             let (w, h) = (screen_width(), screen_height());

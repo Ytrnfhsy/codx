@@ -5,9 +5,9 @@ use crate::game::GameClient;
 use crate::ui::*;
 use macroquad::prelude::*;
 use toon_shared::lang::t;
-use toon_shared::protocol::{Award, AwardKind};
+use toon_shared::protocol::{Award, AwardKind, ScoreRow};
 use toon_shared::tr;
-use toon_shared::Team;
+use toon_shared::{Mode, Team};
 
 /// The layout's unit: 1 at 1920×1080.
 fn unit() -> f32 {
@@ -219,14 +219,57 @@ impl GameClient {
         clear_background(Color::new(0.06, 0.07, 0.11, 1.0));
 
         // ---- the top: who won, the score, the next map counting down
-        round_rect(x(44.0), y(34.0), 1832.0 * k, 120.0 * k, 22.0 * k, CARD);
+        let br = self.mode == Mode::Br;
+        // (a battle royale: the squad left last; ours, a gold banner)
+        let winners: Vec<&ScoreRow> = self
+            .scoreboard
+            .iter()
+            .filter(|r| r.team.is_playing() && r.place == 1)
+            .collect();
+        let won = br && winners.iter().any(|r| r.id == self.my_id);
+        round_rect(
+            x(44.0),
+            y(34.0),
+            1832.0 * k,
+            120.0 * k,
+            22.0 * k,
+            if won {
+                Color::new(0.33, 0.24, 0.05, 0.95)
+            } else {
+                CARD
+            },
+        );
+        if won {
+            round_rect(x(44.0), y(34.0), 1832.0 * k, 6.0 * k, 3.0 * k, ACCENT);
+        }
+        let names = winners
+            .iter()
+            .map(|r| r.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let winning_squads = {
+            let mut s: Vec<u8> = winners.iter().map(|r| r.squad).collect();
+            s.sort();
+            s.dedup();
+            s.len()
+        };
         let (title, tc) = match self.match_end.as_ref().and_then(|m| m.1) {
+            _ if won => (t("ПЕРЕМОГА!", "WINNER!").to_string(), ACCENT),
+            _ if br && winners.len() > 1 && winning_squads == 1 => (
+                tr!("ПЕРЕМІГ ЗАГІН: {names}", "THE WINNING SQUAD: {names}"),
+                TEXT,
+            ),
+            _ if br && winners.len() == 1 && winning_squads == 1 => {
+                (tr!("ПЕРЕМІГ: {names}", "THE WINNER: {names}"), TEXT)
+            }
+            _ if br => (t("ПЕРЕМОЖЦЯ НЕМАЄ", "NOBODY WON").to_string(), TEXT),
             Some(t) => (
                 tr!("{} ПЕРЕМОГЛИ", "{} WIN", t.name().to_uppercase()),
                 self.side(t),
             ),
             None => (t("НІЧИЯ", "DRAW").to_string(), TEXT),
         };
+        let title = ui.fit(&title, fs(46.0), true, 1180.0 * k);
         ui.bold(&title, x(74.0), y(98.0), fs(46.0), tc);
         let tw = ui.width(&title, fs(46.0), true);
         let sub = format!(
@@ -238,17 +281,53 @@ impl GameClient {
         );
         ui.text(&sub, x(76.0), y(134.0), fs(20.0), MUTED);
         let sx = x(74.0) + tw + 40.0 * k;
-        let a = format!("{}", self.scores[0]);
-        ui.bold(&a, sx, y(110.0), fs(46.0), self.side(Team::Allies));
-        let aw = ui.width(&a, fs(46.0), true);
-        ui.bold(":", sx + aw + 14.0 * k, y(110.0), fs(46.0), TEXT);
-        ui.bold(
-            &format!("{}", self.scores[1]),
-            sx + aw + 44.0 * k,
-            y(110.0),
-            fs(46.0),
-            self.side(Team::Axis),
-        );
+        // a battle royale: our place instead of the sides' score
+        // (places are the sides': squads, and players on their own)
+        let entrants = {
+            let mut sides: Vec<u16> = self
+                .scoreboard
+                .iter()
+                .filter(|r| r.team.is_playing())
+                .map(|r| {
+                    if r.squad != 0 {
+                        r.squad as u16
+                    } else {
+                        1000 + r.id as u16
+                    }
+                })
+                .collect();
+            sides.sort();
+            sides.dedup();
+            sides.len()
+        };
+        let my_place = self
+            .scoreboard
+            .iter()
+            .find(|r| r.id == self.my_id && r.team.is_playing())
+            .map(|r| r.place);
+        if br {
+            if let Some(p) = my_place.filter(|p| *p > 0) {
+                ui.bold(
+                    &tr!("#{p} із {entrants}", "#{p} of {entrants}"),
+                    sx,
+                    y(110.0),
+                    fs(40.0),
+                    if won { ACCENT } else { TEXT },
+                );
+            }
+        } else {
+            let a = format!("{}", self.scores[0]);
+            ui.bold(&a, sx, y(110.0), fs(46.0), self.side(Team::Allies));
+            let aw = ui.width(&a, fs(46.0), true);
+            ui.bold(":", sx + aw + 14.0 * k, y(110.0), fs(46.0), TEXT);
+            ui.bold(
+                &format!("{}", self.scores[1]),
+                sx + aw + 44.0 * k,
+                y(110.0),
+                fs(46.0),
+                self.side(Team::Axis),
+            );
+        }
         // the next map and the time left on a ring
         let left = self.time_left.max(0.0);
         let (rx, ry, rr) = (x(1804.0), y(94.0), 42.0 * k);
@@ -308,10 +387,12 @@ impl GameClient {
             );
             ui.bold(tag, mx + 34.0 * k, my + 47.0 * k, fs(20.0), DARK);
             // the character turns on its stand (drawn after the HUD, over this)
+            // (a battle royale's best in their own character)
             self.mvp_preview = Some((
                 Rect::new(mx + 40.0 * k, my + 70.0 * k, mw - 80.0 * k, 470.0 * k),
                 m.team,
                 m.weapon,
+                if br { m.skin } else { 0 },
             ));
             let name = ui.fit(&m.name, fs(40.0), true, mw - 40.0 * k);
             let nw = ui.width(&name, fs(40.0), true);
@@ -320,9 +401,18 @@ impl GameClient {
                 mx + (mw - nw) / 2.0,
                 my + 590.0 * k,
                 fs(40.0),
-                self.side(m.team),
+                if br { ACCENT } else { self.side(m.team) },
             );
-            let line = format!("{} · {}", m.team.name(), m.weapon.def().name());
+            let line = if br {
+                tr!(
+                    "Загін {}-й · {}",
+                    "Squad #{} · {}",
+                    m.place,
+                    m.weapon.def().name()
+                )
+            } else {
+                format!("{} · {}", m.team.name(), m.weapon.def().name())
+            };
             let lw = ui.width(&line, fs(18.0), false);
             ui.text(&line, mx + (mw - lw) / 2.0, my + 622.0 * k, fs(18.0), MUTED);
             let kd = if m.deaths == 0 {
@@ -330,12 +420,21 @@ impl GameClient {
             } else {
                 m.kills as f32 / m.deaths as f32
             };
-            let stats = [
-                (format!("{}", m.kills), t("вбивств", "kills")),
-                (format!("{}", m.deaths), t("смертей", "deaths")),
-                (format!("{kd:.1}"), "K/D"),
-                (format!("{}", m.score), t("очок", "score")),
-            ];
+            let stats = if br {
+                [
+                    (format!("{}", m.kills), t("вбивств", "kills")),
+                    (format!("{:.0}", m.damage), t("шкоди", "damage")),
+                    (format!("{}", m.revives), t("підйомів", "pick-ups")),
+                    (format!("#{}", m.place), t("місце", "place")),
+                ]
+            } else {
+                [
+                    (format!("{}", m.kills), t("вбивств", "kills")),
+                    (format!("{}", m.deaths), t("смертей", "deaths")),
+                    (format!("{kd:.1}"), "K/D"),
+                    (format!("{}", m.score), t("очок", "score")),
+                ]
+            };
             let cw = (mw - 40.0 * k - 30.0 * k) / 4.0;
             for (i, (v, l)) in stats.iter().enumerate() {
                 let cx0 = mx + 20.0 * k + i as f32 * (cw + 10.0 * k);
@@ -412,7 +511,16 @@ impl GameClient {
                 );
             }
             ui.text(
-                &ui.fit(a.kind.title(), fs(17.0), false, cw - 40.0 * k),
+                &ui.fit(
+                    if br && a.kind == AwardKind::Assists {
+                        t("Допоміг загону", "Squad player")
+                    } else {
+                        a.kind.title()
+                    },
+                    fs(17.0),
+                    false,
+                    cw - 40.0 * k,
+                ),
                 cx0 + 20.0 * k,
                 cy0 + 92.0 * k,
                 fs(17.0),
@@ -434,7 +542,7 @@ impl GameClient {
                 cx0 + 20.0 * k,
                 cy0 + ch - 22.0 * k,
                 fs(19.0),
-                self.side(a.team),
+                if br { TEXT } else { self.side(a.team) },
             );
         }
         if sum.awards.is_empty() {
@@ -478,6 +586,16 @@ impl GameClient {
                         flip_y: true,
                         ..Default::default()
                     },
+                );
+            }
+            // (a battle royale moment whose replay has not come: a card)
+            if self.killcam.is_none() && clips[cur].card {
+                ui.centered(
+                    t("Повтор ще в дорозі…", "The replay is on its way…"),
+                    bx + rw / 2.0,
+                    by + rh / 2.0,
+                    fs(20.0),
+                    MUTED,
                 );
             }
             // the badge, its number, how far it has played
@@ -550,7 +668,7 @@ impl GameClient {
                     None => {
                         draw_rectangle(bx, sy, tw, th, Color::new(0.16, 0.19, 0.29, 1.0));
                         ui.centered(
-                            "▶",
+                            if c.card { "…" } else { "▶" },
                             bx + tw / 2.0,
                             sy + th / 2.0 + 12.0 * k,
                             fs(34.0),
@@ -596,7 +714,26 @@ impl GameClient {
             .filter(|r| self.end_row(r))
             .collect::<Vec<_>>();
         mine.sort_by_key(|r| std::cmp::Reverse(r.score));
-        if let Some((place, me)) = mine.iter().enumerate().find(|(_, r)| r.id == self.my_id) {
+        let me_row = mine.iter().enumerate().find(|(_, r)| r.id == self.my_id);
+        if let (true, Some((_, me))) = (br, me_row) {
+            let revives = self
+                .br
+                .as_ref()
+                .and_then(|b| b.summary.as_ref())
+                .map_or(0, |s| s.me.revives);
+            let s = tr!(
+                "Твій матч:  #{} із {}  ·  {} вбивств  ·  {} шкоди  ·  підняв {}",
+                "Your match:  #{} of {}  ·  {} kills  ·  {} damage  ·  {} picked up",
+                me.place.max(1),
+                entrants,
+                me.kills,
+                me.damage,
+                revives
+            );
+            let sw = ui.width(&s, fs(18.0), false);
+            round_rect(x(44.0), y(1000.0), sw + 44.0 * k, 46.0 * k, 14.0 * k, CARD);
+            ui.text(&s, x(66.0), y(1030.0), fs(18.0), TEXT);
+        } else if let Some((place, me)) = me_row {
             let s = tr!(
                 "Твій матч:  {} / {}  ·  {} очок  ·  {}-й у таблиці",
                 "Your match:  {} / {}  ·  {} points  ·  #{} on the table",
