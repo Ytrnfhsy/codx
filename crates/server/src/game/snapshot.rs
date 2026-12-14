@@ -55,50 +55,7 @@ impl Game {
                         || self.time - m.seen_at[p.id as usize] < SEEN_LINGER
                 })
             })
-            .map(|p| {
-                let mut f = p.flags;
-                if p.reload_end.is_some() {
-                    f |= flags::RELOADING;
-                }
-                if self.mode == Mode::Sab && self.sab.carrier == Some(p.id) {
-                    f |= flags::HAS_BOMB;
-                }
-                if self.time - p.last_shot < 0.15 {
-                    f |= flags::FIRING;
-                }
-                if (p.team != my_team || self.mode.solo()) && p.id != id && p.alive {
-                    let uav_vis = uav;
-                    // gunfire shows on the radar (not in the battle royale: nobody has one)
-                    let pinged = self.time - p.last_shot < RADAR_PING_TIME as f64
-                        && !self.mode.solo();
-                    if uav_vis || pinged {
-                        f |= flags::ON_RADAR;
-                    }
-                }
-                PlayerSnap {
-                    id: p.id,
-                    team: p.team,
-                    alive: p.alive,
-                    // on the grid deltas tell (1.6 cm, 1/65536 of a turn)
-                    pos: toon_shared::delta::grid_pos(p.body.pos.to_array()),
-                    yaw: toon_shared::delta::grid_angle(p.yaw),
-                    pitch: toon_shared::delta::grid_angle(p.pitch),
-                    stance: p.body.stance.to_u8()
-                        // only teammates see the shield: it must not give away enemies
-                        | if p.alive && p.team == my_team && !self.mode.solo() && p.protected_until > self.time { stance_bits::PROTECTED } else { 0 }
-                        | if p.downed { stance_bits::DOWNED } else { 0 }
-                        | match p.body.chute {
-                            toon_shared::physics::Chute::None => 0,
-                            toon_shared::physics::Chute::FreeFall => stance_bits::FREEFALL,
-                            toon_shared::physics::Chute::Open => stance_bits::CHUTE,
-                        },
-                    weapon: p.weapon().id,
-                    flags: f,
-                    // characters are a battle royale thing: elsewhere sides wear uniforms
-                    skin: if self.mode.solo() { p.skin } else { 0 },
-                    squad: p.squad,
-                }
-            })
+            .map(|p| self.player_snap(p, my_team, id, uav))
             .collect();
         let me_snap = match me {
             Some(p) => MeSnap {
@@ -247,6 +204,52 @@ impl Game {
                 }),
             pings: self.pings_for(id),
             // (the server's own squad lobby is gone: squads come from the main lobby)
+        }
+    }
+
+    /// A player as `id` (of `my_team`) sees them: a stranger's shield is not shown, nor a
+    /// radar mark they do not have.
+    pub(crate) fn player_snap(&self, p: &Player, my_team: Team, id: u8, uav: bool) -> PlayerSnap {
+        let mut f = p.flags;
+        if p.reload_end.is_some() {
+            f |= flags::RELOADING;
+        }
+        if self.mode == Mode::Sab && self.sab.carrier == Some(p.id) {
+            f |= flags::HAS_BOMB;
+        }
+        if self.time - p.last_shot < 0.15 {
+            f |= flags::FIRING;
+        }
+        if (p.team != my_team || self.mode.solo()) && p.id != id && p.alive {
+            let uav_vis = uav;
+            // gunfire shows on the radar (not in the battle royale: nobody has one)
+            let pinged = self.time - p.last_shot < RADAR_PING_TIME as f64 && !self.mode.solo();
+            if uav_vis || pinged {
+                f |= flags::ON_RADAR;
+            }
+        }
+        PlayerSnap {
+            id: p.id,
+            team: p.team,
+            alive: p.alive,
+            // on the grid deltas tell (1.6 cm, 1/65536 of a turn)
+            pos: toon_shared::delta::grid_pos(p.body.pos.to_array()),
+            yaw: toon_shared::delta::grid_angle(p.yaw),
+            pitch: toon_shared::delta::grid_angle(p.pitch),
+            stance: p.body.stance.to_u8()
+                // only teammates see the shield: it must not give away enemies
+                | if p.alive && p.team == my_team && !self.mode.solo() && p.protected_until > self.time { stance_bits::PROTECTED } else { 0 }
+                | if p.downed { stance_bits::DOWNED } else { 0 }
+                | match p.body.chute {
+                    toon_shared::physics::Chute::None => 0,
+                    toon_shared::physics::Chute::FreeFall => stance_bits::FREEFALL,
+                    toon_shared::physics::Chute::Open => stance_bits::CHUTE,
+                },
+            weapon: p.weapon().id,
+            flags: f,
+            // characters are a battle royale thing: elsewhere sides wear uniforms
+            skin: if self.mode.solo() { p.skin } else { 0 },
+            squad: p.squad,
         }
     }
 }
