@@ -6,6 +6,10 @@ impl Game {
     /// How far a player looking through a magnifying scope sees others (the client's fog
     /// recedes up to 2.5 times when scoped).
     pub(super) const SCOPE_RANGE: f32 = 850.0;
+    /// Pairs further apart than this are looked at every other time (five times a second
+    /// instead of ten): far off, a moment later makes no difference, and one seen stays
+    /// shown for `SEEN_LINGER` anyway.
+    pub(super) const FAR_PAIR: f32 = 250.0;
 
     /// Builds the snapshot for one recipient.
     /// Where a player looks from (their body and whatever they steer), on big maps; None
@@ -72,7 +76,8 @@ impl Game {
     }
 
     /// Ten times a second for every real player (a third of them each tick): which of the
-    /// enemies they could hide from them are in sight. A line from their eyes (and where their eyes will be in a
+    /// enemies they could hide from them are in sight (those further than `FAR_PAIR` five
+    /// times a second, none further than the day's sight). A line from their eyes (and where their eyes will be in a
     /// moment) to the enemy's head, body, feet, sides or where they are heading, none of it
     /// through a wall, a floor or the ground. Bots read the world directly and need none.
     pub(super) fn update_visibility(&mut self) {
@@ -102,12 +107,27 @@ impl Game {
             };
             viewers.push((v, [eye, ahead]));
         }
+        // how far anybody sees today: through a scope on a clear day, less in rain, fog
+        // or at night (the client's fog closes in just as much)
+        let sight = Self::SCOPE_RANGE
+            * if self.mode == Mode::Br {
+                self.br.weather.visibility()
+            } else {
+                1.0
+            }
+            + 50.0;
+        // (this tick's round of checks: far pairs take every other one)
+        let round = self.tick / 3;
         let look = |viewers: &[(&Player, [Vec3; 2])]| {
             let mut seen: Vec<(u8, u8)> = Vec::new();
             for (v, eyes) in viewers {
                 for t in self.players.iter().flatten() {
-                    if !self.hideable(v, t)
-                        || t.body.pos.distance(eyes[0]) > Self::SCOPE_RANGE + 50.0
+                    let far = t.body.pos.distance(eyes[0]);
+                    if far > sight || !self.hideable(v, t) {
+                        continue;
+                    }
+                    if far > Self::FAR_PAIR
+                        && !(round + v.id as u32 + t.id as u32).is_multiple_of(2)
                     {
                         continue;
                     }
@@ -201,6 +221,71 @@ mod tests {
         p.body.pos = pos;
         p.body.stance = stance;
         p
+    }
+
+    /// A battle royale on the island with a player and an enemy bot hanging `apart` m
+    /// from each other high over it (nothing in between), the weather given; how many of
+    /// the next 60 ticks (2 s) find the bot in sight, and after how many ticks first.
+    fn sightings(apart: f32, weather: toon_shared::weather::Weather) -> (usize, Option<u32>) {
+        let cfg = ServerConfig {
+            ready_check: false,
+            bots: 0,
+            data_dir: std::env::temp_dir().join("tw-vis").to_string_lossy().into(),
+            ..Default::default()
+        };
+        let mut g = Game::new(cfg);
+        g.change_map(MapId::Island, Mode::Br);
+        let v = PROTOCOL_VERSION;
+        let me = g
+            .connect("127.0.0.1:5781".parse().unwrap(), "Я", "", v)
+            .unwrap();
+        let bot = g.add_bot().unwrap();
+        g.br.weather = weather;
+        for (id, x) in [(me, -apart / 2.0), (bot, apart / 2.0)] {
+            let p = g.pm(id).unwrap();
+            p.team = Team::Allies;
+            p.alive = true;
+            p.in_plane = false;
+            p.body.pos = vec3(x, 300.0, 0.0);
+            p.body.vel = Vec3::ZERO;
+            p.body.chute = toon_shared::physics::Chute::None;
+            p.body.stance = Stance::Crouch;
+        }
+        g.pm(me).unwrap().squad = 1;
+        g.pm(bot).unwrap().squad = 2;
+        let (mut n, mut first) = (0, None);
+        for k in 0..60 {
+            g.tick += 1;
+            g.time += TICK_DT as f64;
+            let before = g.p(me).unwrap().seen_at[bot as usize];
+            g.update_visibility();
+            if g.p(me).unwrap().seen_at[bot as usize] > before {
+                n += 1;
+                first = first.or(Some(k + 1));
+            }
+        }
+        (n, first)
+    }
+
+    /// Near, the enemy is looked at ten times a second; further than `FAR_PAIR`, five
+    /// times (seen within 0.2 s all the same); past the day's sight (fog), never.
+    #[test]
+    fn far_enemies_are_looked_at_less_often_and_not_past_the_fog() {
+        use toon_shared::weather::Weather;
+        let (near, first) = sightings(100.0, Weather::Clear);
+        assert!(
+            near >= 19 && first.is_some_and(|f| f <= 3),
+            "{near} {first:?}"
+        );
+        let (far, first) = sightings(400.0, Weather::Clear);
+        assert!(
+            (9..=11).contains(&far) && first.is_some_and(|f| f <= 6),
+            "{far} {first:?}"
+        );
+        // fog: sight 850 m × 0.45 (+50): the 400 m one still, not one 600 m off
+        assert!(sightings(400.0, Weather::Fog).0 > 0);
+        assert_eq!(sightings(600.0, Weather::Fog).0, 0);
+        assert!(sightings(600.0, Weather::Clear).0 > 0);
     }
 
     #[test]
