@@ -28,8 +28,11 @@ impl GameClient {
             self.age_things(dt);
         }
 
-        let playing_input =
-            self.overlay == Overlay::None && self.chat_input.is_none() && !self.big_map;
+        // (nor in a frame whose keys were the chat's: see `keys::game_gets_keys`)
+        let playing_input = self.overlay == Overlay::None
+            && self.chat_input.is_none()
+            && !self.chat_took_keys
+            && !self.big_map;
         self.update_marker();
         self.update_look(dt, settings, playing_input);
         self.update_watching(dt, playing_input);

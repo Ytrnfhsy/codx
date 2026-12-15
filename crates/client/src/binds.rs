@@ -534,14 +534,40 @@ fn slots(a: Action) -> [Bind; 2] {
         .unwrap_or_else(|_| a.defaults())
 }
 
-/// The action's key or button is held.
+/// The action's key or button is held (one the chat had is not, until let go).
 pub fn down(a: Action) -> bool {
-    slots(a).iter().any(|b| b.down()) || fake_bits().0 & bit(a) != 0
+    raw_down(a) && lets(a)
 }
 
 /// It went down this frame.
 pub fn pressed(a: Action) -> bool {
-    slots(a).iter().any(|b| b.pressed()) || fake_bits().1 & bit(a) != 0
+    (slots(a).iter().any(|b| b.pressed()) || fake_bits().1 & bit(a) != 0) && lets(a)
+}
+
+fn raw_down(a: Action) -> bool {
+    slots(a).iter().any(|b| b.down()) || fake_bits().0 & bit(a) != 0
+}
+
+/// Keys the chat had and that are still held (`keys::Swallow`).
+static SWALLOW: Mutex<crate::keys::Swallow> = Mutex::new(crate::keys::Swallow::new());
+
+fn lets(a: Action) -> bool {
+    SWALLOW.lock().map_or(true, |s| s.lets(bit(a)))
+}
+
+/// Once a frame, after the chat had its keys: keys let go are the game's again; while the
+/// chat had the keyboard (`chat_had`), those held stay the chat's until let go.
+pub fn frame_keys(chat_had: bool) {
+    let held = Action::ALL
+        .iter()
+        .filter(|a| raw_down(**a))
+        .fold(0, |m, a| m | bit(*a));
+    if let Ok(mut s) = SWALLOW.lock() {
+        s.frame(held);
+        if chat_had {
+            s.chat_had(held);
+        }
+    }
 }
 
 /// (Testing, `--auto-play`) actions held as if by hand: (held, went down this frame).
