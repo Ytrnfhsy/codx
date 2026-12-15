@@ -172,7 +172,28 @@ fn rest_at(world: &World, kind: CarKind, s: &CarState, p: Vec3) -> Option<f32> {
     }
 }
 
-/// One step of driving. Returns the speed of a crash (0 when nothing was hit).
+/// Turns tried, smallest first, to slide along what a car ran into (degrees).
+const SLIDE: [u8; 7] = [5, 10, 15, 25, 35, 50, 65];
+
+/// Moves the car to `to` resting at `y`: on the ground (or the water), or falling off a
+/// ledge.
+fn settle(s: &mut CarState, kind: CarKind, to: Vec3, y: f32, dt: f32) {
+    s.pos.x = to.x;
+    s.pos.z = to.z;
+    if y >= s.pos.y - 0.4 || kind == CarKind::Boat {
+        s.pos.y = y;
+        s.vy = 0.0;
+    } else {
+        s.vy -= 20.0 * dt;
+        s.pos.y = (s.pos.y + s.vy * dt).max(y);
+        if s.pos.y <= y {
+            s.vy = 0.0;
+        }
+    }
+}
+
+/// One step of driving. Returns the speed of a crash: what of the car's speed went into
+/// what it ran into (0 when nothing was hit, little when it only grazed it).
 pub fn car_step(world: &World, kind: CarKind, s: &mut CarState, inp: CarInput, dt: f32) -> f32 {
     let max = kind.max_speed();
     let throttle = inp.throttle.clamp(-1.0, 1.0);
@@ -232,24 +253,33 @@ pub fn car_step(world: &World, kind: CarKind, s: &mut CarState, inp: CarInput, d
             if s.speed.abs() > 0.3 {
                 s.hit = 0.0;
             }
-            s.pos.x = next.x;
-            s.pos.z = next.z;
-            if y >= s.pos.y - 0.4 || kind == CarKind::Boat {
-                // following the ground (or the water)
-                s.pos.y = y;
-                s.vy = 0.0;
-            } else {
-                // off a ledge
-                s.vy -= 20.0 * dt;
-                s.pos.y = (s.pos.y + s.vy * dt).max(y);
-                if s.pos.y <= y {
-                    s.vy = 0.0;
-                }
-            }
+            settle(s, kind, next, y, dt);
             0.0
         }
         None => {
-            // hit something: bounce back a little
+            // a glancing touch: it slides along what is in the way, turning with it, and
+            // only the part of its speed that went into it (across its face) counts as a
+            // blow; the smallest turn that is free tells the face's direction
+            let v = s.speed;
+            if v.abs() > 0.3 && free_now {
+                for deg in SLIDE {
+                    for side in [1.0f32, -1.0] {
+                        let phi = (deg as f32).to_radians();
+                        let along = CarState {
+                            yaw: wrap_angle(s.yaw + side * phi),
+                            ..*s
+                        };
+                        let to = s.pos + along.forward() * v * phi.cos() * dt;
+                        if let Some(y) = rest_at(world, kind, &along, to) {
+                            s.yaw = along.yaw;
+                            s.speed = v * phi.cos();
+                            settle(s, kind, to, y, dt);
+                            return (v * phi.sin()).abs();
+                        }
+                    }
+                }
+            }
+            // head on: bounce back a little
             let crash = s.speed.abs();
             if s.speed != 0.0 {
                 s.hit = s.speed.signum();
@@ -264,6 +294,7 @@ pub fn car_step(world: &World, kind: CarKind, s: &mut CarState, inp: CarInput, d
 mod tests {
     use super::*;
     use crate::map::MapId;
+    use glam::vec2;
 
     /// Rammed into a wall with the wheel turned towards it, a jeep still backs out and
     /// drives away; one wedged in already backs out too.
@@ -343,6 +374,74 @@ mod tests {
             rest_at(&world, CarKind::Jeep, &w, w.pos).is_some(),
             "still in the wall"
         );
+    }
+
+    /// Along a wall at a slant, at full speed, a jeep slides by it with no blow worth
+    /// the name; driven into it head on, the blow is its whole speed.
+    #[test]
+    fn a_glancing_touch_slides_a_head_on_one_crashes() {
+        // an open yard and one long wall along z, its face at x = 20
+        let mut map = crate::maps::test_yard();
+        let mut b = crate::map::MapBuilder::new();
+        let (min, max) = (vec2(-100.0, -100.0), vec2(100.0, 100.0));
+        b.ground_and_bounds(min, max, [90, 140, 70], [120, 120, 120], 4.0);
+        b.block(20.0, 0.0, -80.0, 21.0, 3.0, 80.0, [120, 120, 120]);
+        map.boxes = b.boxes;
+        map.ladders = b.ladders;
+        map.min = min;
+        map.max = max;
+        let world = World::from_map(&map);
+        let dt = 1.0 / 30.0;
+        let go = CarInput {
+            throttle: 1.0,
+            ..Default::default()
+        };
+        let wall = 20.0;
+        for deg in [10.0f32, 12.0, 15.0] {
+            // up to speed going south (yaw 0 is towards -z), well clear of the wall
+            let mut s = CarState {
+                pos: vec3(wall - 6.0, 0.0, 60.0),
+                yaw: 0.0,
+                speed: CarKind::Jeep.max_speed(),
+                ..Default::default()
+            };
+            // then a slant towards it (+x)
+            s.yaw = -deg.to_radians();
+            let mut worst: f32 = 0.0;
+            let mut touched = false;
+            let start = s.pos;
+            for _ in 0..(3.0 / dt) as usize {
+                let c = car_step(&world, CarKind::Jeep, &mut s, go, dt);
+                touched |= c > 0.0;
+                worst = worst.max(c);
+                if s.pos.z < -60.0 {
+                    break;
+                }
+            }
+            assert!(touched, "{deg}°: never reached the wall {:?}", s.pos);
+            assert!(
+                worst <= 9.0,
+                "{deg}°: a blow of {worst} m/s grazing the wall"
+            );
+            assert!(start.z - s.pos.z > 40.0, "{deg}°: stuck at {:?}", s.pos);
+            assert!(s.pos.x < wall, "{deg}°: through the wall {:?}", s.pos);
+        }
+        // head on, at full speed: the blow is the speed
+        let mut s = CarState {
+            pos: vec3(wall - 8.0, 0.0, 10.0),
+            yaw: -std::f32::consts::FRAC_PI_2,
+            speed: CarKind::Jeep.max_speed(),
+            ..Default::default()
+        };
+        let mut blow = 0.0;
+        for _ in 0..(2.0 / dt) as usize {
+            let c = car_step(&world, CarKind::Jeep, &mut s, go, dt);
+            if c > 0.0 {
+                blow = c;
+                break;
+            }
+        }
+        assert!(blow > CarKind::Jeep.max_speed() * 0.9, "head on: {blow}");
     }
 
     #[test]
