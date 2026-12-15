@@ -12,6 +12,7 @@ mod game;
 mod gpu_timer;
 mod highlights;
 mod hud;
+mod inv_ui;
 mod keys;
 mod killcam;
 mod level;
@@ -1276,6 +1277,11 @@ fn render_game(app: &mut App, g: &mut GameClient) -> (render::View, Vec<render::
     // between matches the world is seen only in the results screen's window,
     // through the eyes of whoever made the moment
     g.hide_bot_stats = settings.hide_bot_stats;
+    // (the inventory's order of cells, as the player left it)
+    if std::mem::take(&mut g.inv_ui.order_changed) {
+        settings.bag_order = g.inv_ui.order.clone();
+        settings.save();
+    }
     let summary = g.summary_active();
     let (view, tags) = if summary {
         let (rw, rh) = summary::reel_size();

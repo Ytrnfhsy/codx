@@ -49,13 +49,18 @@ pub enum Action {
     Seat2,
     Seat3,
     Seat4,
+    /// The results screens (out of a battle royale, a match's end): put the report away
+    /// to watch on, go to the lobby, play again.
+    ResultsHide,
+    ResultsLobby,
+    ResultsAgain,
 }
 
 impl Action {
     /// The keys to a car's seats, the driver's first.
     pub const SEATS: [Action; 4] = [Action::Seat1, Action::Seat2, Action::Seat3, Action::Seat4];
 
-    pub const ALL: [Action; 34] = [
+    pub const ALL: [Action; 37] = [
         Action::Forward,
         Action::Back,
         Action::Left,
@@ -90,6 +95,9 @@ impl Action {
         Action::Seat2,
         Action::Seat3,
         Action::Seat4,
+        Action::ResultsHide,
+        Action::ResultsLobby,
+        Action::ResultsAgain,
     ];
 
     pub fn name(self) -> &'static str {
@@ -140,6 +148,12 @@ impl Action {
                 "У машині: пасажир ззаду праворуч",
                 "In a car: rear right passenger",
             ),
+            Action::ResultsHide => t(
+                "Підсумок: сховати й дивитися далі",
+                "Results: put away, watch on",
+            ),
+            Action::ResultsLobby => t("Підсумок: у лобі", "Results: to the lobby"),
+            Action::ResultsAgain => t("Підсумок: грати знову", "Results: play again"),
         }
     }
 
@@ -183,6 +197,10 @@ impl Action {
             Action::Seat2 => [k(K::Key7), Bind::None],
             Action::Seat3 => [k(K::Key8), Bind::None],
             Action::Seat4 => [k(K::Key9), Bind::None],
+            // (letters bound to nothing else: Enter is the chat's)
+            Action::ResultsHide => [k(K::K), Bind::None],
+            Action::ResultsLobby => [k(K::L), Bind::None],
+            Action::ResultsAgain => [k(K::P), Bind::None],
         }
     }
 }
@@ -505,6 +523,12 @@ fn set_capturing(v: bool) {
 /// One row of the key table.
 const ROW_H: f32 = 31.0;
 
+/// A row of the table: smaller on a low window, so the page's buttons stay on it.
+fn row_h() -> f32 {
+    let rows = Action::ALL.len().div_ceil(2) as f32;
+    ROW_H.min(((screen_height() - 190.0) / rows).max(24.0))
+}
+
 /// The Controls page's state: which slot waits for a key.
 #[derive(Default)]
 pub struct Editor {
@@ -517,7 +541,7 @@ impl Editor {
     /// changed.
     /// Height the key table takes (rows and the hint under them).
     pub fn height() -> f32 {
-        Action::ALL.len().div_ceil(2) as f32 * ROW_H + 30.0
+        Action::ALL.len().div_ceil(2) as f32 * row_h() + 30.0
     }
 
     pub fn draw(&mut self, ui: &mut crate::ui::Ui, b: &mut Binds, x: f32, y: f32, w: f32) -> bool {
@@ -556,10 +580,16 @@ impl Editor {
         for (i, a) in Action::ALL.iter().enumerate() {
             let (col, row) = (i / rows, i % rows);
             let cx = x + col as f32 * (col_w + 28.0);
-            let cy = y + row as f32 * ROW_H;
+            let cy = y + row as f32 * row_h();
             // the name in what is left of the row beside the two keys
             let room = col_w - 2.0 * (slot_w + 6.0) - 8.0;
-            ui.text(&ui.fit(a.name(), 15, false, room), cx, cy + 19.0, 15, TEXT);
+            ui.text(
+                &ui.fit(a.name(), 15, false, room),
+                cx,
+                cy + row_h() * 0.62,
+                15,
+                TEXT,
+            );
             for slot in 0..2 {
                 let bx = cx + col_w - (2 - slot) as f32 * (slot_w + 6.0);
                 let waiting = self.listening == Some((*a, slot));
@@ -569,9 +599,9 @@ impl Editor {
                     b.get(*a)[slot].label()
                 };
                 // while a slot waits for a key, clicks go to it, not to other buttons
-                let clicked = ui.button2(&label, bx, cy, slot_w, ROW_H - 3.0) && !was_listening;
+                let clicked = ui.button2(&label, bx, cy, slot_w, row_h() - 3.0) && !was_listening;
                 if waiting {
-                    draw_rectangle_lines(bx, cy, slot_w, ROW_H - 3.0, 3.0, ACCENT);
+                    draw_rectangle_lines(bx, cy, slot_w, row_h() - 3.0, 3.0, ACCENT);
                 }
                 if clicked {
                     self.listening = Some((*a, slot));
@@ -589,7 +619,7 @@ impl Editor {
                 "Click a key to change it. Every action has two.",
             )
         };
-        ui.text(hint, x, y + rows as f32 * ROW_H + 20.0, 14, MUTED);
+        ui.text(hint, x, y + rows as f32 * row_h() + 20.0, 14, MUTED);
         set_capturing(self.listening.is_some());
         changed
     }

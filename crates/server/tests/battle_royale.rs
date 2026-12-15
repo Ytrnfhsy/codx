@@ -297,7 +297,7 @@ fn inventory_pick_up_heal_and_drop() {
     };
     let sniper = put(&mut g, LootKind::Ammo(AmmoType::Sniper), 10);
     // (one medkit comes with the jump)
-    let kits = put(&mut g, LootKind::Medkit, 2);
+    let kits = put(&mut g, LootKind::Medkit, 12);
     let vest = put(&mut g, LootKind::Armor(2), 100);
     step(&mut g, 1.0);
     assert_eq!(g.p(me).unwrap().inv.ammo(AmmoType::Sniper), 0);
@@ -306,16 +306,18 @@ fn inventory_pick_up_heal_and_drop() {
     }
     let p = g.p(me).unwrap();
     assert_eq!(p.inv.ammo(AmmoType::Sniper), 10, "no sniper rifle needed");
-    assert_eq!(p.inv.medkits, 2, "no backpack: two medkits fit");
+    // no backpack: 6 cells — the sniper rounds take one, the jump's medkit tops up to
+    // two, four more cells of two: 10 medkits, 3 stay
+    assert_eq!(p.inv.medkits, 10, "no backpack: as many medkits as fit");
     assert_eq!(p.inv.armor, 2);
     let kit_left = g.br.loot.iter().find(|l| l.id == kits).map(|l| l.amount);
-    assert_eq!(kit_left, Some(1), "what does not fit stays on the ground");
+    assert_eq!(kit_left, Some(3), "what does not fit stays on the ground");
 
-    // a backpack makes room for the third
+    // a backpack makes room for the rest
     let bag = put(&mut g, LootKind::Backpack(1), 1);
     g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, bag));
     g.handle(me, C2S::tap(toon_shared::interact::Kind::Weapon, kits));
-    assert_eq!(g.p(me).unwrap().inv.medkits, 3);
+    assert_eq!(g.p(me).unwrap().inv.medkits, 13);
 
     // sights: a 4× scope does not go on the pistol, so it waits in the backpack; once
     // there is a rifle it goes on from there; a red dot goes straight on the pistol
@@ -399,7 +401,7 @@ fn inventory_pick_up_heal_and_drop() {
     step(&mut g, 2.5);
     let p = g.p(me).unwrap();
     assert!(
-        p.hp > (hp1 + 59.0).min(99.9) && p.inv.medkits == 2,
+        p.hp > (hp1 + 59.0).min(99.9) && p.inv.medkits == 12,
         "hp {} kits {}",
         p.hp,
         p.inv.medkits
@@ -439,7 +441,7 @@ fn inventory_pick_up_heal_and_drop() {
         dropped.contains(&(LootKind::Ammo(AmmoType::Sniper), 10)),
         "{dropped:?}"
     );
-    assert!(dropped.contains(&(LootKind::Medkit, 2)));
+    assert!(dropped.contains(&(LootKind::Medkit, 12)));
     assert!(dropped.iter().any(|(k, _)| *k == LootKind::Armor(2)));
     assert!(dropped.contains(&(LootKind::Sight(1), 1)));
     assert!(dropped.contains(&(LootKind::Sight(3), 1)));
@@ -1285,7 +1287,7 @@ fn attachments_change_the_gun() {
         };
         p.slot = 0;
         p.empty = 0b10;
-        p.inv.add_ammo(AmmoType::Rifle, 90);
+        p.inv.ammo[AmmoType::Rifle.index()] = 90;
         p.br_refresh_reserve();
     }
     let at = g.p(me).unwrap().body.pos;

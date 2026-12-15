@@ -121,18 +121,36 @@ Modes:
   (pistol, SMG, rifle, buckshot, sniper, machine gun; you can carry it without the gun),
   medkits (they stack, `H` to use, 3 s, +60 HP; a shot or a hit interrupts), vests and helmets
   in three levels (they take 30/40/55 % and 30/45/60 % of the damage until worn out) and
-  backpacks in three levels (×1.5/×2/×2.5 room for ammo, more medkits and grenades), sights (a
+  backpacks in three levels, sights (a
   red dot, 2×, variable 2–4× and 3–8×: the mouse wheel turns the magnification while aiming).
   They go on the gun in your hand, or on the other one if they do not fit this one: a pistol
   takes only a red dot, a shotgun a red dot or 2×, an SMG and a machine gun up to 2–4×, an
   assault rifle any, an RPG a red dot or 2×; sniper and marksman rifles and the crossbow have their own optic and take none, nor does the bow; what fits is shown in the inventory next to
   the gun's name. When you swap a gun, the sight moves to the new one if it fits. Bottom left
   is a panel with the number of medkits, the gear levels, the sight and the ammo. A sight that
-  fits no gun in your hands (or is no better) goes into the backpack (2 + the backpack's level
-  places) and goes on a gun it fits by itself when you pick one up. **`I` is the inventory**:
+  fits no gun in your hands (or is no better) goes into the backpack (if it weighs no more than the room left) and goes on a gun it fits by itself when you pick one up. **`I` is the inventory**:
   guns with their sights, spare sights (put on gun 1 / 2, take off, drop), vest, helmet,
   backpack, medkits and ammo; anything can be dropped in front of you (ammo a box at a time or
-  all; with the backpack goes what does not fit without it; any gun, even the last). A player
+  all; medkits, bandages, grenades one at a time; any gun, even the last).
+  **The backpack is a grid of cells.** A cell holds a stack of one kind: 6 cells with no
+  backpack, 8/10/12 with one of level I/II/III, and 2 more with a vest. Stacks: rifle, SMG,
+  pistol and machine gun rounds 60, sniper 20, buckshot 16, arrows and bolts 12, rockets 2,
+  medkits 2, bandages 5, energy drinks 3, each kind of grenade 3, a spare sight or attachment
+  1. Guns in hand, what is on them and what you wear take no cells. A pick-up tops up a stack
+  first, then takes free cells; rounds come as many as fit ("took 25 of 60"), the rest stays on
+  the ground, everything else only whole ("Rounds: took 25 of 60 — no room"). The inventory
+  (`I`) shows the grid with a number in every cell, "Taken 7 / 10", and the ground near by with
+  whether each thing fits; the HUD shows "7/10" by the ammo. Drag a cell onto another to change
+  the order they are shown in (the game remembers it; "Tidy up" puts them back by type: rounds →
+  medicine → grenades → attachments); drag it onto "The ground near by" to drop the whole cell,
+  with `Shift` half of it. The right button on a cell: use (medkit, bandage, drink), put a sight
+  or an attachment onto gun 1 / 2, drop 1 / half / all, "Drop N…" (pick how many, the mouse
+  wheel too); on a gun: its sight or attachments off into the backpack, drop the gun; on the
+  vest, the helmet, the backpack: drop it. Things can be dropped during the warm-up too. When a vest breaks and you carry more than the cells hold, nothing falls
+  out, but nothing more can be picked up until you drop some. The backpack does not come off
+  while what you carry would not fit without it. Bots carry by the same rules and drop rounds
+  for guns they do not have when they are short of cells. The numbers are in `tune br` (to
+  change: `tune br.medkit 3`, `tune br.cells.0 8`). A player
   who is out leaves a **box** with everything they had (guns, ammo, gear, sights and
   attachments): `F` to search it, a click takes an item by the usual rules (what does not fit
   or is no better stays; a gun goes into an empty slot or is swapped for the one in your hand,
@@ -628,7 +646,7 @@ says who pinged what. A map marker (`M`) is a different thing: a yellow pin.
   then the arms start to shake. `R` lets the string down without a shot. A weak draw is a slower arrow that drops sooner and hits softer (down to 30 % of
   the damage). The server never allows more draw than the time since the last shot gave.
 * Battle royale ammo: assault and marksman rifles take rifle rounds, machine guns MG rounds, the
-  RPG rockets (at most 3 in the backpack), the crossbow and the bow "arrows and bolts".
+  RPG rockets (2 a cell), the crossbow and the bow "arrows and bolts".
 
 **Ballistics.** Bullets are not instant: every gun has its own muzzle velocity and range
 (pistols 260–470 m/s and 120–180 m, SMGs 400–735 m/s and up to 350 m, shotguns 400 m/s and
@@ -1073,6 +1091,7 @@ Three ways, all with the same commands:
 | `bring <id\|name> [metres]` | put a player N m (3 by default) in front of you |
 | `bots passive on\|off` | bots walk about but never shoot or throw |
 | `zone next` | battle royale: the zone shrinks now, over 15 s (repeat it to get to the final quickly) |
+| `give loot <what> [how many]`, `give take …` | battle royale: put loot at your feet (`rifle`, `medkit`, `frag`, `backpack2`, `vest1`, `sight3`…) or pick it up at once by the usual rules |
 | `plant here` | the bomb is planted on the site nearest you (Sabotage), to try defusing |
 | `give gun <gun>` / `give sight <0..4>` | a gun in your hand / a sight on it (battle royale) |
 | `land` | onto dry ground below you (straight out of the plane) |

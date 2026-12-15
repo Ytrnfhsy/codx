@@ -161,6 +161,9 @@ pub struct Settings {
     /// and a battle royale's report), whatever the server does.
     #[serde(default)]
     pub hide_bot_stats: bool,
+    /// The battle royale inventory's kinds in the order the player put them in.
+    #[serde(default)]
+    pub bag_order: Vec<toon_shared::inventory::Bag>,
     pub show_fps: bool,
     pub fullscreen: bool,
     /// Draw cartoon outlines on characters (slightly slower).
@@ -254,6 +257,7 @@ impl Settings {
             instant_swap: false,
             xray_squad: false,
             hide_bot_stats: false,
+            bag_order: Vec::new(),
             show_fps: true,
             fullscreen: false,
             outlines: true,

@@ -3,6 +3,7 @@
 //! backpack that decides how much of it all fits.
 
 use crate::lang::t;
+use crate::tuning::BrTuning;
 use crate::weapons::{WeaponClass, WeaponId};
 use serde::{Deserialize, Serialize};
 
@@ -345,37 +346,142 @@ pub struct Inventory {
     pub spare_mods: [u8; 4],
 }
 
+/// A kind of thing in the backpack: each fills cells of its own, one stack a cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Bag {
+    Ammo(AmmoType),
+    Medkit,
+    Bandage,
+    Drink,
+    Frag,
+    Molotov,
+    Smoke,
+    Flash,
+    /// A spare sight of a level 1..4, a spare attachment of a kind (`MOD_*`): one a cell.
+    Sight(u8),
+    Mod(u8),
+}
+
+impl Bag {
+    /// Every kind, in the backpack's own order.
+    pub fn all() -> Vec<Bag> {
+        let mut v: Vec<Bag> = AmmoType::ALL.iter().map(|t| Bag::Ammo(*t)).collect();
+        v.extend([
+            Bag::Medkit,
+            Bag::Bandage,
+            Bag::Drink,
+            Bag::Frag,
+            Bag::Molotov,
+            Bag::Smoke,
+            Bag::Flash,
+        ]);
+        v.extend((1..=MAX_SIGHT).map(Bag::Sight));
+        v.extend(MODS.iter().map(|m| Bag::Mod(*m)));
+        v
+    }
+
+    /// How many make one cell's stack.
+    pub fn stack(self, w: &BrTuning) -> u16 {
+        match self {
+            Bag::Ammo(t) => w.ammo[t.index()],
+            Bag::Medkit => w.medkit,
+            Bag::Bandage => w.bandage,
+            Bag::Drink => w.drink,
+            Bag::Frag => w.frag,
+            Bag::Molotov => w.molotov,
+            Bag::Smoke => w.smoke,
+            Bag::Flash => w.flash,
+            Bag::Sight(_) | Bag::Mod(_) => 1,
+        }
+        .max(1)
+    }
+
+    pub fn name(self) -> String {
+        match self {
+            Bag::Ammo(t) => t.name().into(),
+            Bag::Medkit => t("Аптечка", "Medkit").into(),
+            Bag::Bandage => t("Бинти", "Bandages").into(),
+            Bag::Drink => t("Енергетик", "Energy drink").into(),
+            Bag::Frag => t("Осколкова", "Frag").into(),
+            Bag::Molotov => t("Молотов", "Molotov").into(),
+            Bag::Smoke => t("Димова", "Smoke").into(),
+            Bag::Flash => t("Світлошумова", "Flashbang").into(),
+            Bag::Sight(l) => sight_name(l).into(),
+            Bag::Mod(k) => mod_name(k).into(),
+        }
+    }
+}
+
+/// What a player carries besides the inventory itself: the grenades are kept with them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Throwables {
+    pub frags: u8,
+    pub smokes: u8,
+}
+
 impl Inventory {
-    fn bag(&self) -> f32 {
-        [1.0, 1.5, 2.0, 2.5][self.backpack.min(MAX_LEVEL) as usize]
+    /// The backpack's cells: its own, and more while a vest is worn.
+    pub fn cells(&self, w: &BrTuning) -> u16 {
+        w.cells[self.backpack.min(MAX_LEVEL) as usize] as u16
+            + if self.armor > 0 {
+                w.vest_cells as u16
+            } else {
+                0
+            }
     }
-    pub fn ammo_cap(&self, t: AmmoType) -> u16 {
-        (t.base_cap() as f32 * self.bag()) as u16
+    /// How many of a kind are carried.
+    pub fn count(&self, b: Bag, g: Throwables) -> u16 {
+        match b {
+            Bag::Ammo(t) => self.ammo(t),
+            Bag::Medkit => self.medkits as u16,
+            Bag::Bandage => self.bandages as u16,
+            Bag::Drink => self.drinks as u16,
+            Bag::Frag => g.frags as u16,
+            Bag::Molotov => self.molotovs as u16,
+            Bag::Smoke => g.smokes as u16,
+            Bag::Flash => self.flashes as u16,
+            Bag::Sight(l) => self.spare_sights[(l.clamp(1, MAX_SIGHT) - 1) as usize] as u16,
+            Bag::Mod(k) => self.spare_mods[(k.clamp(1, 4) - 1) as usize] as u16,
+        }
     }
-    pub fn bandage_cap(&self) -> u8 {
-        5 + self.backpack * 3
+    /// The stacks, a cell each, in the backpack's order: full ones first, then the rest.
+    pub fn stacks(&self, w: &BrTuning, g: Throwables) -> Vec<(Bag, u16)> {
+        let mut out = Vec::new();
+        for b in Bag::all() {
+            let (mut n, s) = (self.count(b, g), b.stack(w));
+            while n > 0 {
+                out.push((b, n.min(s)));
+                n -= n.min(s);
+            }
+        }
+        out
     }
-    pub fn drink_cap(&self) -> u8 {
-        2 + self.backpack
+    /// Cells taken.
+    pub fn used(&self, w: &BrTuning, g: Throwables) -> u16 {
+        Bag::all()
+            .into_iter()
+            .map(|b| self.count(b, g).div_ceil(b.stack(w)))
+            .sum()
     }
-    /// Molotovs and flashbangs, each.
-    pub fn throwable_cap(&self) -> u8 {
-        1 + self.backpack
+    /// How many more of a kind fit: what its last stack lacks, and the free cells (none
+    /// when over: a vest that broke may leave a player with more than fits).
+    pub fn room(&self, w: &BrTuning, g: Throwables, b: Bag) -> u16 {
+        let s = b.stack(w);
+        let n = self.count(b, g);
+        let topping = (s - n % s) % s;
+        let free = self.cells(w).saturating_sub(self.used(w, g));
+        if self.used(w, g) > self.cells(w) {
+            return 0;
+        }
+        topping.saturating_add(free.saturating_mul(s))
     }
-    pub fn medkit_cap(&self) -> u8 {
-        2 + self.backpack * 2
-    }
-    /// How many spare sights the backpack holds.
-    pub fn sight_cap(&self) -> u8 {
-        2 + self.backpack
-    }
-    /// Spare sights and attachments (they share the room).
+    /// Spare sights and attachments.
     pub fn spare_count(&self) -> u8 {
         self.spare_sights.iter().sum::<u8>() + self.spare_mods.iter().sum::<u8>()
     }
-    /// Puts an attachment in the backpack; false when there is no room.
+    /// Puts an attachment in the backpack (its room checked by the caller: `room`).
     pub fn stash_mod(&mut self, kind: u8) -> bool {
-        if !MODS.contains(&kind) || self.spare_count() >= self.sight_cap() {
+        if !MODS.contains(&kind) {
             return false;
         }
         self.spare_mods[kind as usize - 1] += 1;
@@ -385,9 +491,9 @@ impl Inventory {
     pub fn has_mod(&self, slot: usize, kind: u8) -> bool {
         self.mods[slot & 1][mod_place(kind)] == kind
     }
-    /// Puts a sight in the backpack; false when there is no room.
+    /// Puts a sight in the backpack (its room checked by the caller: `room`).
     pub fn stash_sight(&mut self, level: u8) -> bool {
-        if level == 0 || level > MAX_SIGHT || self.spare_count() >= self.sight_cap() {
+        if level == 0 || level > MAX_SIGHT {
             return false;
         }
         self.spare_sights[level as usize - 1] += 1;
@@ -404,19 +510,12 @@ impl Inventory {
         }
         0
     }
-    pub fn grenade_cap(&self) -> u8 {
-        2 + self.backpack
-    }
     pub fn ammo(&self, t: AmmoType) -> u16 {
         self.ammo[t.index()]
     }
-    /// Adds up to `n` rounds; returns how many fitted.
-    pub fn add_ammo(&mut self, t: AmmoType, n: u16) -> u16 {
-        let room = self.ammo_cap(t).saturating_sub(self.ammo[t.index()]);
-        let take = room.min(n);
-        self.ammo[t.index()] += take;
-        take
-    }
+}
+
+impl Inventory {
     /// Damage after the vest or the helmet took its share (and wore down).
     pub fn soak(&mut self, amount: f32, head: bool) -> f32 {
         let absorb = if head {
@@ -494,14 +593,77 @@ mod tests {
     }
 
     #[test]
-    fn the_backpack_decides_what_fits() {
+    fn cells_hold_stacks_of_one_kind() {
+        let w = BrTuning::default();
+        let none = Throwables::default();
         let mut inv = Inventory::default();
-        assert_eq!(inv.add_ammo(AmmoType::Sniper, 100), 25);
-        inv.backpack = 3;
-        assert_eq!(inv.add_ammo(AmmoType::Sniper, 100), 37);
-        assert_eq!(inv.medkit_cap(), 8);
+        assert_eq!(inv.cells(&w), 6);
+        inv.backpack = 2;
+        assert_eq!(inv.cells(&w), 10);
+        inv.armor = 1;
+        assert_eq!(inv.cells(&w), 12, "a vest worn: two more");
+        // 215 rifle rounds: three full stacks and one of 35
+        inv.ammo[AmmoType::Rifle.index()] = 215;
+        inv.medkits = 3;
+        inv.spare_sights[2] = 1;
+        let g = Throwables {
+            frags: 2,
+            smokes: 0,
+        };
+        let stacks = inv.stacks(&w, g);
+        assert_eq!(
+            stacks,
+            vec![
+                (Bag::Ammo(AmmoType::Rifle), 60),
+                (Bag::Ammo(AmmoType::Rifle), 60),
+                (Bag::Ammo(AmmoType::Rifle), 60),
+                (Bag::Ammo(AmmoType::Rifle), 35),
+                (Bag::Medkit, 2),
+                (Bag::Medkit, 1),
+                (Bag::Frag, 2),
+                (Bag::Sight(3), 1),
+            ]
+        );
+        assert_eq!(inv.used(&w, g), 8);
+        // room: the last stack topped up, then the free cells (4 of them)
+        assert_eq!(inv.room(&w, g, Bag::Ammo(AmmoType::Rifle)), 25 + 4 * 60);
+        assert_eq!(inv.room(&w, g, Bag::Medkit), 1 + 4 * 2);
+        assert_eq!(inv.room(&w, g, Bag::Frag), 1 + 4 * 3);
+        assert_eq!(inv.room(&w, g, Bag::Sight(4)), 4);
+        // the vest gone: 10 cells for 8 — and when over, no room at all
+        inv.armor = 0;
+        inv.ammo[AmmoType::Rocket.index()] = 6;
+        assert_eq!((inv.used(&w, g), inv.cells(&w)), (11, 10));
+        assert_eq!(inv.room(&w, g, Bag::Ammo(AmmoType::Rifle)), 0);
+        assert_eq!(inv.room(&w, none, Bag::Bandage), 0);
         assert_eq!(AmmoType::of(WeaponId::Awm), AmmoType::Sniper);
         assert!(AmmoType::Rifle.guns().contains(&"UAR-15"));
+    }
+
+    #[test]
+    fn the_agreed_cells_and_stacks() {
+        let w = BrTuning::default();
+        assert_eq!(w.cells, [6, 8, 10, 12]);
+        assert_eq!(w.vest_cells, 2);
+        let s = |b: Bag| b.stack(&w);
+        assert_eq!(
+            [
+                s(Bag::Ammo(AmmoType::Rifle)),
+                s(Bag::Ammo(AmmoType::Smg)),
+                s(Bag::Ammo(AmmoType::Pistol)),
+                s(Bag::Ammo(AmmoType::Sniper)),
+                s(Bag::Ammo(AmmoType::Shotgun)),
+                s(Bag::Ammo(AmmoType::Bolt)),
+                s(Bag::Ammo(AmmoType::Rocket)),
+            ],
+            [60, 60, 60, 20, 16, 12, 2]
+        );
+        assert_eq!([s(Bag::Medkit), s(Bag::Bandage), s(Bag::Drink)], [2, 5, 3]);
+        assert_eq!(
+            [s(Bag::Frag), s(Bag::Molotov), s(Bag::Smoke), s(Bag::Flash)],
+            [3, 3, 3, 3]
+        );
+        assert_eq!([s(Bag::Sight(4)), s(Bag::Mod(MOD_GRIP))], [1, 1]);
     }
 
     #[test]
@@ -513,7 +675,7 @@ mod tests {
         assert!(mod_fits(MOD_GRIP, WeaponId::Uar15) && !mod_fits(MOD_GRIP, WeaponId::Awm));
         assert_eq!(mag_size(30, true), 45);
         let mut inv = Inventory::default();
-        assert!(inv.stash_sight(2) && inv.stash_mod(MOD_GRIP) && !inv.stash_mod(MOD_EXTMAG));
+        assert!(inv.stash_sight(2) && inv.stash_mod(MOD_GRIP) && !inv.stash_mod(9));
         assert_eq!(mod_place(MOD_COMPENSATOR), mod_place(MOD_SUPPRESSOR));
     }
 
@@ -546,7 +708,7 @@ mod tests {
         assert_eq!(sight_zoom_range(4), (3.0, 8.0));
         // spares: as many as the backpack holds, the best fitting one comes out first
         let mut inv = Inventory::default();
-        assert!(inv.stash_sight(4) && inv.stash_sight(1) && !inv.stash_sight(2));
+        assert!(inv.stash_sight(4) && inv.stash_sight(1) && !inv.stash_sight(5));
         assert_eq!(inv.take_best_sight(WeaponId::Fort17), 1);
         assert_eq!(inv.take_best_sight(WeaponId::Fort17), 0);
         assert_eq!(inv.take_best_sight(WeaponId::Uar15), 4);

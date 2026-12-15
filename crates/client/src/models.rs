@@ -1129,16 +1129,35 @@ pub fn add_loot(m: &mut ToonMesh, pos: Vec3, kind: toon_shared::protocol::LootKi
                 0.0,
             );
         }
-        LootKind::Grenades => {
-            m.boxed(&base, vec3(0.3, 0.14, 0.24), [130, 100, 60], 0.02);
-            for dx in [-0.12f32, 0.12] {
-                m.sphere(
-                    &(base * Mat4::from_translation(vec3(dx, 0.2, 0.0))),
-                    0.09,
-                    [70, 110, 60],
-                    0.01,
-                );
-            }
+        LootKind::Frag => {
+            // a round grenade with its fuse on top
+            m.sphere(
+                &(base * Mat4::from_translation(vec3(0.0, 0.11, 0.0))),
+                0.11,
+                [70, 110, 60],
+                0.01,
+            );
+            m.boxed(
+                &(base * Mat4::from_translation(vec3(0.0, 0.24, 0.0))),
+                vec3(0.04, 0.04, 0.04),
+                [150, 150, 140],
+                0.0,
+            );
+        }
+        LootKind::Smoke => {
+            // a grey can with a band
+            m.boxed(
+                &(base * Mat4::from_translation(vec3(0.0, 0.14, 0.0))),
+                vec3(0.07, 0.14, 0.07),
+                [150, 152, 158],
+                0.01,
+            );
+            m.boxed(
+                &(base * Mat4::from_translation(vec3(0.0, 0.18, 0.0))),
+                vec3(0.075, 0.025, 0.075),
+                [230, 230, 235],
+                0.0,
+            );
         }
     }
 }

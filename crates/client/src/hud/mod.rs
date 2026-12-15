@@ -2,6 +2,7 @@
 
 mod allies;
 mod br_inventory;
+mod br_slots;
 mod br_status;
 mod crosshair;
 mod killfeed;
@@ -64,7 +65,14 @@ impl GameClient {
             return None;
         }
         let again = self.can_play_again();
-        match crate::keys::end_key(self.keys_free(), is_key_pressed, report, again)? {
+        let pressed = |k: crate::keys::EndKey| {
+            crate::binds::pressed(match k {
+                crate::keys::EndKey::Hide => Action::ResultsHide,
+                crate::keys::EndKey::Lobby => Action::ResultsLobby,
+                crate::keys::EndKey::PlayAgain => Action::ResultsAgain,
+            })
+        };
+        match crate::keys::end_key(self.keys_free(), pressed, report, again)? {
             crate::keys::EndKey::Hide => {
                 self.br_report_closed = true;
                 None

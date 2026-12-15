@@ -84,7 +84,8 @@ impl Game {
                     }
                     k if k < 0.94 => (LootKind::Molotov, 1),
                     k if k < 0.96 => (LootKind::Flash, 1),
-                    _ => (LootKind::Grenades, 1),
+                    k if k < 0.985 => (LootKind::Frag, 1 + self.rng.chance(0.4) as u16),
+                    _ => (LootKind::Smoke, 1),
                 };
                 let id = self.new_ent_id();
                 self.br.loot.push(Loot {
@@ -162,8 +163,11 @@ impl Game {
         if inv.backpack > 0 {
             items.push((LootKind::Backpack(inv.backpack), 1));
         }
-        if grenades > 0 || smokes > 0 {
-            items.push((LootKind::Grenades, 1));
+        if grenades > 0 {
+            items.push((LootKind::Frag, grenades as u16));
+        }
+        if smokes > 0 {
+            items.push((LootKind::Smoke, smokes as u16));
         }
         for l in inv.sights {
             if l > 0 {

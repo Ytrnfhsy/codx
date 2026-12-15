@@ -501,6 +501,64 @@ impl WeaponStats {
     }
 }
 
+/// The battle royale's backpack: a grid of cells, each holding one kind of thing in a
+/// stack up to that kind's size.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BrTuning {
+    /// Cells with no backpack, and with one of level I, II, III.
+    pub cells: [u8; 4],
+    /// More while a vest is worn.
+    pub vest_cells: u8,
+    /// A stack of each kind of ammunition (`AmmoType` order: pistol, SMG, rifle, shotgun,
+    /// sniper, machine gun, rocket, bolt).
+    pub ammo: [u16; 8],
+    pub medkit: u16,
+    pub bandage: u16,
+    pub drink: u16,
+    pub frag: u16,
+    pub molotov: u16,
+    pub smoke: u16,
+    pub flash: u16,
+}
+
+impl Default for BrTuning {
+    fn default() -> Self {
+        BrTuning {
+            cells: [6, 8, 10, 12],
+            vest_cells: 2,
+            ammo: [60, 60, 60, 16, 20, 60, 2, 12],
+            medkit: 2,
+            bandage: 5,
+            drink: 3,
+            frag: 3,
+            molotov: 3,
+            smoke: 3,
+            flash: 3,
+        }
+    }
+}
+
+impl BrTuning {
+    fn clamp_all(&mut self) {
+        for c in &mut self.cells {
+            *c = (*c).clamp(1, 40);
+        }
+        self.vest_cells = self.vest_cells.min(20);
+        for v in self.ammo.iter_mut().chain([
+            &mut self.medkit,
+            &mut self.bandage,
+            &mut self.drink,
+            &mut self.frag,
+            &mut self.molotov,
+            &mut self.smoke,
+            &mut self.flash,
+        ]) {
+            *v = (*v).clamp(1, 999);
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Tuning {
@@ -509,6 +567,8 @@ pub struct Tuning {
     pub streaks: StreakTuning,
     /// How bots play at each difficulty.
     pub bots: BotTuning,
+    /// The battle royale's backpack: cells and stacks.
+    pub br: BrTuning,
     /// Keyed by [`WeaponId::key`] for readable configs.
     pub weapons: BTreeMap<String, WeaponStats>,
     /// Fast lookup by weapon id, rebuilt by [`Tuning::finalize`].
@@ -532,6 +592,7 @@ impl Default for Tuning {
             grenade: GrenadeTuning::default(),
             streaks: StreakTuning::default(),
             bots: BotTuning::default(),
+            br: BrTuning::default(),
             weapons,
             cache: Vec::new(),
         };
@@ -548,6 +609,7 @@ impl Tuning {
         self.grenade.clamp_all();
         self.streaks.clamp_all();
         self.bots.clamp_all();
+        self.br.clamp_all();
         self.weapons.retain(|k, _| WeaponId::from_key(k).is_some());
         for d in WEAPONS.iter() {
             self.weapons

@@ -545,7 +545,7 @@ impl GameClient {
                 None
             }
             Overlay::Inventory => {
-                self.draw_inventory_screen(ui);
+                self.draw_slot_inventory(ui);
                 None
             }
             Overlay::DeathBox => {

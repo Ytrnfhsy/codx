@@ -86,6 +86,8 @@ pub const HELP: &str = "Команди:
   plant here                 — бомбу закладено на найближчій точці (Саботаж)
   give gun <зброя> [here|<id|ім'я>] — зброю в руки, з набоями
   give sight <0..4> [here|<id|ім'я>] — приціл на зброю в руках (королівська битва)
+  give loot <що> [скільки] [here|<id|ім'я>] — покласти лут під ноги (rifle, medkit, frag, backpack2, vest1, sight3…)
+  give take <що> [скільки] [here|<id|ім'я>] — те саме й одразу підібрати за звичайними правилами
   land [here|<id|ім'я>]      — на землю під собою (королівська битва: одразу з літака)
   goto <x> <z>               — на землю в точці карти (перевірити щось там)
   (кілька команд через ;)
@@ -385,8 +387,8 @@ fn testing(g: &mut Game, caller: Option<u8>, line: &str) -> Option<String> {
             };
             if br {
                 p.empty &= !(1 << slot);
-                p.inv
-                    .add_ammo(toon_shared::inventory::AmmoType::of(w), mag * 4);
+                // (an admin's: whatever it weighs)
+                p.inv.ammo[toon_shared::inventory::AmmoType::of(w).index()] += mag * 4;
                 p.br_refresh_reserve();
             }
             format!("{} у руках", w.def().name())
@@ -471,6 +473,88 @@ fn testing(g: &mut Game, caller: Option<u8>, line: &str) -> Option<String> {
                 p.body.chute = toon_shared::physics::Chute::None;
             }
             format!("На землі ({:.0}, {:.0})", spot.x, spot.z)
+        }
+        // battle royale supplies at a player's feet (to try picking things up)
+        "give"
+            if rest.first().is_some_and(|w| {
+                w.eq_ignore_ascii_case("loot") || w.eq_ignore_ascii_case("take")
+            }) =>
+        {
+            let take = rest[0].eq_ignore_ascii_case("take");
+            use toon_shared::inventory::AmmoType;
+            use toon_shared::protocol::LootKind;
+            if g.mode != Mode::Br {
+                return Some("Лут є лише в королівській битві".into());
+            }
+            let usage = "Використання: give loot <pistol|smg|rifle|shotgun|sniper|lmg|rocket|bolt|medkit|bandages|drink|frag|smoke|molotov|flash|backpack1..3|vest1..3|helmet1..3|sight1..4> [скільки] [here|<id|ім'я>]";
+            let Some(what) = rest.get(1).map(|w| w.to_lowercase()) else {
+                return Some(usage.into());
+            };
+            let level = |p: &str| {
+                what.strip_prefix(p)
+                    .and_then(|l| l.parse::<u8>().ok())
+                    .filter(|l| (1..=4).contains(l))
+            };
+            let ammo = AmmoType::ALL
+                .into_iter()
+                .find(|t| format!("{t:?}").to_lowercase() == what);
+            let kind = match what.as_str() {
+                _ if ammo.is_some() => LootKind::Ammo(ammo.unwrap()),
+                "medkit" => LootKind::Medkit,
+                "bandages" => LootKind::Bandages,
+                "drink" => LootKind::Drink,
+                "frag" => LootKind::Frag,
+                "smoke" => LootKind::Smoke,
+                "molotov" => LootKind::Molotov,
+                "flash" => LootKind::Flash,
+                _ if level("backpack").is_some_and(|l| l <= 3) => {
+                    LootKind::Backpack(level("backpack").unwrap())
+                }
+                _ if level("vest").is_some_and(|l| l <= 3) => {
+                    LootKind::Armor(level("vest").unwrap())
+                }
+                _ if level("helmet").is_some_and(|l| l <= 3) => {
+                    LootKind::Helmet(level("helmet").unwrap())
+                }
+                _ if level("sight").is_some() => LootKind::Sight(level("sight").unwrap()),
+                _ => return Some(usage.into()),
+            };
+            let n = rest.get(2).and_then(|n| n.parse::<u16>().ok());
+            let id = match who(g, rest.get(if n.is_some() { 3 } else { 2 })) {
+                Ok(id) => id,
+                Err(e) => return Some(e),
+            };
+            let amount = match kind {
+                LootKind::Armor(_) | LootKind::Helmet(_) => 100,
+                LootKind::Ammo(t) => n.unwrap_or(t.box_size()),
+                _ => n.unwrap_or(1),
+            };
+            let Some(p) = g.p(id) else {
+                return Some("Гравця не знайдено".into());
+            };
+            let pos = p.body.pos + toon_shared::look_dir(p.yaw, 0.0) * 1.0;
+            let ent = g.new_ent_id();
+            g.br.loot.push(crate::br::Loot {
+                id: ent,
+                kind,
+                amount,
+                pos,
+            });
+            if take {
+                // picked up at once, by the usual rules
+                g.br_pick(id, ent);
+                let left =
+                    g.br.loot
+                        .iter()
+                        .find(|l| l.id == ent)
+                        .map_or(0, |l| l.amount);
+                return Some(format!(
+                    "{}: узято {} з {amount}",
+                    kind.name(),
+                    amount - left
+                ));
+            }
+            format!("{} ×{amount} на землі", kind.name())
         }
         "give" if rest.first().is_some_and(|w| w.eq_ignore_ascii_case("bomb")) => {
             let id = match who(g, rest.get(1)) {
@@ -1200,10 +1284,87 @@ const BOT_SPREAD: &[FieldInfo] = &[(
     0.3,
 )];
 
+/// `tune br` (show), `tune br.<what> <n>` or `tune br.<list>.<place> <n>`.
+fn tune_br(g: &mut Game, path: &str, value: Option<&str>) -> String {
+    let mut t = g.tuning.clone();
+    let b = &mut t.br;
+    let parts: Vec<&str> = path.split('.').skip(1).collect();
+    let Some(value) = value else {
+        let list = |v: &[u16]| {
+            v.iter()
+                .map(|x| x.to_string())
+                .collect::<Vec<_>>()
+                .join(" / ")
+        };
+        let cells: Vec<u16> = b.cells.iter().map(|c| *c as u16).collect();
+        return format!(
+            "Рюкзак у королівській битві (tune br.<ключ> <n>, tune br.<список>.<місце> <n>):\n\
+             cells — клітинок (без рюкзака, I, II, III): {}\n\
+             vest_cells — ще з бронежилетом: {}\n\
+             ammo — набоїв у стосі (пістолет, ПП, гвинтівка, дріб, снайпер, кулемет, ракета, болт): {}\n\
+             у стосі: medkit {}, bandage {}, drink {}, frag {}, molotov {}, smoke {}, flash {} (приціл чи обвіс — 1)",
+            list(&cells),
+            b.vest_cells,
+            list(&b.ammo),
+            b.medkit,
+            b.bandage,
+            b.drink,
+            b.frag,
+            b.molotov,
+            b.smoke,
+            b.flash,
+        );
+    };
+    let Ok(v) = value.parse::<u16>() else {
+        return format!("Очікується ціле число: «{value}»");
+    };
+    let byte = v.min(u8::MAX as u16) as u8;
+    let ok = match parts.as_slice() {
+        ["vest_cells"] => {
+            b.vest_cells = byte;
+            true
+        }
+        ["cells", i] => i
+            .parse::<usize>()
+            .ok()
+            .and_then(|i| b.cells.get_mut(i))
+            .map(|c| *c = byte)
+            .is_some(),
+        ["ammo", i] => i
+            .parse::<usize>()
+            .ok()
+            .and_then(|i| b.ammo.get_mut(i))
+            .map(|c| *c = v)
+            .is_some(),
+        [f] => {
+            let slot = match *f {
+                "medkit" => Some(&mut b.medkit),
+                "bandage" => Some(&mut b.bandage),
+                "drink" => Some(&mut b.drink),
+                "frag" => Some(&mut b.frag),
+                "molotov" => Some(&mut b.molotov),
+                "smoke" => Some(&mut b.smoke),
+                "flash" => Some(&mut b.flash),
+                _ => None,
+            };
+            slot.map(|s| *s = v).is_some()
+        }
+        _ => false,
+    };
+    if !ok {
+        return format!("Невірний шлях «{path}». Список: tune br");
+    }
+    t.finalize();
+    g.set_tuning(t);
+    let msg = format!("{path} = {v}");
+    g.logf(format!("Тюнінг: {msg}"));
+    msg
+}
+
 pub fn tune(g: &mut Game, rest: &str) -> String {
     let mut args = rest.split_whitespace();
     let Some(first) = args.next() else {
-        return "Тонке налаштування:\n  tune movement — параметри руху\n  tune grenade — гранати (дальність кидка тощо)\n  tune streaks — кілстріки (пороги вбивств, урон, тривалість…)\n  tune bots — боти за складністю (реакція, цілення…)\n  tune weapons — список зброї\n  tune <зброя> — параметри зброї (напр. tune negev)\n  tune <шлях> <значення> — tune movement.sprint_speed 8, tune negev.weight 10\n  tune reset [movement|grenade|streaks|<зброя>|all]".into();
+        return "Тонке налаштування:\n  tune movement — параметри руху\n  tune grenade — гранати (дальність кидка тощо)\n  tune streaks — кілстріки (пороги вбивств, урон, тривалість…)\n  tune bots — боти за складністю (реакція, цілення…)\n  tune br — клітинки рюкзака й стоси в королівській битві\n  tune weapons — список зброї\n  tune <зброя> — параметри зброї (напр. tune negev)\n  tune <шлях> <значення> — tune movement.sprint_speed 8, tune negev.weight 10\n  tune reset [movement|grenade|streaks|<зброя>|all]".into();
     };
     let json = serde_json::to_value(&g.tuning).unwrap_or_default();
     let first_l = first.to_lowercase();
@@ -1217,6 +1378,7 @@ pub fn tune(g: &mut Game, rest: &str) -> String {
             "grenade" | "grenades" => t.grenade = def.grenade,
             "streaks" | "streak" | "killstreaks" => t.streaks = def.streaks,
             "bots" => t.bots = def.bots,
+            "br" => t.br = def.br,
             w => match WeaponId::from_key(w) {
                 Some(id) => {
                     t.weapons.insert(id.key().into(), def.weapon(id).clone());
@@ -1226,6 +1388,11 @@ pub fn tune(g: &mut Game, rest: &str) -> String {
         }
         g.set_tuning(t);
         return format!("Скинуто до заводських: {what}");
+    }
+    // the battle royale's load: numbers, and lists by place (br.capacity.0 is without a
+    // backpack)
+    if first_l == "br" || first_l.starts_with("br.") {
+        return tune_br(g, &first_l, args.next());
     }
     let Some(value) = args.next() else {
         // show
