@@ -655,6 +655,7 @@ impl Killcam {
                     0
                 },
                 tilt,
+                bare: b.stance & stance_bits::HOLSTERED != 0,
             });
             let _ = stance_bits::PROTECTED;
         }

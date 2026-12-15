@@ -153,6 +153,7 @@ impl GameClient {
                 silent: false,
                 chute: 0,
                 protected: false,
+                holstered: false,
                 squad: p.squad,
                 downed: false,
                 alive: p.alive,
@@ -496,6 +497,7 @@ impl GameClient {
                 protected: false,
                 chute: 0,
                 tilt,
+                bare: self.holstered,
             });
         }
         let _ = now;
@@ -528,6 +530,7 @@ impl GameClient {
                 protected: r.protected,
                 chute: r.chute,
                 tilt: Quat::IDENTITY,
+                bare: r.holstered,
             })
             .collect()
     }
@@ -585,6 +588,7 @@ impl GameClient {
             };
             r.protected = sb.alive && sb.stance & stance_bits::PROTECTED != 0;
             r.downed = sb.alive && sb.stance & stance_bits::DOWNED != 0;
+            r.holstered = sb.stance & stance_bits::HOLSTERED != 0;
             r.squad = sb.squad;
             r.weapon = sb.weapon;
             r.flags = sb.flags;

@@ -51,6 +51,8 @@ pub struct Remote {
     pub chute: u8,
     /// Spawn protection active.
     pub protected: bool,
+    /// The weapon put away (empty hands).
+    pub holstered: bool,
     pub alive: bool,
     pub phase: f32,
     pub walk: f32,

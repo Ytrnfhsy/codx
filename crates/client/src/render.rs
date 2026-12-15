@@ -38,6 +38,8 @@ pub struct Actor {
     pub chute: u8,
     /// Leaning with the car they sit in (about their feet).
     pub tilt: Quat,
+    /// The weapon put away: drawn with empty hands.
+    pub bare: bool,
 }
 
 /// Everything the first-person weapon animation needs.
@@ -993,6 +995,7 @@ pub fn render_world(
             reload: a.reload,
             outline: soldier::outline_at(a.pos.distance(view.pos)),
             tilt: a.tilt,
+            bare: a.bare,
         };
         // a squadmate seen through walls (battle royale only, where the player turned it
         // on): built once, into the frame and as a silhouette in their colour (not right
@@ -1717,6 +1720,7 @@ pub fn draw_model_gallery(mats: &Materials) {
             reload: None,
             outline: soldier::OUTLINE,
             tilt: Quat::IDENTITY,
+            bare: false,
         };
         soldier::add_soldier(&mut m, &pose);
     }
@@ -1819,6 +1823,7 @@ pub fn draw_soldier_preview(
             reload: None,
             outline: soldier::OUTLINE,
             tilt: Quat::IDENTITY,
+            bare: false,
         },
     );
     mats.draw_toon(&m);
@@ -1918,6 +1923,7 @@ pub fn draw_lobby_scene(mats: &Materials, cast: &[(u8, u8)], t: f32, turn: f32, 
                 reload: None,
                 outline: soldier::OUTLINE,
                 tilt: Quat::IDENTITY,
+                bare: false,
             },
         );
     }
