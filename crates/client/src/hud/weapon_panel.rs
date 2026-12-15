@@ -96,6 +96,10 @@ impl GameClient {
             ui.shadowed(&format!("/ {res}"), x + mw + 8.0, y + 42.0, 24, MUTED);
             ui.shadowed(def.name(), x, y + 70.0, 18, TEXT);
         }
+        // a battle royale: the backpack's cells, taken of how many
+        if self.br.is_some() {
+            self.draw_cells_badge(ui, x + 180.0, y + 48.0);
+        }
         // grenades: the lethal ones, then the tactical ones
         let (lethal, tactical) = (self.lethal_now(), self.tactical_now());
         for i in 0..self.grenades {

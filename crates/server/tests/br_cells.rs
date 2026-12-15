@@ -1,13 +1,14 @@
-//! The battle royale's load: what is carried weighs, a backpack (and a vest) gives the
-//! room. Rounds come partly, whole items only, a broken vest leaves a player overloaded
-//! (nothing dropped for them), the backpack stays on while what is carried would not fit
-//! without it, and bots carry by the same rules.
+//! The battle royale's backpack as cells: a cell holds a stack of one kind, a backpack (and
+//! a vest) gives the cells. Rounds come partly, whole items only, stacks are topped up
+//! first, a broken vest leaves a player with more than fits (nothing dropped for them),
+//! the backpack stays on while what is carried would not fit without it, and bots carry
+//! by the same rules.
 
 use glam::{vec3, Vec3};
 use toon_server::config::ServerConfig;
 use toon_server::game::Game;
 use toon_shared::consts::TICK_DT;
-use toon_shared::inventory::{armor_durability, AmmoType};
+use toon_shared::inventory::{armor_durability, AmmoType, Throwables};
 use toon_shared::map::MapId;
 use toon_shared::physics::Chute;
 use toon_shared::protocol::{Item, ItemAction, LootKind, C2S};
@@ -108,10 +109,15 @@ fn pick(g: &mut Game, me: u8, kind: LootKind, amount: u16) -> u16 {
         .map_or(0, |l| l.amount)
 }
 
-fn load(g: &Game, me: u8) -> (f32, f32) {
+/// Cells taken, and cells there are.
+fn cells(g: &Game, me: u8) -> (u16, u16) {
     let p = g.p(me).unwrap();
     let w = &g.tuning.br;
-    (p.inv.load(w, p.grenades, p.smokes), p.inv.capacity(w))
+    let t = Throwables {
+        frags: p.grenades,
+        smokes: p.smokes,
+    };
+    (p.inv.used(w, t), p.inv.cells(w))
 }
 
 fn item(g: &mut Game, me: u8, a: ItemAction) {
@@ -120,23 +126,26 @@ fn item(g: &mut Game, me: u8, a: ItemAction) {
 }
 
 #[test]
-fn rounds_come_in_part_items_only_whole() {
+fn stacks_are_topped_up_then_cells_taken() {
     let (mut g, me) = round(5601);
-    // no backpack: 50; rockets weigh 15 — three of ten come, seven stay
-    assert_eq!(pick(&mut g, me, LootKind::Ammo(AmmoType::Rocket), 10), 7);
-    assert_eq!(g.p(me).unwrap().inv.ammo(AmmoType::Rocket), 3);
-    // 5 left: a 10 medkit does not fit, a 2 bandage twice
+    // no backpack: 6 cells; 200 rifle rounds take 4 (60, 60, 60, 20)
+    assert_eq!(pick(&mut g, me, LootKind::Ammo(AmmoType::Rifle), 200), 0);
+    assert_eq!(cells(&g, me), (4, 6));
+    // 50 more: 40 top the last stack up, 10 begin a fifth
+    assert_eq!(pick(&mut g, me, LootKind::Ammo(AmmoType::Rifle), 50), 0);
+    assert_eq!(cells(&g, me), (5, 6));
+    // rockets: two a cell, one cell left — two of five come, three stay
+    assert_eq!(pick(&mut g, me, LootKind::Ammo(AmmoType::Rocket), 5), 3);
+    assert_eq!(cells(&g, me), (6, 6));
+    // full: a medkit does not come, but rifle rounds still top their last stack up
     assert_eq!(pick(&mut g, me, LootKind::Medkit, 1), 1);
-    assert_eq!(pick(&mut g, me, LootKind::Bandages, 5), 3);
-    assert_eq!(g.p(me).unwrap().inv.bandages, 2);
-    // rounds by the round: 1 left, pistol rounds 0.35 — two of them
-    assert_eq!(pick(&mut g, me, LootKind::Ammo(AmmoType::Pistol), 15), 13);
-    let (l, c) = load(&g, me);
-    assert!(l <= c && c - l < 0.35, "{l} of {c}");
-    // a backpack: room again
+    assert_eq!(pick(&mut g, me, LootKind::Ammo(AmmoType::Rifle), 60), 10);
+    assert_eq!(g.p(me).unwrap().inv.ammo(AmmoType::Rifle), 300);
+    // a backpack: cells again
     assert_eq!(pick(&mut g, me, LootKind::Backpack(1), 1), 0);
-    assert_eq!(pick(&mut g, me, LootKind::Medkit, 2), 0);
-    assert_eq!(g.p(me).unwrap().inv.medkits, 2);
+    assert_eq!(cells(&g, me), (6, 8));
+    assert_eq!(pick(&mut g, me, LootKind::Medkit, 3), 0);
+    assert_eq!(cells(&g, me), (8, 8), "three medkits: two cells");
 }
 
 #[test]
@@ -146,10 +155,10 @@ fn grenades_are_things_of_their_own() {
     assert_eq!(pick(&mut g, me, LootKind::Smoke, 1), 0);
     let p = g.p(me).unwrap();
     assert_eq!((p.grenades, p.smokes), (2, 1));
-    assert!((load(&g, me).0 - 28.0).abs() < 1e-3, "10 + 10 + 8");
-    // a third frag: 22 left, it fits; a fourth does not (12)… it does: 12 ≥ 10
-    assert_eq!(pick(&mut g, me, LootKind::Frag, 3), 1);
-    assert_eq!(g.p(me).unwrap().grenades, 4);
+    assert_eq!(cells(&g, me), (2, 6));
+    // three frags a cell: two more make a second
+    assert_eq!(pick(&mut g, me, LootKind::Frag, 2), 0);
+    assert_eq!(cells(&g, me), (3, 6));
     // thrown away: on the ground as frags
     item(&mut g, me, ItemAction::Drop(Item::Frags, 2));
     assert_eq!(g.p(me).unwrap().grenades, 2);
@@ -166,7 +175,7 @@ fn grenades_are_things_of_their_own() {
 }
 
 #[test]
-fn a_broken_vest_leaves_one_overloaded_with_nothing_dropped() {
+fn a_broken_vest_leaves_one_over_with_nothing_dropped() {
     let (mut g, me) = round(5621);
     {
         let p = g.pm(me).unwrap();
@@ -174,26 +183,24 @@ fn a_broken_vest_leaves_one_overloaded_with_nothing_dropped() {
         p.inv.armor = 1;
         p.inv.armor_hp = armor_durability(1);
     }
-    // 150 + 50: 190 of rifle rounds
-    assert_eq!(pick(&mut g, me, LootKind::Ammo(AmmoType::Rifle), 380), 0);
-    let (l, c) = load(&g, me);
-    assert_eq!((l, c), (190.0, 200.0));
-    // the vest shot to pieces: 150 room for 190, and nothing falls out
+    // 8 + 2 cells: ten stacks of rifle rounds
+    assert_eq!(pick(&mut g, me, LootKind::Ammo(AmmoType::Rifle), 600), 0);
+    assert_eq!(cells(&g, me), (10, 10));
+    // the vest shot to pieces: 8 cells for 10, and nothing falls out
     for _ in 0..20 {
         g.pm(me).unwrap().inv.soak(100.0, false);
     }
-    let (l, c) = load(&g, me);
-    assert_eq!((l, c), (190.0, 150.0), "overloaded, the rounds kept");
-    // nothing more comes, not even a bandage
+    assert_eq!(cells(&g, me), (10, 8), "over, the rounds kept");
+    // nothing more comes, not even a bandage or a round
     assert_eq!(pick(&mut g, me, LootKind::Bandages, 1), 1);
     assert_eq!(pick(&mut g, me, LootKind::Ammo(AmmoType::Rifle), 30), 30);
-    // gear that weighs nothing is still put on
+    // gear that takes no cell is still put on
     assert_eq!(pick(&mut g, me, LootKind::Helmet(1), 100), 0);
-    // throwing some away: under again, things come again
+    // throwing three stacks away: a cell free, things come again
     item(
         &mut g,
         me,
-        ItemAction::Drop(Item::Ammo(AmmoType::Rifle), 100),
+        ItemAction::Drop(Item::Ammo(AmmoType::Rifle), 180),
     );
     assert_eq!(pick(&mut g, me, LootKind::Bandages, 1), 0);
 }
@@ -202,11 +209,11 @@ fn a_broken_vest_leaves_one_overloaded_with_nothing_dropped() {
 fn the_backpack_stays_on_while_what_is_carried_would_not_fit() {
     let (mut g, me) = round(5631);
     g.pm(me).unwrap().inv.backpack = 2;
-    assert_eq!(pick(&mut g, me, LootKind::Ammo(AmmoType::Rifle), 160), 0);
-    // 80 carried, 50 without the backpack: it stays on, nothing falls out
+    // 8 cells of 10 taken; without the backpack there are 6
+    assert_eq!(pick(&mut g, me, LootKind::Ammo(AmmoType::Rifle), 480), 0);
     item(&mut g, me, ItemAction::Drop(Item::Backpack, 1));
     let p = g.p(me).unwrap();
-    assert_eq!((p.inv.backpack, p.inv.ammo(AmmoType::Rifle)), (2, 160));
+    assert_eq!((p.inv.backpack, p.inv.ammo(AmmoType::Rifle)), (2, 480));
     let pos = g.p(me).unwrap().body.pos;
     let backpacks_here = |g: &Game| {
         g.br.loot
@@ -215,11 +222,11 @@ fn the_backpack_stays_on_while_what_is_carried_would_not_fit() {
             .count()
     };
     assert_eq!(backpacks_here(&g), 0);
-    // down to 50: now it comes off
+    // down to 6 stacks: now it comes off
     item(
         &mut g,
         me,
-        ItemAction::Drop(Item::Ammo(AmmoType::Rifle), 60),
+        ItemAction::Drop(Item::Ammo(AmmoType::Rifle), 120),
     );
     item(&mut g, me, ItemAction::Drop(Item::Backpack, 1));
     assert_eq!(g.p(me).unwrap().inv.backpack, 0);
@@ -239,14 +246,14 @@ fn a_spare_sight_off_a_gun_needs_room() {
         p.empty = 0b10;
         p.inv.sights[0] = 4;
     }
-    // full to the brim: the 8× cannot go in the bag
-    assert_eq!(pick(&mut g, me, LootKind::Ammo(AmmoType::Rifle), 100), 0);
+    // every cell taken: the 8× cannot go in the bag
+    assert_eq!(pick(&mut g, me, LootKind::Ammo(AmmoType::Rifle), 360), 0);
     item(&mut g, me, ItemAction::DetachSight(0));
     assert_eq!(g.p(me).unwrap().inv.sights[0], 4, "no room for it");
     item(
         &mut g,
         me,
-        ItemAction::Drop(Item::Ammo(AmmoType::Rifle), 10),
+        ItemAction::Drop(Item::Ammo(AmmoType::Rifle), 60),
     );
     item(&mut g, me, ItemAction::DetachSight(0));
     let p = g.p(me).unwrap();
@@ -263,11 +270,11 @@ fn bots_carry_by_the_same_rules_and_shed_rounds_they_cannot_use() {
         .find(|p| p.is_bot() && p.alive)
         .map(|p| p.id)
         .unwrap();
-    // a bot with no backpack and 45 of its 50 in rockets it has no launcher for
+    // a bot with no backpack, all six cells full of rockets it has no launcher for
     {
         let p = g.pm(bot).unwrap();
         p.inv = Default::default();
-        p.inv.ammo[AmmoType::Rocket.index()] = 3;
+        p.inv.ammo[AmmoType::Rocket.index()] = 12;
         p.grenades = 0;
         p.smokes = 0;
     }
@@ -281,28 +288,38 @@ fn bots_carry_by_the_same_rules_and_shed_rounds_they_cannot_use() {
         .br
         .loot
         .iter()
-        .any(|l| l.kind == LootKind::Ammo(AmmoType::Rocket) && l.amount == 3));
+        .any(|l| l.kind == LootKind::Ammo(AmmoType::Rocket) && l.amount == 12));
     // and it picks up no more than fits
-    let (l, c) = load(&g, bot);
-    assert!(l <= c + 1e-3, "{l} of {c}");
+    let (used, n) = cells(&g, bot);
+    assert!(used <= n, "{used} of {n}");
 }
 
 #[test]
-fn the_weights_are_tuned_by_an_admin() {
+fn the_cells_are_tuned_by_an_admin() {
     let (mut g, me) = round(5661);
     let out = toon_server::admin::exec(&mut g, "tune br");
     assert!(
-        out.contains("capacity") && out.contains("50 / 150 / 200 / 250"),
+        out.contains("cells") && out.contains("6 / 8 / 10 / 12"),
         "{out}"
     );
-    toon_server::admin::exec(&mut g, "tune br.capacity.0 100");
-    toon_server::admin::exec(&mut g, "tune br.medkit 20");
-    assert_eq!(g.tuning.br.capacity[0], 100.0);
-    assert_eq!(g.tuning.br.medkit, 20.0);
-    // 100 room, 20 a medkit: five of six
-    assert_eq!(pick(&mut g, me, LootKind::Medkit, 6), 1);
+    toon_server::admin::exec(&mut g, "tune br.cells.0 2");
+    toon_server::admin::exec(&mut g, "tune br.medkit 4");
+    assert_eq!(g.tuning.br.cells[0], 2);
+    assert_eq!(g.tuning.br.medkit, 4);
+    // 2 cells of 4 medkits: eight of ten
+    assert_eq!(pick(&mut g, me, LootKind::Medkit, 10), 2);
     let out = toon_server::admin::exec(&mut g, "tune br.nonsense 3");
     assert!(out.contains("Невірний шлях"), "{out}");
     toon_server::admin::exec(&mut g, "tune reset br");
     assert_eq!(g.tuning.br, toon_shared::tuning::BrTuning::default());
+}
+
+#[test]
+fn an_admin_puts_loot_down_or_hands_it_over() {
+    let (mut g, me) = round(5671);
+    let out = toon_server::admin::exec_as(&mut g, Some(me), "give take rifle 400");
+    assert!(out.contains("узято 360 з 400"), "{out}");
+    let out = toon_server::admin::exec_as(&mut g, Some(me), "give loot backpack2");
+    assert!(out.contains("на землі"), "{out}");
+    assert!(g.br.loot.iter().any(|l| l.kind == LootKind::Backpack(2)));
 }

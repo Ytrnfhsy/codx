@@ -639,6 +639,8 @@ pub struct GameClient {
     pub chat_took_keys: bool,
     /// The report on being knocked out was put away to watch the round on.
     pub br_report_closed: bool,
+    /// The inventory's right-button menu: for which cell, and where.
+    pub inv_menu: Option<(u16, f32, f32)>,
     /// The battle royale moments' replays, as their pieces come in.
     pub clips: crate::clips::ClipsIn,
     /// The player's own choice to leave bots out of the statistics (from the settings).
@@ -1002,6 +1004,7 @@ impl GameClient {
             hide_bot_stats: false,
             clips: Default::default(),
             br_report_closed: false,
+            inv_menu: None,
             chat_took_keys: false,
             reel: 0,
             reel_texture: None,
@@ -1203,18 +1206,6 @@ impl GameClient {
     /// Battle royale: we are out of the round and fly around watching (a few seconds
     /// after dying, once the death cam has had its moment).
     /// (Battle royale) out of the round, or the round over: "Play again" is offered.
-    /// What we carry in a battle royale, and what we may (`tuning.br`).
-    pub fn br_load(&self) -> (f32, f32) {
-        let Some(br) = &self.br else {
-            return (0.0, 1.0);
-        };
-        let w = &self.tuning.br;
-        (
-            br.inv.load(w, self.grenades, self.smokes),
-            br.inv.capacity(w),
-        )
-    }
-
     /// The keyboard is free for the screens this frame (the chat is not using it).
     pub fn keys_free(&self) -> bool {
         !self.chat_took_keys && self.chat_input.is_none()

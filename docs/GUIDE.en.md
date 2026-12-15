@@ -132,19 +132,19 @@ Modes:
   guns with their sights, spare sights (put on gun 1 / 2, take off, drop), vest, helmet,
   backpack, medkits and ammo; anything can be dropped in front of you (ammo a box at a time or
   all; medkits, bandages, grenades one at a time; any gun, even the last).
-  **Load.** Everything you carry weighs: with no backpack you carry 50, with a backpack I/II/III
-  150/200/250, and 50 more while you wear a vest. Rounds weigh (each: pistol 0.35, SMG 0.4,
-  rifle and machine gun 0.5, sniper 1, buckshot 1.2, arrow or bolt 1.5, rocket 15), a medkit 10,
-  a bandage 2, an energy drink 4, grenades (frag 10, molotov 10, smoke 8, flashbang 6) and spare
-  sights (2/3/4/5 from the red dot to the 3–8×) and attachments in the backpack (suppressor 3,
-  compensator 2, magazine 3, grip 2); guns in hand, what is on them and what you wear weigh
-  nothing. Rounds come as many as fit (the rest stays on the ground), everything else only
-  whole. Above the panel at the bottom a bar shows how full the backpack is, the inventory says
-  "Load 123 / 200". When a vest wears out and you carry more than you now may, nothing falls
-  out, but you cannot pick anything up until you drop some. The backpack does not come off
-  while what you carry would not fit without it (drop something first). Bots carry by the same
-  rules and drop rounds for guns they do not have by themselves. The numbers are in `tune br`
-  (to change: `tune br.medkit 12`, `tune br.capacity.0 60`). A player
+  **The backpack is a grid of cells.** A cell holds a stack of one kind: 6 cells with no
+  backpack, 8/10/12 with one of level I/II/III, and 2 more with a vest. Stacks: rifle, SMG,
+  pistol and machine gun rounds 60, sniper 20, buckshot 16, arrows and bolts 12, rockets 2,
+  medkits 2, bandages 5, energy drinks 3, each kind of grenade 3, a spare sight or attachment
+  1. Guns in hand, what is on them and what you wear take no cells. A pick-up tops up a stack
+  first, then takes free cells; rounds come as many as fit ("took 25 of 60"), the rest stays on
+  the ground, everything else only whole. The inventory (`I`) shows the grid with a number in
+  every cell, "Taken 7 / 10", and the ground near by with whether each thing fits; the HUD shows
+  "7/10" by the ammo. When a vest breaks and you carry more than the cells hold, nothing falls
+  out, but nothing more can be picked up until you drop some. The backpack does not come off
+  while what you carry would not fit without it. Bots carry by the same rules and drop rounds
+  for guns they do not have when they are short of cells. The numbers are in `tune br` (to
+  change: `tune br.medkit 3`, `tune br.cells.0 8`). A player
   who is out leaves a **box** with everything they had (guns, ammo, gear, sights and
   attachments): `F` to search it, a click takes an item by the usual rules (what does not fit
   or is no better stays; a gun goes into an empty slot or is swapped for the one in your hand,
@@ -640,7 +640,7 @@ says who pinged what. A map marker (`M`) is a different thing: a yellow pin.
   then the arms start to shake. `R` lets the string down without a shot. A weak draw is a slower arrow that drops sooner and hits softer (down to 30 % of
   the damage). The server never allows more draw than the time since the last shot gave.
 * Battle royale ammo: assault and marksman rifles take rifle rounds, machine guns MG rounds, the
-  RPG rockets (15 each: with no backpack only three), the crossbow and the bow "arrows and bolts".
+  RPG rockets (2 a cell), the crossbow and the bow "arrows and bolts".
 
 **Ballistics.** Bullets are not instant: every gun has its own muzzle velocity and range
 (pistols 260–470 m/s and 120–180 m, SMGs 400–735 m/s and up to 350 m, shotguns 400 m/s and
@@ -1085,6 +1085,7 @@ Three ways, all with the same commands:
 | `bring <id\|name> [metres]` | put a player N m (3 by default) in front of you |
 | `bots passive on\|off` | bots walk about but never shoot or throw |
 | `zone next` | battle royale: the zone shrinks now, over 15 s (repeat it to get to the final quickly) |
+| `give loot <what> [how many]`, `give take …` | battle royale: put loot at your feet (`rifle`, `medkit`, `frag`, `backpack2`, `vest1`, `sight3`…) or pick it up at once by the usual rules |
 | `plant here` | the bomb is planted on the site nearest you (Sabotage), to try defusing |
 | `give gun <gun>` / `give sight <0..4>` | a gun in your hand / a sight on it (battle royale) |
 | `land` | onto dry ground below you (straight out of the plane) |

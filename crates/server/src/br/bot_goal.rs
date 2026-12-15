@@ -1,6 +1,7 @@
 //! Where a bot heads in the battle royale.
 
 use super::*;
+use toon_shared::inventory::Bag;
 
 impl Game {
     /// Where a battle royale bot heads: into the zone first, then to a gun if it has
@@ -100,8 +101,11 @@ impl Game {
         let (hp, inv) = (me.hp, me.inv);
         // (what still fits: a bot carries what a player may)
         let wt = self.tuning.br.clone();
-        let room = inv.room(&wt, me.grenades, me.smokes);
-        let fit = |each: f32| room >= each;
+        let thrown = toon_shared::inventory::Throwables {
+            frags: me.grenades,
+            smokes: me.smokes,
+        };
+        let fit = |b: Bag| inv.room(&wt, thrown, b) > 0;
         let carried: Vec<AmmoType> = me.weapons.iter().map(|w| AmmoType::of(w.id)).collect();
         let have_ids: Vec<WeaponId> = me.weapons.iter().map(|w| w.id).collect();
         let have: Vec<WeaponId> = me
@@ -209,20 +213,19 @@ impl Game {
                 }
             }
             let want = |k: LootKind| match k {
-                LootKind::Medkit => inv.medkits < 4 && fit(wt.medkit),
+                LootKind::Medkit => inv.medkits < 4 && fit(Bag::Medkit),
                 LootKind::Armor(l) => l > inv.armor,
                 LootKind::Helmet(l) => l > inv.helmet,
                 LootKind::Backpack(l) => l > inv.backpack,
                 LootKind::Ammo(t) => {
-                    let box_weight = wt.ammo[t.index()] * t.box_size() as f32;
                     carried.contains(&t)
-                        && fit(box_weight)
+                        && fit(Bag::Ammo(t))
                         && (inv.ammo(t) < t.box_size() * 4 && low_ammo
                             || inv.ammo(t) < t.box_size() * 2)
                 }
                 LootKind::Frag | LootKind::Smoke | LootKind::Molotov | LootKind::Flash => false,
-                LootKind::Bandages => inv.bandages < 5 && fit(wt.bandage),
-                LootKind::Drink => inv.drinks < 3 && fit(wt.drink),
+                LootKind::Bandages => inv.bandages < 5 && fit(Bag::Bandage),
+                LootKind::Drink => inv.drinks < 3 && fit(Bag::Drink),
                 LootKind::Mod(m) => (0..2).any(|k| {
                     have_ids.get(k).is_some_and(|w| {
                         w.def().class != toon_shared::weapons::WeaponClass::Pistol
@@ -303,8 +306,8 @@ impl Game {
     /// A bot heading for item `ent` at `at`: true once it has stood next to it for a few
     /// seconds without getting it (on another floor, behind something); it is then left
     /// alone for a while.
-    /// A bot nearly full drops the rounds for guns it does not hold (the heaviest
-    /// first), to make room for what it wants.
+    /// A bot with its cells nearly full drops the rounds for guns it does not hold (the
+    /// ones taking the most cells first), to make room for what it wants.
     fn br_bot_shed(&mut self, id: u8) {
         let Some(me) = self.p(id) else { return };
         if !me.alive || me.body.chute != Chute::None {
@@ -312,15 +315,21 @@ impl Game {
         }
         let wt = &self.tuning.br;
         let inv = me.inv;
-        if inv.room(wt, me.grenades, me.smokes) >= inv.capacity(wt) * 0.15 {
+        // (one cell or none left)
+        let thrown = toon_shared::inventory::Throwables {
+            frags: me.grenades,
+            smokes: me.smokes,
+        };
+        if inv.used(wt, thrown) + 1 < inv.cells(wt) {
             return;
         }
         let carried: Vec<AmmoType> = me.weapons.iter().map(|w| AmmoType::of(w.id)).collect();
-        let w = |t: &AmmoType| inv.ammo(*t) as f32 * wt.ammo[t.index()];
+        // (the most cells first)
+        let w = |t: &AmmoType| inv.ammo(*t).div_ceil(wt.ammo[t.index()].max(1));
         let spare = AmmoType::ALL
             .into_iter()
             .filter(|t| !carried.contains(t) && inv.ammo(*t) > 0)
-            .max_by(|a, b| w(a).total_cmp(&w(b)));
+            .max_by_key(|t| w(t));
         if let Some(t) = spare {
             use toon_shared::protocol::{Item, ItemAction};
             self.br_item(id, ItemAction::Drop(Item::Ammo(t), inv.ammo(t)));

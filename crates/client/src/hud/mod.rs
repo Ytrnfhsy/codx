@@ -2,6 +2,7 @@
 
 mod allies;
 mod br_inventory;
+mod br_slots;
 mod br_status;
 mod crosshair;
 mod killfeed;

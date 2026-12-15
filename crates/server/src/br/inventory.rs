@@ -1,14 +1,15 @@
 //! Picking things up and using the inventory: medkits, bandages, sights, attachments.
 
 use super::*;
+use crate::game::Player;
 use toon_shared::interact::Kind;
-use toon_shared::inventory::fits;
+use toon_shared::inventory::{Bag, Throwables};
 use toon_shared::lang::{pick, Text};
 
 /// What a move between a gun and the backpack is refused for.
-const TOO_HEAVY: Text = (
-    "Занадто важко: у рюкзаку немає місця",
-    "Too heavy: no room in the backpack",
+const NO_ROOM: Text = (
+    "У рюкзаку немає вільної клітинки",
+    "No free cell in the backpack",
 );
 
 impl Game {
@@ -27,14 +28,20 @@ impl Game {
         let Some(p) = self.players[id as usize].as_mut() else {
             return true;
         };
-        // (what is carried weighs: as much as fits in what is left)
-        let room = p.inv.room(&wt, p.grenades, p.smokes);
+        // (as much as fits: the stacks topped up, then free cells)
+        let room = |p: &Player, b: Bag| {
+            let g = Throwables {
+                frags: p.grenades,
+                smokes: p.smokes,
+            };
+            p.inv.room(&wt, g, b)
+        };
         let mut left = l.amount;
         // what it swaps out (dropped where the new one lay)
         let mut swapped: Option<(LootKind, u16)> = None;
         match l.kind {
             LootKind::Ammo(t) => {
-                let take = l.amount.min(fits(room, wt.ammo[t.index()]));
+                let take = l.amount.min(room(p, Bag::Ammo(t)));
                 p.inv.ammo[t.index()] += take;
                 left -= take;
                 p.br_refresh_reserve();
@@ -85,14 +92,14 @@ impl Game {
                     let old = p.inv.sights[k];
                     p.inv.sights[k] = lv;
                     if old > 0 {
-                        if fits(room, wt.sights[old as usize - 1]) > 0 {
+                        if room(p, Bag::Sight(old)) > 0 {
                             p.inv.stash_sight(old);
                         } else {
                             swapped = Some((LootKind::Sight(old), 1));
                         }
                     }
                     left = 0;
-                } else if fits(room, wt.sights[lv as usize - 1]) > 0 && p.inv.stash_sight(lv) {
+                } else if room(p, Bag::Sight(lv)) > 0 && p.inv.stash_sight(lv) {
                     // for a gun found later
                     left = 0;
                 }
@@ -108,7 +115,7 @@ impl Game {
                 if let Some(k) = [slot, 1 - slot].into_iter().find(|k| takes(*k)) {
                     p.inv.mods[k][place] = kind;
                     left = 0;
-                } else if fits(room, wt.mods[kind as usize - 1]) > 0 && p.inv.stash_mod(kind) {
+                } else if room(p, Bag::Mod(kind)) > 0 && p.inv.stash_mod(kind) {
                     left = 0;
                 }
             }
@@ -120,19 +127,26 @@ impl Game {
             | LootKind::Frag
             | LootKind::Smoke => {
                 // whole ones, as many as fit
-                let (have, each) = match l.kind {
-                    LootKind::Medkit => (&mut p.inv.medkits, wt.medkit),
-                    LootKind::Bandages => (&mut p.inv.bandages, wt.bandage),
-                    LootKind::Drink => (&mut p.inv.drinks, wt.drink),
-                    LootKind::Molotov => (&mut p.inv.molotovs, wt.molotov),
-                    LootKind::Flash => (&mut p.inv.flashes, wt.flash),
-                    LootKind::Frag => (&mut p.grenades, wt.frag),
-                    _ => (&mut p.smokes, wt.smoke),
+                let bag = match l.kind {
+                    LootKind::Medkit => Bag::Medkit,
+                    LootKind::Bandages => Bag::Bandage,
+                    LootKind::Drink => Bag::Drink,
+                    LootKind::Molotov => Bag::Molotov,
+                    LootKind::Flash => Bag::Flash,
+                    LootKind::Frag => Bag::Frag,
+                    _ => Bag::Smoke,
                 };
-                let take = l
-                    .amount
-                    .min(fits(room, each))
-                    .min(u8::MAX.saturating_sub(*have) as u16);
+                let fit = room(p, bag);
+                let have = match l.kind {
+                    LootKind::Medkit => &mut p.inv.medkits,
+                    LootKind::Bandages => &mut p.inv.bandages,
+                    LootKind::Drink => &mut p.inv.drinks,
+                    LootKind::Molotov => &mut p.inv.molotovs,
+                    LootKind::Flash => &mut p.inv.flashes,
+                    LootKind::Frag => &mut p.grenades,
+                    _ => &mut p.smokes,
+                };
+                let take = l.amount.min(fit).min(u8::MAX.saturating_sub(*have) as u16);
                 *have += take as u8;
                 left -= take;
             }
@@ -178,8 +192,8 @@ impl Game {
                     .into()
                 } else {
                     t(
-                        "Занадто важко — потрібен більший рюкзак або викинь щось (I)",
-                        "Too heavy — get a bigger backpack or drop something (I)",
+                        "Немає місця — потрібен більший рюкзак або викинь щось (I)",
+                        "No room — get a bigger backpack or drop something (I)",
                     )
                     .into()
                 },
@@ -229,7 +243,13 @@ impl Game {
         }
         p.item_budget -= 1.0;
         let wt = self.tuning.br.clone();
-        let room = p.inv.room(&wt, p.grenades, p.smokes);
+        let room = |p: &Player, b: Bag| {
+            let g = Throwables {
+                frags: p.grenades,
+                smokes: p.smokes,
+            };
+            p.inv.room(&wt, g, b)
+        };
         let mut refused: Option<Text> = None;
         p.br_sync_ammo();
         // things land a step in front
@@ -270,13 +290,17 @@ impl Game {
                     // player's choice, not ours)
                     let mut bare = p.inv;
                     bare.backpack = 0;
-                    if bare.load(&wt, p.grenades, p.smokes) <= bare.capacity(&wt) + 1e-3 {
+                    let g = Throwables {
+                        frags: p.grenades,
+                        smokes: p.smokes,
+                    };
+                    if bare.used(&wt, g) <= bare.cells(&wt) {
                         out.push((LootKind::Backpack(p.inv.backpack), 1));
                         p.inv.backpack = 0;
                     } else {
                         refused = Some((
-                            "Без рюкзака все не вміститься — спершу викинь зайве",
-                            "It will not all fit without the backpack — drop something first",
+                            "Без рюкзака все не вміститься в клітинки — спершу викинь зайве",
+                            "It will not all fit in the cells without the backpack — drop something first",
                         ));
                     }
                 }
@@ -327,24 +351,12 @@ impl Game {
                         };
                         p.empty |= 1 << k;
                         // (what was on it goes in the bag while it fits, else down with it)
-                        let mut room = room;
                         let l = std::mem::take(&mut p.inv.sights[k]);
-                        if l > 0 {
-                            let each = wt.sights[l as usize - 1];
-                            if fits(room, each) > 0 && p.inv.stash_sight(l) {
-                                room -= each;
-                            } else {
-                                out.push((LootKind::Sight(l), 1));
-                            }
+                        if l > 0 && !(room(p, Bag::Sight(l)) > 0 && p.inv.stash_sight(l)) {
+                            out.push((LootKind::Sight(l), 1));
                         }
                         for m in std::mem::take(&mut p.inv.mods[k]) {
-                            if m == 0 {
-                                continue;
-                            }
-                            let each = wt.mods[m as usize - 1];
-                            if fits(room, each) > 0 && p.inv.stash_mod(m) {
-                                room -= each;
-                            } else {
+                            if m != 0 && !(room(p, Bag::Mod(m)) > 0 && p.inv.stash_mod(m)) {
                                 out.push((LootKind::Mod(m), 1));
                             }
                         }
@@ -366,16 +378,17 @@ impl Game {
                     && sight_fits(level, p.weapons[k].id)
                 {
                     // (the one taken off goes in the bag: it must fit there)
+                    // (taken out first: its cell is free for the one coming off)
                     let old = p.inv.sights[k];
-                    let freed = room + wt.sights[l - 1];
-                    if old == 0 || fits(freed, wt.sights[old as usize - 1]) > 0 {
-                        p.inv.spare_sights[l - 1] -= 1;
+                    p.inv.spare_sights[l - 1] -= 1;
+                    if old == 0 || room(p, Bag::Sight(old)) > 0 {
                         p.inv.sights[k] = level;
                         if old > 0 {
                             p.inv.spare_sights[old as usize - 1] += 1;
                         }
                     } else {
-                        refused = Some(TOO_HEAVY);
+                        p.inv.spare_sights[l - 1] += 1;
+                        refused = Some(NO_ROOM);
                     }
                 }
             }
@@ -389,33 +402,30 @@ impl Game {
                 {
                     let place = mod_place(kind);
                     let old = p.inv.mods[k][place];
-                    let freed = room + wt.mods[kind as usize - 1];
-                    if old == 0 || fits(freed, wt.mods[old as usize - 1]) > 0 {
-                        p.inv.spare_mods[kind as usize - 1] -= 1;
+                    p.inv.spare_mods[kind as usize - 1] -= 1;
+                    if old == 0 || room(p, Bag::Mod(old)) > 0 {
                         p.inv.mods[k][place] = kind;
                         if old != 0 {
                             p.inv.spare_mods[old as usize - 1] += 1;
                         }
                     } else {
-                        refused = Some(TOO_HEAVY);
+                        p.inv.spare_mods[kind as usize - 1] += 1;
+                        refused = Some(NO_ROOM);
                     }
                 }
             }
             ItemAction::DetachMods(slot) => {
                 let k = slot as usize;
                 if k < 2 {
-                    let mut room = room;
                     for place in 0..3 {
                         let m = p.inv.mods[k][place];
                         if m == 0 {
                             continue;
                         }
-                        let each = wt.mods[m as usize - 1];
-                        if fits(room, each) > 0 && p.inv.stash_mod(m) {
+                        if room(p, Bag::Mod(m)) > 0 && p.inv.stash_mod(m) {
                             p.inv.mods[k][place] = 0;
-                            room -= each;
                         } else {
-                            refused = Some(TOO_HEAVY);
+                            refused = Some(NO_ROOM);
                         }
                     }
                 }
@@ -424,10 +434,10 @@ impl Game {
                 let k = slot as usize;
                 let l = if k < 2 { p.inv.sights[k] } else { 0 };
                 if l > 0 {
-                    if fits(room, wt.sights[l as usize - 1]) > 0 && p.inv.stash_sight(l) {
+                    if room(p, Bag::Sight(l)) > 0 && p.inv.stash_sight(l) {
                         p.inv.sights[k] = 0;
                     } else {
-                        refused = Some(TOO_HEAVY);
+                        refused = Some(NO_ROOM);
                     }
                 }
             }
