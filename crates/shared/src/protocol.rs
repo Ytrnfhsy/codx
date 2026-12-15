@@ -15,6 +15,8 @@ pub mod stance_bits {
     pub const CHUTE: u8 = 0x08;
     /// Battle royale: knocked down, crawling.
     pub const DOWNED: u8 = 0x10;
+    /// The weapon put away: empty hands.
+    pub const HOLSTERED: u8 = 0x20;
     pub const PROTECTED: u8 = 0x40;
     pub const SILENT: u8 = 0x80;
 }

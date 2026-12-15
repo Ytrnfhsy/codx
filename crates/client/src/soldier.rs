@@ -64,6 +64,8 @@ pub struct SoldierPose {
     pub outline: f32,
     /// Leaning with the car they sit in: a turn in the world about their feet.
     pub tilt: Quat,
+    /// The weapon put away: no gun, the arms hang and swing with the walk.
+    pub bare: bool,
 }
 
 thread_local! {
@@ -284,7 +286,9 @@ pub fn add_soldier(m: &mut ToonMesh, p: &SoldierPose) -> Vec3 {
         * Mat4::from_rotation_z(0.5 * reload_k)
         * Mat4::from_scale(Vec3::splat(1.2));
     let mag_off = vec3(0.0, -mag_drop, 0.0);
-    add_gun_ex(m, &gun_base, p.weapon, 0.02, mag_off);
+    if !p.bare {
+        add_gun_ex(m, &gun_base, p.weapon, 0.02, mag_off);
+    }
 
     // hands on the grips
     let right_hand = gun_base.transform_point3(vec3(0.0, -0.03, 0.02));
@@ -301,7 +305,13 @@ pub fn add_soldier(m: &mut ToonMesh, p: &SoldierPose) -> Vec3 {
     } else {
         gun_base.transform_point3(fore_grip(p.weapon))
     };
-    for (s, hand) in [(1usize, right_hand), (0, left_hand)] {
+    // (empty hands: the arms keep the walk's swing)
+    let hands: &[(usize, Vec3)] = if p.bare {
+        &[]
+    } else {
+        &[(1usize, right_hand), (0, left_hand)]
+    };
+    for &(s, hand) in hands {
         let side = if s == 0 { 1.0 } else { -1.0 };
         let len = local[ids.fist[s]].t.length();
         let sh = g[ids.upper_arm[s]].t;
@@ -442,6 +452,7 @@ mod tests {
                     reload: None,
                     outline: OUTLINE,
                     tilt: Quat::IDENTITY,
+                    bare: false,
                 };
                 add_soldier(&mut m, &pose);
             }
@@ -486,6 +497,7 @@ mod fit {
                 reload: None,
                 outline: OUTLINE,
                 tilt: Quat::IDENTITY,
+                bare: false,
             };
             add_soldier(&mut m, &pose);
             let top = m
@@ -546,6 +558,7 @@ mod smooth {
                     reload: None,
                     outline: OUTLINE,
                     tilt: Quat::IDENTITY,
+                    bare: false,
                 };
                 let muzzle = add_soldier(&mut m, &pose);
                 prev.push(muzzle);

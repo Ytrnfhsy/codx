@@ -240,6 +240,7 @@ impl Game {
                 // only teammates see the shield: it must not give away enemies
                 | if p.alive && p.team == my_team && !self.mode.solo() && p.protected_until > self.time { stance_bits::PROTECTED } else { 0 }
                 | if p.downed { stance_bits::DOWNED } else { 0 }
+                | if p.holstered { stance_bits::HOLSTERED } else { 0 }
                 | match p.body.chute {
                     toon_shared::physics::Chute::None => 0,
                     toon_shared::physics::Chute::FreeFall => stance_bits::FREEFALL,

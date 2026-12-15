@@ -128,6 +128,23 @@ fn no_shots_with_the_weapon_put_away_nor_while_drawing_it() {
     g.tick(TICK_DT);
     assert!(g.p(me).unwrap().holstered);
     assert!(!shot_taken(&mut g, me), "shot with the weapon put away");
+    // and the others see it: empty hands
+    let other = g
+        .connect(
+            "127.0.0.1:5902".parse().unwrap(),
+            "Глядач",
+            "",
+            toon_shared::consts::PROTOCOL_VERSION,
+        )
+        .unwrap();
+    let seen = |g: &Game| {
+        g.snapshot_for(other)
+            .players
+            .iter()
+            .find(|p| p.id == me)
+            .map(|p| p.stance & toon_shared::protocol::stance_bits::HOLSTERED != 0)
+    };
+    assert_eq!(seen(&g), Some(true), "others see the gun in its hands");
     // aiming does not count either
     input(&mut g, me, &mut seq, at, flags::HOLSTERED | flags::ADS);
     assert_eq!(g.p(me).unwrap().flags & flags::ADS, 0);
@@ -135,6 +152,7 @@ fn no_shots_with_the_weapon_put_away_nor_while_drawing_it() {
     input(&mut g, me, &mut seq, at, 0);
     g.tick(TICK_DT);
     assert!(!shot_taken(&mut g, me), "shot the moment it was drawn");
+    assert_eq!(seen(&g), Some(false), "drawn, the gun shows again");
     // ...but once it is out (0.4 s)
     let wait = g.tuning.movement.draw_time + 0.02;
     for _ in 0..(wait / TICK_DT).ceil() as usize {
