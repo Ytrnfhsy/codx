@@ -1,6 +1,7 @@
 //! The gun in hand: sights and scopes, spread, the bow's draw, firing, reloading, switching.
 
 use super::*;
+use toon_shared::weapons::Nade;
 
 impl GameClient {
     /// Sleeve and hand colours for a first-person view.
@@ -35,7 +36,7 @@ impl GameClient {
             },
             knife: (now < self.melee_until)
                 .then(|| (1.0 - ((self.melee_until - now) / 0.45) as f32).clamp(0.0, 1.0)),
-            throwing: self.cooking.is_some() || now < self.throw_until,
+            throwing: self.nade_hand.is_some() || self.cooking.is_some() || now < self.throw_until,
             flash: now - self.muzzle_flash < 0.05,
             bare: self.hand_empty() || self.holstered,
         }
@@ -446,6 +447,107 @@ impl GameClient {
         self.reload_until = Some((self.now + dur, dur));
         self.reload_cue = 0;
         self.net.send(C2S::Reload);
+    }
+
+    /// Every kind of grenade this life throws and how many of each: in the team modes the
+    /// loadout's lethal and tactical one, in the battle royale all four.
+    pub fn carried_nades(&self) -> Vec<(Nade, u8)> {
+        if self.mode == Mode::Br {
+            let inv = self.br.as_ref().map(|b| b.inv).unwrap_or_default();
+            vec![
+                (Nade::Frag, self.grenades),
+                (Nade::Molotov, inv.molotovs),
+                (Nade::Smoke, self.smokes),
+                (Nade::Flash, inv.flashes),
+            ]
+        } else {
+            vec![
+                (Nade::of_lethal(self.kit.lethal), self.grenades),
+                (Nade::of_tactical(self.kit.tactical), self.smokes),
+            ]
+        }
+    }
+
+    pub fn nades_of(&self, n: Nade) -> u8 {
+        self.carried_nades()
+            .iter()
+            .find(|(k, _)| *k == n)
+            .map_or(0, |(_, c)| *c)
+    }
+
+    /// One thrown (or gone off): counted down at once (the battle royale's molotovs and
+    /// flashbangs come back with the next inventory).
+    fn nade_spent(&mut self, n: Nade) {
+        let lethal = if self.mode == Mode::Br {
+            n == Nade::Frag
+        } else {
+            !n.tactical()
+        };
+        if self.mode != Mode::Br || matches!(n, Nade::Frag | Nade::Smoke) {
+            if lethal {
+                self.grenades = self.grenades.saturating_sub(1);
+            } else {
+                self.smokes = self.smokes.saturating_sub(1);
+            }
+        }
+    }
+
+    /// A grenade into the hand instead of the gun.
+    pub(crate) fn take_nade(&mut self, n: Nade) {
+        self.nade_hand = Some(n);
+        self.holstered = false;
+        self.reload_until = None;
+        self.ads_t = 0.0;
+        self.shot_streak = 0;
+    }
+
+    /// The grenade out of the hand (its pin back in, if out): the gun comes up again.
+    pub(crate) fn put_nade_away(&mut self) {
+        if self.cooking.take().is_some() {
+            self.net.send(C2S::PinBack);
+        }
+        if self.nade_hand.take().is_some() {
+            let draw = self.tuning.movement.draw_time;
+            self.switch_until = self.switch_until.max(self.now + draw as f64);
+            self.switch_dur = draw;
+        }
+    }
+
+    /// Throws the grenade in hand the way we look (the pin out since `since`): on to the
+    /// next one of the kind, or back to the gun when it was the last.
+    pub(crate) fn throw_nade(&mut self, n: Nade, since: f64) {
+        let now = self.now;
+        let aim = self.aim_dir();
+        // tilt the throw upwards by the server's arc setting
+        let pitch = aim.y.clamp(-1.0, 1.0).asin() + self.tuning.grenade.throw_arc.to_radians();
+        let flat = vec3(aim.x, 0.0, aim.z).normalize_or_zero();
+        let d = (flat * pitch.cos() + vec3(0.0, pitch.sin(), 0.0)).normalize();
+        let cook = if n.fuse(self.tuning.grenade.fuse).is_some() {
+            (now - since) as f32
+        } else {
+            0.0
+        };
+        self.net.send(C2S::Grenade {
+            origin: (self.eye() + d * 0.3).to_array(),
+            dir: d.to_array(),
+            cook,
+            nade: n,
+        });
+        self.nade_spent(n);
+        self.last_throw = now;
+        self.throw_until = now + 0.5;
+        if self.nades_of(n) == 0 {
+            self.put_nade_away();
+        }
+    }
+
+    /// Held past its fuse: it went off in the hand (the server sets it off too).
+    pub(crate) fn nade_blown(&mut self, n: Nade) {
+        self.cooking = None;
+        self.nade_spent(n);
+        if self.nades_of(n) == 0 {
+            self.put_nade_away();
+        }
     }
 
     /// Puts the weapon away: no shooting or aiming until it is drawn again.

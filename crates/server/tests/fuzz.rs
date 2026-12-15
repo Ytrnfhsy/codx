@@ -102,7 +102,7 @@ fn random_msg(rng: &mut Rng, life: u16, seq: &mut u32) -> C2S {
             origin: wild_v3(rng),
             dir: wild_v3(rng),
             cook: wild_f32(rng),
-            smoke: rng.chance(0.5),
+            nade: toon_shared::weapons::Nade::ALL[rng.below(4)],
         },
         10 => C2S::Melee,
         11 => C2S::UseKillstreak {
@@ -191,11 +191,13 @@ fn random_br_msg(rng: &mut Rng, g: &Game) -> C2S {
         0 => C2S::UseMedkit,
         1 => C2S::UseBandage,
         2 => C2S::UseDrink,
-        3 => C2S::Throw {
-            origin: wild_v3(rng),
-            dir: wild_v3(rng),
-            kind: small(rng),
-        },
+        3 => {
+            if rng.chance(0.5) {
+                C2S::PullPin(toon_shared::weapons::Nade::ALL[rng.below(4)])
+            } else {
+                C2S::PinBack
+            }
+        }
         4 => C2S::Ready(rng.chance(0.5)),
         5 => C2S::Marker(rng.chance(0.8).then(|| [wild_f32(rng), wild_f32(rng)])),
         6 => C2S::tap(

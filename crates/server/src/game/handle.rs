@@ -9,7 +9,7 @@ impl Game {
         // an attack (a shot, a knife, a throw) lets go of what the use key was held on
         if matches!(
             msg,
-            C2S::Fire { .. } | C2S::Melee | C2S::Grenade { .. } | C2S::Throw { .. }
+            C2S::Fire { .. } | C2S::Melee | C2S::Grenade { .. } | C2S::PullPin(_)
         ) {
             if let Some(p) = self.pm(id) {
                 p.hold = None;
@@ -82,14 +82,20 @@ impl Game {
                 origin,
                 dir,
                 cook,
-                smoke,
-            } => self.throw_grenade(
+                nade,
+            } => self.throw_nade(
                 id,
                 Vec3::from_array(origin),
                 Vec3::from_array(dir),
+                nade,
                 cook,
-                smoke,
             ),
+            C2S::PullPin(nade) => self.pull_pin(id, nade),
+            C2S::PinBack => {
+                if let Some(p) = self.pm(id) {
+                    p.cook = None;
+                }
+            }
             C2S::Melee => self.melee(id),
             C2S::Interact {
                 kind,
@@ -100,9 +106,6 @@ impl Game {
             C2S::UseMedkit => self.br_use_medkit(id),
             C2S::UseBandage => self.br_use(id, toon_shared::inventory::USE_BANDAGE),
             C2S::UseDrink => self.br_use(id, toon_shared::inventory::USE_DRINK),
-            C2S::Throw { origin, dir, kind } => {
-                self.throw_special(id, Vec3::from_array(origin), Vec3::from_array(dir), kind)
-            }
             C2S::Item(a) => self.br_item(id, a),
             C2S::Leaderboards => {
                 // (not more often than the backpack's budget allows)

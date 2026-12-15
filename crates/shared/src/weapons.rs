@@ -347,6 +347,55 @@ impl WeaponId {
     }
 }
 
+/// Anything thrown by hand, as the grenade key picks it: in the team modes the loadout's
+/// lethal and tactical one, in the battle royale whatever is carried.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Nade {
+    #[default]
+    Frag,
+    Molotov,
+    Smoke,
+    Flash,
+}
+
+impl Nade {
+    pub const ALL: [Nade; 4] = [Nade::Frag, Nade::Molotov, Nade::Smoke, Nade::Flash];
+    pub fn name(self) -> &'static str {
+        match self {
+            Nade::Frag => Lethal::Frag.name(),
+            Nade::Molotov => Lethal::Molotov.name(),
+            Nade::Smoke => Tactical::Smoke.name(),
+            Nade::Flash => Tactical::Flash.name(),
+        }
+    }
+    /// How long it may be held once its pin is out before it goes off in the hand (s);
+    /// None: no fuse to cook (a molotov bursts where it lands, a smoke pops on its own
+    /// time after the throw).
+    pub fn fuse(self, frag_fuse: f32) -> Option<f32> {
+        match self {
+            Nade::Frag => Some(frag_fuse),
+            Nade::Flash => Some(crate::consts::FLASH_FUSE),
+            Nade::Molotov | Nade::Smoke => None,
+        }
+    }
+    /// The tactical kind (smoke, flash) rather than the lethal one.
+    pub fn tactical(self) -> bool {
+        matches!(self, Nade::Smoke | Nade::Flash)
+    }
+    pub fn of_lethal(l: Lethal) -> Nade {
+        match l {
+            Lethal::Frag => Nade::Frag,
+            Lethal::Molotov => Nade::Molotov,
+        }
+    }
+    pub fn of_tactical(t: Tactical) -> Nade {
+        match t {
+            Tactical::Smoke => Nade::Smoke,
+            Tactical::Flash => Nade::Flash,
+        }
+    }
+}
+
 /// The grenade thrown with `G` in the team modes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Lethal {

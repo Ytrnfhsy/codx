@@ -26,7 +26,6 @@ pub enum Action {
     Primary,
     Secondary,
     Grenade,
-    Smoke,
     Knife,
     Use,
     Killstreak,
@@ -41,7 +40,6 @@ pub enum Action {
     Ready,
     Bandage,
     Drink,
-    NextThrow,
     /// Point out what the crosshair rests on to our side.
     Ping,
     /// In a car: to its seat 1 (the wheel) .. 4, if free.
@@ -62,7 +60,7 @@ impl Action {
     /// The keys to a car's seats, the driver's first.
     pub const SEATS: [Action; 4] = [Action::Seat1, Action::Seat2, Action::Seat3, Action::Seat4];
 
-    pub const ALL: [Action; 38] = [
+    pub const ALL: [Action; 36] = [
         Action::Forward,
         Action::Back,
         Action::Left,
@@ -77,7 +75,6 @@ impl Action {
         Action::Primary,
         Action::Secondary,
         Action::Grenade,
-        Action::Smoke,
         Action::Knife,
         Action::Use,
         Action::Killstreak,
@@ -91,7 +88,6 @@ impl Action {
         Action::Ready,
         Action::Bandage,
         Action::Drink,
-        Action::NextThrow,
         Action::Ping,
         Action::Seat1,
         Action::Seat2,
@@ -118,8 +114,10 @@ impl Action {
             Action::Reload => t("Перезарядка", "Reload"),
             Action::Primary => t("Основна зброя", "Primary"),
             Action::Secondary => t("Додаткова зброя", "Secondary"),
-            Action::Grenade => t("Бойова граната", "Lethal grenade"),
-            Action::Smoke => t("Тактична граната", "Tactical grenade"),
+            Action::Grenade => t(
+                "Граната: натиснути — в руку, утримати — вибір",
+                "Grenade: tap to hand, hold to pick",
+            ),
             Action::Knife => t("Ніж", "Knife"),
             Action::Use => t("Дія (бомба, зброя, лут)", "Use (bomb, gun, loot)"),
             Action::Killstreak => t("Кілстрік", "Killstreak"),
@@ -133,10 +131,6 @@ impl Action {
             Action::Ready => t("Готовий до матчу", "Ready for the match"),
             Action::Bandage => t("Бинт", "Bandage"),
             Action::Drink => t("Енергетик", "Energy drink"),
-            Action::NextThrow => t(
-                "Що кидати (граната / молотов / світлошумова)",
-                "What to throw (grenade / molotov / flashbang)",
-            ),
             Action::Ping => t(
                 "Позначка (двічі — «тут ворог»)",
                 "Ping (twice: «enemy here»)",
@@ -180,7 +174,6 @@ impl Action {
             Action::Primary => [k(K::Key1), Bind::None],
             Action::Secondary => [k(K::Key2), Bind::None],
             Action::Grenade => [k(K::G), Bind::None],
-            Action::Smoke => [Bind::None, Bind::None],
             Action::Knife => [k(K::V), Bind::None],
             Action::Use => [k(K::F), Bind::None],
             Action::Killstreak => [k(K::Key5), k(K::Key4)],
@@ -194,7 +187,6 @@ impl Action {
             Action::Ready => [k(K::F1), Bind::None],
             Action::Bandage => [k(K::B), Bind::None],
             Action::Drink => [k(K::N), Bind::None],
-            Action::NextThrow => [k(K::X), Bind::None],
             Action::Ping => [Bind::Mouse(2), Bind::None],
             // (1 and 2 pick the gun, which passengers shoot; 4 and 5 the killstreak)
             Action::Seat1 => [k(K::Key6), Bind::None],

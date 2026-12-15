@@ -1352,7 +1352,6 @@ fn attachments_change_the_gun() {
 /// looking at it.
 #[test]
 fn bandages_drinks_molotovs_and_flashbangs() {
-    use toon_shared::inventory::{THROW_FLASH, THROW_MOLOTOV};
     let mut cfg = ServerConfig {
         ready_check: false,
         data_dir: std::env::temp_dir()
@@ -1444,10 +1443,11 @@ fn bandages_drinks_molotovs_and_flashbangs() {
     }
     g.handle(
         me,
-        C2S::Throw {
+        C2S::Grenade {
             origin: (spot + glam::vec3(0.0, 1.0, 0.0)).to_array(),
             dir: [0.0, -1.0, 0.0],
-            kind: THROW_MOLOTOV,
+            cook: 0.0,
+            nade: toon_shared::weapons::Nade::Molotov,
         },
     );
     // (thrown from up here the bottle falls a while)
@@ -1473,10 +1473,11 @@ fn bandages_drinks_molotovs_and_flashbangs() {
     g.fires.clear();
     g.handle(
         me,
-        C2S::Throw {
+        C2S::Grenade {
             origin: sky.to_array(),
             dir: [0.0, 0.0, 1.0],
-            kind: THROW_FLASH,
+            cook: 0.0,
+            nade: toon_shared::weapons::Nade::Flash,
         },
     );
     let gr = g.grenades.last_mut().unwrap();

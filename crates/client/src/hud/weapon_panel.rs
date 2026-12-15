@@ -136,42 +136,7 @@ impl GameClient {
                 1.0,
             );
         }
-        if self.smoke_held {
-            ui.centered(
-                &tr!(
-                    "{}: відпусти {}, щоб кинути",
-                    "{}: release {} to throw",
-                    tactical.name(),
-                    key(Action::Smoke)
-                ),
-                w / 2.0,
-                h * 0.62,
-                20,
-                TEXT,
-            );
-        }
-        if self.cooking.is_some() && lethal == toon_shared::weapons::Lethal::Molotov {
-            ui.centered(
-                &tr!(
-                    "Молотов: відпусти {}, щоб кинути",
-                    "Molotov: release {} to throw",
-                    key(Action::Grenade)
-                ),
-                w / 2.0,
-                h * 0.62,
-                20,
-                TEXT,
-            );
-        } else if let Some(start) = self.cooking {
-            let left = (self.tuning.grenade.fuse as f64 - (self.now - start)).max(0.0);
-            ui.centered(
-                &tr!("Граната: {left:.1}", "Grenade: {left:.1}"),
-                w / 2.0,
-                h * 0.62,
-                22,
-                BAD,
-            );
-        }
+        self.draw_nade_in_hand(ui);
         // killstreak
         let (next, left) = Killstreak::next_after(self.me.streak as u32, &self.tuning.streaks);
         let streak_txt = tr!(
@@ -236,4 +201,124 @@ fn draw_holster_icon(x: f32, y: f32, c: Color) {
     // the grip sticking out of it
     draw_rectangle(x + 2.0, y - 9.0, 4.0, 7.0, c);
     draw_rectangle(x + 2.0, y - 9.0, 11.0, 3.0, c);
+}
+
+impl GameClient {
+    /// A grenade in hand: what it is and how to throw it; its pin out, the fuse left as a
+    /// ring round the crosshair and in seconds; the grenade key held, the ring to pick from.
+    fn draw_nade_in_hand(&self, ui: &Ui) {
+        let (w, h) = (screen_width(), screen_height());
+        let (cx, cy) = (w / 2.0, h / 2.0);
+        if self.gkey.ring_open() {
+            self.draw_nade_ring(ui, cx, cy);
+            return;
+        }
+        let Some(n) = self.nade_hand else { return };
+        match self.cooking {
+            Some(start) => {
+                match crate::nade_keys::fuse_left(n, start, self.now, self.tuning.grenade.fuse) {
+                    Some(left) => {
+                        let fuse = n.fuse(self.tuning.grenade.fuse).unwrap_or(1.0);
+                        let k = (left / fuse).clamp(0.0, 1.0);
+                        // the fuse burning down round the crosshair
+                        let (r, steps) = (34.0, 48);
+                        for i in 0..steps {
+                            let a0 = i as f32 / steps as f32 * std::f32::consts::TAU;
+                            let a1 = (i + 1) as f32 / steps as f32 * std::f32::consts::TAU;
+                            let lit = (i as f32) < k * steps as f32;
+                            let c = if lit {
+                                if left < 1.0 {
+                                    BAD
+                                } else {
+                                    ACCENT
+                                }
+                            } else {
+                                Color::new(0.0, 0.0, 0.0, 0.35)
+                            };
+                            draw_line(
+                                cx + a0.sin() * r,
+                                cy - a0.cos() * r,
+                                cx + a1.sin() * r,
+                                cy - a1.cos() * r,
+                                4.0,
+                                c,
+                            );
+                        }
+                        ui.centered(
+                            &format!("{:.1}", left.max(0.0)),
+                            cx,
+                            cy + 62.0,
+                            24,
+                            if left < 1.0 { BAD } else { TEXT },
+                        );
+                    }
+                    None => ui.centered(
+                        &tr!(
+                            "{}: відпусти {}, щоб кинути",
+                            "{}: let go of {} to throw",
+                            n.name(),
+                            key(Action::Fire)
+                        ),
+                        cx,
+                        h * 0.62,
+                        20,
+                        TEXT,
+                    ),
+                }
+            }
+            None => ui.centered(
+                &tr!(
+                    "{} ×{} · {} — кинути (тримай — затримати), {} — до зброї",
+                    "{} ×{} · {} to throw (hold to cook), {} back to the gun",
+                    n.name(),
+                    self.nades_of(n),
+                    key(Action::Fire),
+                    key(Action::Grenade)
+                ),
+                cx,
+                h * 0.62,
+                18,
+                TEXT,
+            ),
+        }
+    }
+
+    /// The ring of grenades carried: each in its place round the crosshair with its count
+    /// (none left: greyed), the one the mouse points at lit and named.
+    fn draw_nade_ring(&self, ui: &Ui, cx: f32, cy: f32) {
+        let carried = self.carried_nades();
+        let pick = crate::nade_keys::ring_pick(self.ring_v, &carried);
+        let r = 110.0;
+        draw_circle(cx, cy, r + 52.0, Color::new(0.0, 0.0, 0.0, 0.28));
+        for (k, (n, count)) in carried.iter().enumerate() {
+            let a = crate::nade_keys::ring_angle(k, carried.len());
+            let (x, y) = (cx + a.sin() * r, cy - a.cos() * r);
+            let lit = pick == Some(*n);
+            let bg = if lit {
+                Color::new(1.0, 0.8, 0.3, 0.5)
+            } else {
+                Color::new(0.0, 0.0, 0.0, 0.5)
+            };
+            draw_circle(x, y, 40.0, bg);
+            if *n == self.nade_usual {
+                draw_circle_lines(x, y, 40.0, 2.0, ACCENT);
+            }
+            crate::loadout_menu::draw_grenade(crate::loadout_menu::Nade::of(*n), x, y - 6.0, 1.6);
+            if *count == 0 {
+                // none left: greyed out
+                draw_circle(x, y, 40.0, Color::new(0.25, 0.25, 0.25, 0.7));
+            }
+            ui.centered(
+                &format!("×{count}"),
+                x,
+                y + 30.0,
+                16,
+                if *count == 0 { MUTED } else { TEXT },
+            );
+        }
+        let name = pick.map_or(t("Наведи мишею", "Point with the mouse"), |n| {
+            n.name()
+        });
+        ui.centered(name, cx, cy + 6.0, 20, TEXT);
+    }
 }

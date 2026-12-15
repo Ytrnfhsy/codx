@@ -459,8 +459,14 @@ pub struct GameClient {
     next_drive: f64,
     /// When the crates' signal smoke puffs next.
     next_flare: f64,
-    /// What G throws in the battle royale: 0 a grenade, else `inventory::THROW_*`.
-    pub throw_kind: u8,
+    /// What a tap of the grenade key takes into the hand (the last one picked on its ring).
+    pub nade_usual: toon_shared::weapons::Nade,
+    /// A grenade in the hand instead of the gun (the trigger throws it).
+    pub nade_hand: Option<toon_shared::weapons::Nade>,
+    /// The grenade key: tapped or held (`nade_keys`).
+    pub gkey: crate::nade_keys::GKey,
+    /// How far the mouse moved since the grenade ring opened (its pick).
+    pub ring_v: Vec2,
     /// Blinded by a flashbang: until when, and how hard.
     pub flashed: (f64, f32),
     /// When the fires' flames flicker next.
@@ -546,6 +552,7 @@ pub struct GameClient {
     pub smokes: u8,
     /// The loadout of this life (which grenades the counts above are).
     pub kit: Loadout,
+    /// The pin out of the grenade in hand: since when (the trigger held).
     pub cooking: Option<f64>,
     pub melee_until: f64,
     pub melee_ready: f64,
@@ -574,8 +581,6 @@ pub struct GameClient {
     /// How much the scope sways (1 = freely; eases down to almost nothing while the
     /// breath is held, and back up after).
     pub steady: f32,
-    /// Q is held with a smoke grenade ready: it is thrown when Q comes up.
-    pub smoke_held: bool,
     /// The Controls page (opened from the pause menu's settings).
     pub binds_editor: binds::Editor,
     pub using: bool,
@@ -878,7 +883,10 @@ impl GameClient {
             cars: HashMap::new(),
             next_drive: 0.0,
             next_flare: 0.0,
-            throw_kind: 0,
+            nade_usual: toon_shared::weapons::Nade::Frag,
+            nade_hand: None,
+            gkey: Default::default(),
+            ring_v: Vec2::ZERO,
             flashed: (0.0, 0.0),
             next_flame: 0.0,
             spectate: None,
@@ -955,7 +963,6 @@ impl GameClient {
             step_acc: 0.0,
             breath: 4.0,
             steady: 1.0,
-            smoke_held: false,
             binds_editor: Default::default(),
             using: false,
             last_throw: -10.0,
@@ -1072,9 +1079,9 @@ impl GameClient {
                 ),
                 crate::ui::MUTED,
             );
-            let (gr, sm, kn, us, ks) = (
+            let (gr, ho, kn, us, ks) = (
                 k(Action::Grenade),
-                k(Action::Smoke),
+                k(Action::Holster),
                 k(Action::Knife),
                 k(Action::Use),
                 k(Action::Killstreak),
@@ -1087,8 +1094,8 @@ impl GameClient {
             );
             g.push_chat(
                 tr!(
-                    "{gr} — граната, {sm} — дим, {kn} — ніж, {us} — дія, {ks} — кілстрік, {ca}/{ct} — чат, {sc} — рахунок, {cl} — спорядження",
-                    "{gr} — grenade, {sm} — smoke, {kn} — knife, {us} — use, {ks} — killstreak, {ca}/{ct} — chat, {sc} — score, {cl} — loadout"
+                    "{gr} — граната (утримай — вибір), {ho} — сховати зброю, {kn} — ніж, {us} — дія, {ks} — кілстрік, {ca}/{ct} — чат, {sc} — рахунок, {cl} — спорядження",
+                    "{gr} — grenade (hold: pick), {ho} — put the weapon away, {kn} — knife, {us} — use, {ks} — killstreak, {ca}/{ct} — chat, {sc} — score, {cl} — loadout"
                 ),
                 crate::ui::MUTED,
             );

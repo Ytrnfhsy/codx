@@ -43,6 +43,8 @@ pub struct Player {
     pub drawn_at: f64,
     /// How much quicker than the guns allow it may run now (the holster's sprint).
     pub sprint_bonus: f32,
+    /// A grenade held with its pin out, and since when (server time).
+    pub cook: Option<(toon_shared::weapons::Nade, f64)>,
     /// Invulnerable until this time (spawn protection).
     pub protected_until: f64,
     /// Accuracy stats for this match.
@@ -328,6 +330,7 @@ impl Player {
             holstered: false,
             drawn_at: -100.0,
             sprint_bonus: 1.0,
+            cook: None,
             protected_until: 0.0,
             shots_fired: 0,
             shots_hit: 0,

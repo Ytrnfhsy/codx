@@ -118,6 +118,7 @@ impl Game {
 
         {
             let _p = prof::scope("grenades, fires, smoke, blasts");
+            self.update_cooks();
             self.update_grenades(dt);
             self.update_fires();
             let now = self.time;

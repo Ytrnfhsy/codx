@@ -114,13 +114,19 @@ pub enum C2S {
     },
     Reload,
     Switch(u8),
+    /// Thrown from the hand: how long it was held since the pin came out (`PullPin`; 0
+    /// for those with no fuse to cook).
     Grenade {
         origin: V3,
         dir: V3,
         cook: f32,
-        /// A smoke grenade instead of a frag.
-        smoke: bool,
+        nade: crate::weapons::Nade,
     },
+    /// A grenade's pin is out (its fuse runs from here: held past it, it goes off in the
+    /// hand).
+    PullPin(crate::weapons::Nade),
+    /// Put back without a throw (the pin back in).
+    PinBack,
     Melee,
     UseKillstreak {
         target: Option<[f32; 2]>,
@@ -164,12 +170,6 @@ pub enum C2S {
     /// Battle royale: a bandage, an energy drink.
     UseBandage,
     UseDrink,
-    /// Battle royale: a molotov or a flashbang (`inventory::THROW_*`).
-    Throw {
-        origin: V3,
-        dir: V3,
-        kind: u8,
-    },
     /// Battle royale: something done with an item in the inventory screen.
     Item(ItemAction),
     /// Ready (or not yet) for the match to start.

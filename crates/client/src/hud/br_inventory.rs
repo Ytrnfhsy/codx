@@ -111,7 +111,6 @@ impl GameClient {
         }
         // bandages, drinks, what G throws
         {
-            use toon_shared::inventory::{THROW_FLASH, THROW_MOLOTOV};
             let mut parts: Vec<String> = Vec::new();
             if inv.bandages > 0 {
                 parts.push(format!(
@@ -129,16 +128,14 @@ impl GameClient {
                     key(Action::Drink)
                 ));
             }
-            let throw = match self.throw_kind {
-                THROW_MOLOTOV => format!("{} {}", t("Молотов", "Molotov"), inv.molotovs),
-                THROW_FLASH => format!("{} {}", t("Світлошумова", "Flashbang"), inv.flashes),
-                _ => format!("{} {}", t("Граната", "Grenade"), self.grenades),
-            };
-            if inv.molotovs > 0 || inv.flashes > 0 || self.throw_kind != 0 {
+            // what a tap of the grenade key takes (held: the ring of all of them)
+            let usual = self.nade_usual;
+            if self.carried_nades().iter().any(|(_, c)| *c > 0) {
                 parts.push(format!(
-                    "{}: {throw} [{}]",
+                    "{}: {} {}",
                     key(Action::Grenade),
-                    key(Action::NextThrow)
+                    usual.name(),
+                    self.nades_of(usual)
                 ));
             }
             if !parts.is_empty() {

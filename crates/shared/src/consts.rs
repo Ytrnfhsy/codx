@@ -135,6 +135,8 @@ pub const SCORE_DEFUSE: i32 = 25;
 
 /// Smoke grenades: fuse, how long the cloud lasts, its full radius and how fast it swells.
 pub const SMOKE_FUSE: f32 = 1.6;
+/// A flashbang's fuse once its pin is out (s).
+pub const FLASH_FUSE: f32 = 1.5;
 pub const SMOKE_TIME: f32 = 18.0;
 pub const SMOKE_RADIUS: f32 = 5.0;
 pub const SMOKE_GROW: f32 = 2.5;

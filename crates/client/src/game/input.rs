@@ -1,6 +1,7 @@
 //! The frame's update: input, movement prediction, actions.
 
 use super::*;
+use crate::nade_keys::{self, GEvent};
 use toon_shared::prof;
 
 impl GameClient {
@@ -334,7 +335,10 @@ impl GameClient {
         let now = self.now;
         // ---- mouse look
         let md = self.mouse_delta;
-        if playing_input && self.piloting.is_some() {
+        if playing_input && self.gkey.ring_open() {
+            // the grenade ring open: the mouse picks from it, the view holds still
+            self.ring_v += md;
+        } else if playing_input && self.piloting.is_some() {
             self.pilot_look(md, settings.sensitivity * 0.0011, settings.invert_y);
         } else if playing_input {
             let zoom = (1.0 + (self.ads_zoom() - 1.0) * self.ads_t) * self.draw_zoom();
@@ -539,6 +543,7 @@ impl GameClient {
         let ads_ok = ads_held
             && !self.hand_empty()
             && !self.holstered
+            && self.nade_hand.is_none()
             && !self.sprinting
             && !raising
             && !reloading
@@ -713,11 +718,21 @@ impl GameClient {
             None
         };
         let holster_key = can_act && pressed(Action::Holster);
-        match holster_keys(self.holstered, self.slot, holster_key, gun_key) {
-            HolsterDo::PutAway => self.holster(),
-            HolsterDo::Draw(s) => self.draw_weapon(s),
-            HolsterDo::Switch(s) => self.switch_to(s),
-            HolsterDo::Nothing => {}
+        if self.nade_hand.is_some() && (gun_key.is_some() || holster_key) {
+            // a grenade in hand: back to that gun (or the weapon put away)
+            self.put_nade_away();
+            match gun_key {
+                Some(s) if s != self.slot => self.switch_to(s),
+                Some(_) => {}
+                None => self.holster(),
+            }
+        } else {
+            match holster_keys(self.holstered, self.slot, holster_key, gun_key) {
+                HolsterDo::PutAway => self.holster(),
+                HolsterDo::Draw(s) => self.draw_weapon(s),
+                HolsterDo::Switch(s) => self.switch_to(s),
+                HolsterDo::Nothing => {}
+            }
         }
         let wheel = mouse_wheel().1;
         let variable = self.scope_turns();
@@ -746,7 +761,7 @@ impl GameClient {
             if let Some(a) = audio {
                 a.play(Sfx::Click, 0.35);
             }
-        } else if wheel_does == WheelUse::Switch && !self.holstered {
+        } else if wheel_does == WheelUse::Switch && !self.holstered && self.nade_hand.is_none() {
             let s = 1 - self.slot;
             self.switch_to(s);
         }
@@ -755,7 +770,7 @@ impl GameClient {
                 a.play(Sfx::Raise, 0.45);
             }
         }
-        if pressed(Action::Reload) && !self.holstered {
+        if pressed(Action::Reload) && !self.holstered && self.nade_hand.is_none() {
             self.start_reload();
         }
         // nobody shoots while skydiving or swimming
@@ -772,7 +787,6 @@ impl GameClient {
         if self.is_protected()
             && (trig_pressed
                 || pressed(Action::Grenade)
-                || pressed(Action::Smoke)
                 || pressed(Action::Knife)
                 || pressed(Action::Killstreak))
         {
@@ -797,6 +811,7 @@ impl GameClient {
             || self.sprinting
             || raising
             || self.cooking.is_some()
+            || self.nade_hand.is_some()
             || self.holstered
             || self.hand_empty();
         // a machine gun spins up while the trigger is held, down when let go
@@ -853,116 +868,73 @@ impl GameClient {
         {
             self.start_reload();
         }
-        // a molotov or a flashbang instead (battle royale): thrown at once
-        let special = if self.mode == Mode::Br {
-            self.throw_kind
-        } else {
-            0
-        };
-        if special != 0 && !shielded && pressed(Action::Grenade) && now >= self.throw_until {
-            let inv = self.br.as_ref().map(|b| b.inv).unwrap_or_default();
-            let left = if special == toon_shared::inventory::THROW_MOLOTOV {
-                inv.molotovs
-            } else {
-                inv.flashes
-            };
-            if left > 0 {
-                let aim = self.aim_dir();
-                let pitch =
-                    aim.y.clamp(-1.0, 1.0).asin() + self.tuning.grenade.throw_arc.to_radians();
-                let flat = vec3(aim.x, 0.0, aim.z).normalize_or_zero();
-                let d = (flat * pitch.cos() + vec3(0.0, pitch.sin(), 0.0)).normalize();
-                self.net.send(C2S::Throw {
-                    origin: (self.eye() + d * 0.3).to_array(),
-                    dir: d.to_array(),
-                    kind: special,
-                });
-                self.last_throw = now;
-                self.throw_until = now + 0.6;
-                if let Some(a) = audio {
-                    a.play(Sfx::Knife, 0.4);
+        // ---- grenades: a tap of the key takes the usual one into the hand (again: back
+        // to the gun), held it opens the ring to pick from; in hand, the trigger pulls the
+        // pin and holds it, let go it throws (held past its fuse, it goes off in the hand)
+        let carried = self.carried_nades();
+        let g_ok = can_act && !shielded;
+        let (g_down, g_pressed) = (
+            g_ok && binds::down(Action::Grenade),
+            g_ok && pressed(Action::Grenade),
+        );
+        match self.gkey.update(g_down, g_pressed, now) {
+            GEvent::Tap => match nade_keys::tap(self.nade_hand, self.nade_usual, &carried) {
+                Some(n) => self.take_nade(n),
+                None => self.put_nade_away(),
+            },
+            GEvent::OpenRing => self.ring_v = Vec2::ZERO,
+            GEvent::CloseRing => {
+                if let Some(n) = nade_keys::ring_pick(self.ring_v, &carried) {
+                    if self.cooking.take().is_some() {
+                        self.net.send(C2S::PinBack);
+                    }
+                    self.nade_usual = n;
+                    self.take_nade(n);
                 }
-            } else {
-                self.throw_kind = 0;
             }
+            GEvent::None => {}
         }
-        // grenade (hold G to cook)
-        if !shielded
-            && special == 0
-            && pressed(Action::Grenade)
-            && self.grenades > 0
-            && self.cooking.is_none()
-            && now >= self.throw_until
-        {
-            self.cooking = Some(now);
-            self.reload_until = None;
-        }
-        if let Some(start) = self.cooking {
-            // (a molotov has no fuse to cook)
-            let cookable = self.lethal_now() == toon_shared::weapons::Lethal::Frag;
-            let release = !binds::down(Action::Grenade)
-                || !can_act
-                || cookable && now - start > (self.tuning.grenade.fuse - 0.35) as f64;
-            if release {
-                self.cooking = None;
-                if self.alive {
-                    // tilt the throw upwards by the server's arc setting
-                    let aim = self.aim_dir();
-                    let pitch =
-                        aim.y.clamp(-1.0, 1.0).asin() + self.tuning.grenade.throw_arc.to_radians();
-                    let flat = vec3(aim.x, 0.0, aim.z).normalize_or_zero();
-                    let d = (flat * pitch.cos() + vec3(0.0, pitch.sin(), 0.0)).normalize();
-                    self.net.send(C2S::Grenade {
-                        origin: (self.eye() + d * 0.3).to_array(),
-                        dir: d.to_array(),
-                        cook: (now - start) as f32,
-                        smoke: false,
-                    });
-                    self.grenades = self.grenades.saturating_sub(1);
-                    self.last_throw = now;
-                    self.throw_until = now + 0.5;
-                    if let Some(a) = audio {
-                        a.play(Sfx::Knife, 0.4);
+        if let Some(n) = self.nade_hand {
+            if !shielded
+                && trig_pressed
+                && self.cooking.is_none()
+                && now >= self.throw_until
+                && self.nades_of(n) > 0
+            {
+                self.cooking = Some(now);
+                if n.fuse(self.tuning.grenade.fuse).is_some() {
+                    self.net.send(C2S::PullPin(n));
+                }
+            }
+            if let Some(start) = self.cooking {
+                let fuse = nade_keys::fuse_left(n, start, now, self.tuning.grenade.fuse);
+                if fuse.is_some_and(|l| l <= 0.0) {
+                    self.nade_blown(n);
+                    self.center_msg(
+                        toon_shared::lang::t(
+                            "Граната вибухнула в руці!",
+                            "It went off in your hand!",
+                        ),
+                        2.0,
+                        crate::ui::BAD,
+                    );
+                } else if !trig_down || shielded {
+                    self.cooking = None;
+                    if self.alive && !shielded {
+                        self.throw_nade(n, start);
+                        if let Some(a) = audio {
+                            a.play(Sfx::Knife, 0.4);
+                        }
+                    } else {
+                        self.net.send(C2S::PinBack);
                     }
                 }
             }
         }
-        // smoke grenade (Q): ready on press, thrown on release (no cooking)
-        if !shielded
-            && pressed(Action::Smoke)
-            && self.smokes > 0
-            && self.cooking.is_none()
-            && now >= self.throw_until
-        {
-            self.smoke_held = true;
-            self.reload_until = None;
-        }
-        let release = self.smoke_held && (!binds::down(Action::Smoke) || !can_act);
-        if release {
-            self.smoke_held = false;
-        }
-        if release && can_act && self.alive && !shielded && self.smokes > 0 {
-            let aim = self.aim_dir();
-            let pitch = aim.y.clamp(-1.0, 1.0).asin() + self.tuning.grenade.throw_arc.to_radians();
-            let flat = vec3(aim.x, 0.0, aim.z).normalize_or_zero();
-            let d = (flat * pitch.cos() + vec3(0.0, pitch.sin(), 0.0)).normalize();
-            self.net.send(C2S::Grenade {
-                origin: (self.eye() + d * 0.3).to_array(),
-                dir: d.to_array(),
-                cook: 0.0,
-                smoke: true,
-            });
-            self.smokes -= 1;
-            self.reload_until = None;
-            self.last_throw = now;
-            self.throw_until = now + 0.5;
-            if let Some(a) = audio {
-                a.play(Sfx::Knife, 0.4);
-            }
-        }
         // (empty-handed in the battle royale the knife is the weapon: the trigger
         // stabs with it too)
-        let stab = pressed(Action::Knife) || self.hand_empty() && pressed(Action::Fire);
+        let stab = pressed(Action::Knife)
+            || self.hand_empty() && self.nade_hand.is_none() && pressed(Action::Fire);
         if !shielded && stab && now >= self.melee_ready && self.lunge.is_none() {
             self.melee_ready = now + MELEE_COOLDOWN as f64;
             self.melee_until = now + 0.45;
@@ -1130,23 +1102,6 @@ impl GameClient {
         }
         if self.mode == Mode::Br && pressed(Action::Drink) {
             self.net.send(C2S::UseDrink);
-        }
-        if self.mode == Mode::Br && pressed(Action::NextThrow) {
-            // the next kind we have any of (a grenade at least to fall back to)
-            let inv = self.br.as_ref().map(|b| b.inv).unwrap_or_default();
-            let have = |k: u8| match k {
-                toon_shared::inventory::THROW_MOLOTOV => inv.molotovs > 0,
-                toon_shared::inventory::THROW_FLASH => inv.flashes > 0,
-                _ => true,
-            };
-            let mut k = self.throw_kind;
-            for _ in 0..3 {
-                k = (k + 1) % 3;
-                if have(k) {
-                    break;
-                }
-            }
-            self.throw_kind = k;
         }
         if self.mode == Mode::Br
             && self.br.as_ref().is_some_and(|b| !b.in_plane)

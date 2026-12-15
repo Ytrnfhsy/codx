@@ -21,6 +21,7 @@ mod lobby;
 mod menu;
 mod mesh;
 mod models;
+mod nade_keys;
 mod netclient;
 mod party;
 mod pilot;

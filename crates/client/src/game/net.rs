@@ -226,6 +226,8 @@ impl GameClient {
                 ];
                 self.slot = 0;
                 self.holstered = false;
+                self.nade_hand = None;
+                self.gkey = Default::default();
                 self.grenades = loadout.grenades();
                 self.smokes = loadout.tacticals();
                 self.kit = loadout;
@@ -347,6 +349,7 @@ impl GameClient {
                     self.death_info =
                         Some((killer_name.clone(), cause, killer.filter(|k| *k != victim)));
                     self.cooking = None;
+                    self.nade_hand = None;
                     if was_alive && self.team.is_playing() {
                         let r = Ragdoll::new(
                             self.body.pos,
