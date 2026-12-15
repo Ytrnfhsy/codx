@@ -540,6 +540,8 @@ pub struct GameClient {
     /// 0..1 how far the first-person gun is into its sprint pose (smoothed).
     pub sprint_pose: f32,
     pub sprinting: bool,
+    /// The weapon put away (`Action::Holster`): no shooting or aiming, a quicker sprint.
+    pub holstered: bool,
     pub grenades: u8,
     pub smokes: u8,
     /// The loadout of this life (which grenades the counts above are).
@@ -931,6 +933,7 @@ impl GameClient {
             winded: false,
             sprint_pose: 0.0,
             sprinting: false,
+            holstered: false,
             grenades: 0,
             smokes: 0,
             kit: DEFAULT_CLASSES[0].1,

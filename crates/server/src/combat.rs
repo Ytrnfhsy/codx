@@ -294,6 +294,15 @@ impl Game {
         if matches!(self.seat_of(id), Some((_, 0))) {
             return;
         }
+        // not with the weapon put away, nor before it is out again (a little early is the
+        // network's jitter between the input that drew it and the shot)
+        let draw_time = (self.tuning.movement.draw_time - 0.15).max(0.0) as f64;
+        if self
+            .p(id)
+            .is_some_and(|p| p.holstered || time < p.drawn_at + draw_time)
+        {
+            return;
+        }
         // nobody shoots while skydiving or swimming
         if self.p(id).is_some_and(|p| {
             p.body.chute != toon_shared::physics::Chute::None || p.body.swimming(&self.world)

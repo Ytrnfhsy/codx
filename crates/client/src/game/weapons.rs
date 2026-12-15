@@ -37,7 +37,7 @@ impl GameClient {
                 .then(|| (1.0 - ((self.melee_until - now) / 0.45) as f32).clamp(0.0, 1.0)),
             throwing: self.cooking.is_some() || now < self.throw_until,
             flash: now - self.muzzle_flash < 0.05,
-            bare: self.hand_empty(),
+            bare: self.hand_empty() || self.holstered,
         }
     }
 
@@ -446,6 +446,29 @@ impl GameClient {
         self.reload_until = Some((self.now + dur, dur));
         self.reload_cue = 0;
         self.net.send(C2S::Reload);
+    }
+
+    /// Puts the weapon away: no shooting or aiming until it is drawn again.
+    pub(crate) fn holster(&mut self) {
+        self.holstered = true;
+        self.reload_until = None;
+        self.shot_streak = 0;
+        self.ads_t = 0.0;
+    }
+
+    /// Draws the weapon in `slot` again: it comes up in `movement.draw_time` (or the
+    /// switch's time, if that gun is the other one and slower).
+    pub(crate) fn draw_weapon(&mut self, slot: u8) {
+        self.holstered = false;
+        if slot != self.slot {
+            self.switch_to(slot);
+        }
+        let draw = self.tuning.movement.draw_time;
+        let until = self.now + draw as f64;
+        if until > self.switch_until {
+            self.switch_until = until;
+            self.switch_dur = draw;
+        }
     }
 
     pub(crate) fn switch_to(&mut self, slot: u8) {

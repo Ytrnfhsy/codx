@@ -291,6 +291,7 @@ impl GameClient {
             && self.overlay == Overlay::None
             && self.piloting.is_none()
             && !self.hand_empty()
+            && !self.holstered
         {
             let gap = self.spread_px(view.fovy) + 4.0;
             let len = 10.0;

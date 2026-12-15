@@ -225,6 +225,7 @@ impl GameClient {
                     ),
                 ];
                 self.slot = 0;
+                self.holstered = false;
                 self.grenades = loadout.grenades();
                 self.smokes = loadout.tacticals();
                 self.kit = loadout;

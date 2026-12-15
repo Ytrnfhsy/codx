@@ -96,6 +96,24 @@ impl GameClient {
             ui.shadowed(&format!("/ {res}"), x + mw + 8.0, y + 42.0, 24, MUTED);
             ui.shadowed(def.name(), x, y + 70.0, 18, TEXT);
         }
+        // the weapon put away: a badge over the panel, with the key that draws it
+        if self.holstered && !self.hand_empty() {
+            let label = format!(
+                "{} · {}",
+                t("Зброю сховано", "Weapon put away"),
+                key(Action::Holster)
+            );
+            let lw = ui.width(&label, 16, true);
+            soft_rect(
+                x - 10.0,
+                y - 40.0,
+                lw + 44.0,
+                26.0,
+                Color::new(0.0, 0.0, 0.0, 0.45),
+            );
+            draw_holster_icon(x + 2.0, y - 27.0, ACCENT);
+            ui.shadowed(&label, x + 24.0, y - 21.0, 16, ACCENT);
+        }
         // a battle royale: the backpack's cells, taken of how many
         if self.br.is_some() {
             self.draw_cells_badge(ui, x + 180.0, y + 48.0);
@@ -203,4 +221,19 @@ impl GameClient {
             );
         }
     }
+}
+
+/// A holster with the grip of a gun in it (about 16 px).
+fn draw_holster_icon(x: f32, y: f32, c: Color) {
+    // the holster: a pouch narrowing to its tip
+    draw_triangle(
+        vec2(x, y - 3.0),
+        vec2(x + 10.0, y - 3.0),
+        vec2(x + 6.0, y + 9.0),
+        c,
+    );
+    draw_rectangle(x, y - 3.0, 10.0, 5.0, c);
+    // the grip sticking out of it
+    draw_rectangle(x + 2.0, y - 9.0, 4.0, 7.0, c);
+    draw_rectangle(x + 2.0, y - 9.0, 11.0, 3.0, c);
 }

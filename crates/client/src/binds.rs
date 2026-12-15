@@ -54,13 +54,15 @@ pub enum Action {
     ResultsHide,
     ResultsLobby,
     ResultsAgain,
+    /// Put the weapon away (a quicker sprint) or draw it again.
+    Holster,
 }
 
 impl Action {
     /// The keys to a car's seats, the driver's first.
     pub const SEATS: [Action; 4] = [Action::Seat1, Action::Seat2, Action::Seat3, Action::Seat4];
 
-    pub const ALL: [Action; 37] = [
+    pub const ALL: [Action; 38] = [
         Action::Forward,
         Action::Back,
         Action::Left,
@@ -98,6 +100,7 @@ impl Action {
         Action::ResultsHide,
         Action::ResultsLobby,
         Action::ResultsAgain,
+        Action::Holster,
     ];
 
     pub fn name(self) -> &'static str {
@@ -154,6 +157,7 @@ impl Action {
             ),
             Action::ResultsLobby => t("Підсумок: у лобі", "Results: to the lobby"),
             Action::ResultsAgain => t("Підсумок: грати знову", "Results: play again"),
+            Action::Holster => t("Сховати / дістати зброю", "Put away / draw the weapon"),
         }
     }
 
@@ -176,7 +180,7 @@ impl Action {
             Action::Primary => [k(K::Key1), Bind::None],
             Action::Secondary => [k(K::Key2), Bind::None],
             Action::Grenade => [k(K::G), Bind::None],
-            Action::Smoke => [k(K::Q), Bind::None],
+            Action::Smoke => [Bind::None, Bind::None],
             Action::Knife => [k(K::V), Bind::None],
             Action::Use => [k(K::F), Bind::None],
             Action::Killstreak => [k(K::Key5), k(K::Key4)],
@@ -201,6 +205,7 @@ impl Action {
             Action::ResultsHide => [k(K::K), Bind::None],
             Action::ResultsLobby => [k(K::L), Bind::None],
             Action::ResultsAgain => [k(K::P), Bind::None],
+            Action::Holster => [k(K::Q), Bind::None],
         }
     }
 }

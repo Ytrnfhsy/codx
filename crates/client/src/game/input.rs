@@ -538,6 +538,7 @@ impl GameClient {
         let raising = now - self.sprint_end < def.sprint_out_time as f64;
         let ads_ok = ads_held
             && !self.hand_empty()
+            && !self.holstered
             && !self.sprinting
             && !raising
             && !reloading
@@ -561,7 +562,12 @@ impl GameClient {
             ads: self.ads_t > 0.5,
             want_stance: self.want_stance,
             speed_mult: def.move_mult,
-            sprint_mult: def.sprint_mult,
+            sprint_mult: def.sprint_mult
+                * if self.holstered {
+                    self.tuning.movement.holster_sprint.max(1.0)
+                } else {
+                    1.0
+                },
             weight: def.weight,
         };
         let eye_before = self.body.stance.eye();
@@ -698,12 +704,20 @@ impl GameClient {
                 self.reload_cue += 1;
             }
         }
-        let slot_before = self.slot;
-        if pressed(Action::Primary) {
-            self.switch_to(0);
-        }
-        if pressed(Action::Secondary) {
-            self.switch_to(1);
+        let (slot_before, was_holstered) = (self.slot, self.holstered);
+        let gun_key = if pressed(Action::Primary) {
+            Some(0)
+        } else if pressed(Action::Secondary) {
+            Some(1)
+        } else {
+            None
+        };
+        let holster_key = can_act && pressed(Action::Holster);
+        match holster_keys(self.holstered, self.slot, holster_key, gun_key) {
+            HolsterDo::PutAway => self.holster(),
+            HolsterDo::Draw(s) => self.draw_weapon(s),
+            HolsterDo::Switch(s) => self.switch_to(s),
+            HolsterDo::Nothing => {}
         }
         let wheel = mouse_wheel().1;
         let variable = self.scope_turns();
@@ -732,16 +746,16 @@ impl GameClient {
             if let Some(a) = audio {
                 a.play(Sfx::Click, 0.35);
             }
-        } else if wheel_does == WheelUse::Switch {
+        } else if wheel_does == WheelUse::Switch && !self.holstered {
             let s = 1 - self.slot;
             self.switch_to(s);
         }
-        if self.slot != slot_before {
+        if self.slot != slot_before || self.holstered != was_holstered {
             if let Some(a) = audio {
                 a.play(Sfx::Raise, 0.45);
             }
         }
-        if pressed(Action::Reload) {
+        if pressed(Action::Reload) && !self.holstered {
             self.start_reload();
         }
         // nobody shoots while skydiving or swimming
@@ -783,6 +797,7 @@ impl GameClient {
             || self.sprinting
             || raising
             || self.cooking.is_some()
+            || self.holstered
             || self.hand_empty();
         // a machine gun spins up while the trigger is held, down when let go
         self.spin_held = if trig_down && !busy {
@@ -1195,6 +1210,9 @@ impl GameClient {
             if now < self.kicked_until {
                 f |= flags::KICKED;
             }
+            if self.holstered {
+                f |= flags::HOLSTERED;
+            }
             self.net.send_unreliable(C2S::Input(InputState {
                 seq: self.seq,
                 life: self.life,
@@ -1400,9 +1418,46 @@ pub fn wheel_use(ads: f32, variable: bool) -> WheelUse {
     }
 }
 
+/// What the holster's key and the guns' keys do this frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HolsterDo {
+    Nothing,
+    PutAway,
+    /// Draw the weapon again: this gun.
+    Draw(u8),
+    /// The other gun, as ever.
+    Switch(u8),
+}
+
+/// The holster's key puts the weapon away or draws it again (the gun that was in hand);
+/// with it put away, either gun's key draws that gun; otherwise they swap guns.
+pub fn holster_keys(holstered: bool, slot: u8, holster: bool, gun: Option<u8>) -> HolsterDo {
+    match (holstered, holster, gun) {
+        (true, _, Some(s)) => HolsterDo::Draw(s),
+        (true, true, None) => HolsterDo::Draw(slot),
+        (false, true, _) => HolsterDo::PutAway,
+        (false, false, Some(s)) => HolsterDo::Switch(s),
+        _ => HolsterDo::Nothing,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_holster_key_puts_away_and_draws_and_either_gun_key_draws_that_gun() {
+        use HolsterDo::*;
+        // out: the key puts it away, the guns' keys swap guns
+        assert_eq!(holster_keys(false, 0, true, None), PutAway);
+        assert_eq!(holster_keys(false, 0, false, Some(1)), Switch(1));
+        assert_eq!(holster_keys(false, 0, false, None), Nothing);
+        // put away: the key draws the gun that was in hand, a gun's key that gun
+        assert_eq!(holster_keys(true, 1, true, None), Draw(1));
+        assert_eq!(holster_keys(true, 1, false, Some(0)), Draw(0));
+        assert_eq!(holster_keys(true, 1, false, Some(1)), Draw(1));
+        assert_eq!(holster_keys(true, 0, false, None), Nothing);
+    }
 
     #[test]
     fn the_wheel_zooms_a_variable_scope_and_swaps_guns_only_when_not_aiming() {

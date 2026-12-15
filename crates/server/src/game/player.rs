@@ -37,6 +37,12 @@ pub struct Player {
     pub seen_at: [f64; MAX_PLAYERS],
     /// Last time an input had the sprint flag (weapon raise delay).
     pub last_sprint: f64,
+    /// The weapon put away (`flags::HOLSTERED`): it may not shoot, it sprints quicker.
+    pub holstered: bool,
+    /// When it was last drawn again (it shoots `movement.draw_time` later).
+    pub drawn_at: f64,
+    /// How much quicker than the guns allow it may run now (the holster's sprint).
+    pub sprint_bonus: f32,
     /// Invulnerable until this time (spawn protection).
     pub protected_until: f64,
     /// Accuracy stats for this match.
@@ -319,6 +325,9 @@ impl Player {
             last_shot: -100.0,
             seen_at: [f64::NEG_INFINITY; MAX_PLAYERS],
             last_sprint: -100.0,
+            holstered: false,
+            drawn_at: -100.0,
+            sprint_bonus: 1.0,
             protected_until: 0.0,
             shots_fired: 0,
             shots_hit: 0,
@@ -482,7 +491,7 @@ impl Player {
         if self.body.chute != toon_shared::physics::Chute::None {
             toon_shared::physics::FREEFALL_GLIDE * 1.3
         } else {
-            sprint * 1.2
+            sprint * self.sprint_bonus * 1.2
         }
     }
 

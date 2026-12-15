@@ -32,6 +32,8 @@ pub mod flags {
     /// (In the input) just kicked off a wall: a fall counts from here on. Sent for a
     /// moment after the kick (inputs can get lost).
     pub const KICKED: u8 = 16;
+    /// (In the input) the weapon is put away: no shooting or aiming, a quicker sprint.
+    pub const HOLSTERED: u8 = 32;
 }
 
 /// Why the server put a player back (`S2C::Correction::why`).
