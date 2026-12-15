@@ -65,7 +65,8 @@ secrets to find.
 | Crouch / go prone | `C` / `Ctrl` |
 | Fire / aim | `LMB` / `RMB` |
 | Reload / weapons | `R` / `1` `2` or the wheel |
-| Lethal grenade / tactical grenade / knife | `G` / `Q` / `V` |
+| Grenade in hand (hold: pick from a ring) / knife | `G` / `V` |
+| Put the weapon away (faster sprint) / fire mode | `Q` / `X` |
 | Use, pick up, doors, vehicles | `F` |
 | Killstreak | `5` |
 | Loadout (team modes) | `M` |
