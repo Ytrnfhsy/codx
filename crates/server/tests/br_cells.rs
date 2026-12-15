@@ -134,8 +134,13 @@ fn stacks_are_topped_up_then_cells_taken() {
     // 50 more: 40 top the last stack up, 10 begin a fifth
     assert_eq!(pick(&mut g, me, LootKind::Ammo(AmmoType::Rifle), 50), 0);
     assert_eq!(cells(&g, me), (5, 6));
-    // rockets: two a cell, one cell left — two of five come, three stay
+    // rockets: two a cell, one cell left — two of five come, three stay, and we are told
+    g.outbox.clear();
     assert_eq!(pick(&mut g, me, LootKind::Ammo(AmmoType::Rocket), 5), 3);
+    let told = g.outbox.iter().any(|(_, m, _)| {
+        matches!(m, toon_shared::protocol::S2C::Center { text, .. } if text.contains("узято 2 з 5 — немає місця"))
+    });
+    assert!(told, "no «took 2 of 5»");
     assert_eq!(cells(&g, me), (6, 6));
     // full: a medkit does not come, but rifle rounds still top their last stack up
     assert_eq!(pick(&mut g, me, LootKind::Medkit, 1), 1);

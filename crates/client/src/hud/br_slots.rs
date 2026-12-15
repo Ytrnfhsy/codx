@@ -4,11 +4,12 @@
 
 use super::icons::{draw_icon, Icon};
 use super::*;
+use crate::inv_ui::{Drag, Menu, Picker, Target};
 use toon_shared::inventory::{
     armor_durability, helmet_durability, level_name, mod_name, sight_name, AmmoType, Bag,
     Throwables, MAX_LEVEL,
 };
-use toon_shared::protocol::{EntSnap, LootKind};
+use toon_shared::protocol::{EntSnap, LootKind, C2S};
 
 /// The grid: columns, a cell's side and the gap (at 1280 wide).
 const COLS: usize = 7;
@@ -194,6 +195,13 @@ fn bag_of(kind: LootKind) -> Option<Bag> {
     })
 }
 
+/// What a choice in the right button's menu does.
+#[derive(Clone)]
+enum Act {
+    Send(C2S),
+    Pick(Bag, u16),
+}
+
 impl GameClient {
     fn thrown(&self) -> Throwables {
         Throwables {
@@ -209,6 +217,108 @@ impl GameClient {
         (br.inv.used(w, self.thrown()), br.inv.cells(w))
     }
 
+    /// The choices of the right button's menu for `target`.
+    fn menu_items(&self, target: Target) -> Vec<(String, Color, Act)> {
+        use toon_shared::protocol::{Item, ItemAction};
+        let Some(br) = &self.br else {
+            return Vec::new();
+        };
+        let inv = br.inv;
+        let drop = |item: Item, n: u16| Act::Send(C2S::Item(ItemAction::Drop(item, n)));
+        let mut v: Vec<(String, Color, Act)> = Vec::new();
+        match target {
+            Target::Cell(b, n) => {
+                let all = inv.count(b, self.thrown());
+                let item = crate::inv_ui::item_of(b);
+                match b {
+                    Bag::Medkit => {
+                        v.push((t_("Використати", "Use"), TEXT, Act::Send(C2S::UseMedkit)))
+                    }
+                    Bag::Bandage => {
+                        v.push((t_("Використати", "Use"), TEXT, Act::Send(C2S::UseBandage)))
+                    }
+                    Bag::Drink => {
+                        v.push((t_("Використати", "Use"), TEXT, Act::Send(C2S::UseDrink)))
+                    }
+                    _ => {}
+                }
+                // a spare sight or attachment: onto a gun it fits
+                for k in 0..2u8 {
+                    let (wid, _, _) = self.weapons[k as usize];
+                    if br.empty & (1 << k) != 0 {
+                        continue;
+                    }
+                    let to = match b {
+                        Bag::Sight(l) if toon_shared::inventory::sight_fits(l, wid) => {
+                            Some(ItemAction::AttachSight { level: l, slot: k })
+                        }
+                        Bag::Mod(m) if toon_shared::inventory::mod_fits(m, wid) => {
+                            Some(ItemAction::AttachMod { kind: m, slot: k })
+                        }
+                        _ => None,
+                    };
+                    if let Some(a) = to {
+                        v.push((
+                            tr!(
+                                "На зброю {} ({})",
+                                "Onto gun {} ({})",
+                                k + 1,
+                                wid.def().name()
+                            ),
+                            TEXT,
+                            Act::Send(C2S::Item(a)),
+                        ));
+                    }
+                }
+                v.push((t_("Викинути 1", "Drop 1"), TEXT, drop(item, 1)));
+                if n > 1 {
+                    v.push((
+                        tr!("Викинути половину ({})", "Drop half ({})", n / 2),
+                        TEXT,
+                        drop(item, n / 2),
+                    ));
+                }
+                if all > 1 {
+                    v.push((t_("Викинути N…", "Drop N…"), TEXT, Act::Pick(b, all)));
+                }
+                v.push((
+                    tr!("Викинути все ({})", "Drop all ({})", all),
+                    BAD,
+                    drop(item, all),
+                ));
+            }
+            Target::Gun(k) => {
+                let ks = k as usize & 1;
+                if inv.sights[ks] > 0 {
+                    v.push((
+                        t_("Зняти приціл у рюкзак", "Sight off, into the backpack"),
+                        TEXT,
+                        Act::Send(C2S::Item(ItemAction::DetachSight(k))),
+                    ));
+                }
+                if inv.mods[ks].iter().any(|m| *m != 0) {
+                    v.push((
+                        t_(
+                            "Зняти обвіси в рюкзак",
+                            "Attachments off, into the backpack",
+                        ),
+                        TEXT,
+                        Act::Send(C2S::Item(ItemAction::DetachMods(k))),
+                    ));
+                }
+                v.push((
+                    t_("Викинути зброю", "Drop the gun"),
+                    BAD,
+                    drop(Item::Weapon(k), 1),
+                ));
+            }
+            Target::Wear(item) => {
+                v.push((t_("Викинути", "Drop"), BAD, drop(item, 1)));
+            }
+        }
+        v
+    }
+
     /// The inventory: gear on the left, the backpack's grid on the right.
     pub(super) fn draw_slot_inventory(&mut self, ui: &mut Ui) {
         let Some(br) = self.br.clone() else {
@@ -219,16 +329,36 @@ impl GameClient {
             self.overlay = Overlay::None;
             return;
         }
-        let again = crate::binds::pressed(Action::Inventory) && self.now > self.inventory_opened;
-        if self.keys_free() && is_key_pressed(KeyCode::Escape) || again {
-            self.overlay = Overlay::None;
-            self.inv_menu = None;
-            return;
+        // Esc: first what is open on the screen, then the screen
+        let esc = self.keys_free() && is_key_pressed(KeyCode::Escape);
+        if esc && (self.inv_ui.pick.is_some() || self.inv_ui.menu.is_some()) {
+            self.inv_ui.pick = None;
+            self.inv_ui.menu = None;
+        } else {
+            let again =
+                crate::binds::pressed(Action::Inventory) && self.now > self.inventory_opened;
+            if esc || again && self.keys_free() {
+                self.overlay = Overlay::None;
+                self.inv_ui.menu = None;
+                self.inv_ui.drag = None;
+                self.inv_ui.pick = None;
+                return;
+            }
         }
         let inv = br.inv;
         let wt = self.tuning.br.clone();
         let thrown = self.thrown();
         let (w, h) = (screen_width(), screen_height());
+        let (mx, my) = mouse_position();
+        let inside =
+            |x: f32, y: f32, w: f32, h: f32| mx >= x && mx < x + w && my >= y && my < y + h;
+        let lmb = is_mouse_button_pressed(MouseButton::Left);
+        let rmb = is_mouse_button_pressed(MouseButton::Right);
+        let released = is_mouse_button_released(MouseButton::Left);
+        // (a menu or the picker open: the screen under it does not take clicks)
+        let modal = self.inv_ui.menu.is_some() || self.inv_ui.pick.is_some();
+        let mut acts: Vec<Act> = Vec::new();
+
         soft_rect(0.0, 0.0, w, h, Color::new(0.0, 0.0, 0.0, 0.5));
         let grid_w = COLS as f32 * CELL + (COLS - 1) as f32 * GAP;
         let (pw, ph) = (24.0 + 290.0 + 24.0 + grid_w + 24.0, 600.0);
@@ -243,7 +373,7 @@ impl GameClient {
         let cw = ui.width(&close, 14, false);
         ui.text(&close, x + pw - 24.0 - cw, y + 36.0, 14, MUTED);
 
-        // ---- the left: what is in hand and worn (no cells)
+        // ---- the left: what is in hand and worn (no cells); the right button's menu on each
         let (lx, lw) = (x + 24.0, 290.0);
         let mut ly = y + 64.0;
         ui.text(
@@ -257,8 +387,16 @@ impl GameClient {
             MUTED,
         );
         ly += 12.0;
+        let mut menu_for: Option<Target> = None;
         let card = |ui: &Ui, ly: f32, title: &str, sub: &str, sub_c: Color, badge: Option<&str>| {
-            soft_rect(lx, ly, lw, 62.0, Color::new(0.0, 0.0, 0.0, 0.35));
+            let hot = !modal && inside(lx, ly, lw, 62.0);
+            soft_rect(
+                lx,
+                ly,
+                lw,
+                62.0,
+                Color::new(0.0, 0.0, 0.0, if hot { 0.5 } else { 0.35 }),
+            );
             let tx = if let Some(b) = badge {
                 round_rect(lx + 10.0, ly + 13.0, 34.0, 36.0, 7.0, ACCENT);
                 let bw = ui.width(b, 20, true);
@@ -281,18 +419,13 @@ impl GameClient {
                 13,
                 sub_c,
             );
+            hot
         };
         for k in 0..2usize {
             let (wid, mag, res) = self.weapons[k];
+            let badge = Some(if k == 0 { "1" } else { "2" });
             if br.empty & (1 << k) != 0 {
-                card(
-                    ui,
-                    ly,
-                    t("— порожньо —", "— empty —"),
-                    "",
-                    MUTED,
-                    Some(if k == 0 { "1" } else { "2" }),
-                );
+                card(ui, ly, t("— порожньо —", "— empty —"), "", MUTED, badge);
             } else {
                 let mut on: Vec<String> = Vec::new();
                 if inv.sights[k] > 0 {
@@ -308,18 +441,14 @@ impl GameClient {
                 } else {
                     format!("{mag} / {res} · + {}", on.join(" · "))
                 };
-                card(
-                    ui,
-                    ly,
-                    wid.def().name(),
-                    &sub,
-                    MUTED,
-                    Some(if k == 0 { "1" } else { "2" }),
-                );
+                if card(ui, ly, wid.def().name(), &sub, MUTED, badge) && rmb {
+                    menu_for = Some(Target::Gun(k as u8));
+                }
             }
             ly += 72.0;
         }
-        let gear: [(String, String, Color); 3] = [
+        use toon_shared::protocol::Item;
+        let gear: [(String, String, Color, Option<Item>); 3] = [
             if inv.armor > 0 {
                 (
                     format!("{} {}", t("Бронежилет", "Vest"), level_name(inv.armor)),
@@ -330,12 +459,14 @@ impl GameClient {
                         wt.vest_cells
                     ),
                     GOOD,
+                    Some(Item::Armor),
                 )
             } else {
                 (
-                    t("Бронежилет: немає", "Vest: none").into(),
+                    t_("Бронежилет: немає", "Vest: none"),
                     tr!("дав би +{} клітинки", "would give +{} cells", wt.vest_cells),
                     MUTED,
+                    None,
                 )
             },
             if inv.helmet > 0 {
@@ -346,12 +477,14 @@ impl GameClient {
                         inv.helmet_hp / helmet_durability(inv.helmet) * 100.0
                     ),
                     MUTED,
+                    Some(Item::Helmet),
                 )
             } else {
                 (
-                    t("Шолом: немає", "Helmet: none").into(),
+                    t_("Шолом: немає", "Helmet: none"),
                     String::new(),
                     MUTED,
+                    None,
                 )
             },
             if inv.backpack > 0 {
@@ -363,29 +496,42 @@ impl GameClient {
                         wt.cells[inv.backpack.min(MAX_LEVEL) as usize]
                     ),
                     GOOD,
+                    Some(Item::Backpack),
                 )
             } else {
                 (
-                    t("Рюкзак: немає", "Backpack: none").into(),
+                    t_("Рюкзак: немає", "Backpack: none"),
                     tr!("{} клітинок без нього", "{} cells without one", wt.cells[0]),
                     MUTED,
+                    None,
                 )
             },
         ];
-        for (title, sub, c) in &gear {
-            card(ui, ly, title, sub, *c, None);
+        for (title, sub, c, item) in &gear {
+            if card(ui, ly, title, sub, *c, None) && rmb {
+                if let Some(i) = item {
+                    menu_for = Some(Target::Wear(*i));
+                }
+            }
             ly += 72.0;
         }
+        ui.text(
+            t("ПКМ — що зробити", "RMB — what to do"),
+            lx,
+            ly + 10.0,
+            13,
+            with_alpha(MUTED, 0.8),
+        );
 
-        // ---- the right: the backpack's grid
+        // ---- the right: the backpack's grid, in the player's order
         let gx = lx + lw + 24.0;
         let gy = y + 76.0;
         let cells = inv.cells(&wt) as usize;
         let most = (wt.cells[MAX_LEVEL as usize] + wt.vest_cells) as usize;
-        let stacks = inv.stacks(&wt, thrown);
+        let stacks = crate::inv_ui::arrange(&inv.stacks(&wt, thrown), &self.inv_ui.order);
         let head = match (inv.backpack, inv.armor > 0) {
-            (0, false) => t("Без рюкзака", "No backpack").to_string(),
-            (0, true) => t("Без рюкзака + бронежилет", "No backpack + vest").to_string(),
+            (0, false) => t_("Без рюкзака", "No backpack"),
+            (0, true) => t_("Без рюкзака + бронежилет", "No backpack + vest"),
             (l, false) => format!("{} {}", t("Рюкзак", "Backpack"), level_name(l)),
             (l, true) => tr!(
                 "Рюкзак {} + бронежилет",
@@ -394,33 +540,37 @@ impl GameClient {
             ),
         };
         ui.text(&head, gx, y + 64.0, 14, MUTED);
-        let (mx, my) = mouse_position();
+        // putting the kinds back in their type order
+        let (tbx, tbw) = (gx + grid_w - 150.0, 150.0);
+        if !modal && ui.button2(t("Впорядкувати", "Tidy up"), tbx, y + 44.0, tbw, 26.0)
+        {
+            self.inv_ui.order.clear();
+            self.inv_ui.order_changed = true;
+        }
         let mut hover: Option<usize> = None;
         let rows = most.div_ceil(COLS);
-        for i in 0..rows * COLS {
-            let (cx, cy) = (
+        let cell_at = |i: usize| {
+            (
                 gx + (i % COLS) as f32 * (CELL + GAP),
                 gy + (i / COLS) as f32 * (CELL + GAP),
-            );
-            if i >= most {
-                continue;
-            }
-            let inside = mx >= cx && mx < cx + CELL && my >= cy && my < cy + CELL;
+            )
+        };
+        let dragging = self.inv_ui.drag.filter(|d| d.moved);
+        for i in 0..most {
+            let (cx, cy) = cell_at(i);
+            let over = !modal && inside(cx, cy, CELL, CELL);
             if i >= cells {
                 // not there yet: what would open it
                 soft_rect(cx, cy, CELL, CELL, Color::new(0.0, 0.0, 0.0, 0.45));
+                let vest = if inv.armor > 0 {
+                    wt.vest_cells as usize
+                } else {
+                    0
+                };
                 let need = (1..=MAX_LEVEL)
-                    .find(|l| {
-                        (wt.cells[*l as usize] as usize
-                            + if inv.armor > 0 {
-                                wt.vest_cells as usize
-                            } else {
-                                0
-                            })
-                            > i
-                    })
+                    .find(|l| wt.cells[*l as usize] as usize + vest > i)
                     .map(|l| format!("{} {}", t("Рюкзак", "Backpack"), level_name(l)))
-                    .unwrap_or_else(|| t("Бронежилет", "Vest").into());
+                    .unwrap_or_else(|| t_("Бронежилет", "Vest"));
                 draw_icon(
                     Icon::Backpack,
                     cx + CELL / 2.0,
@@ -451,25 +601,35 @@ impl GameClient {
                 );
                 continue;
             };
-            if inside {
+            if over {
                 hover = Some(i);
             }
-            let selected = self.inv_menu.is_some_and(|m| m.0 as usize == i);
-            soft_rect(cx, cy, CELL, CELL, Color::new(0.12, 0.14, 0.22, 0.95));
-            if inside || selected {
+            let dragged = self.inv_ui.drag.is_some_and(|d| d.moved && d.bag == b);
+            let selected = self
+                .inv_ui
+                .menu
+                .is_some_and(|m| m.target == Target::Cell(b, n));
+            soft_rect(
+                cx,
+                cy,
+                CELL,
+                CELL,
+                Color::new(0.12, 0.14, 0.22, if dragged { 0.5 } else { 0.95 }),
+            );
+            if over || selected || dragging.is_some_and(|d| d.bag != b) && over {
                 draw_rectangle_lines(cx, cy, CELL, CELL, 3.0, ACCENT);
             }
             draw_bag_icon(b, cx + CELL / 2.0, cy + 36.0, 30.0);
             let num = format!("×{n}");
             let nw = ui.width(&num, 15, true);
+            let full = n >= b.stack(&wt);
             ui.bold(
                 &num,
                 cx + CELL - nw - 6.0,
                 cy + 18.0,
                 15,
-                if n < b.stack(&wt) { ACCENT } else { TEXT },
+                if full { TEXT } else { ACCENT },
             );
-            // how full the stack is
             let s = b.stack(&wt);
             if s > 1 {
                 draw_rectangle(
@@ -490,11 +650,26 @@ impl GameClient {
             let name = ui.fit(&short_name(b), 11, false, CELL - 10.0);
             ui.text(&name, cx + 5.0, cy + CELL - 6.0, 11, MUTED);
         }
+        if let Some(i) = hover {
+            let (b, n) = stacks[i];
+            if lmb {
+                self.inv_ui.drag = Some(Drag {
+                    bag: b,
+                    n,
+                    from: (mx, my),
+                    moved: false,
+                    half: false,
+                });
+            }
+            if rmb {
+                menu_for = Some(Target::Cell(b, n));
+            }
+        }
         // how many are taken
         let used = inv.used(&wt, thrown) as usize;
         let by = gy + rows as f32 * (CELL + GAP) + 18.0;
         ui.bold(t("Зайнято", "Taken"), gx, by + 15.0, 16, TEXT);
-        let seg_w = ((grid_w - 200.0) / most as f32).min(26.0);
+        let seg_w = ((grid_w - 330.0) / most as f32).min(22.0);
         for i in 0..most {
             let c = if i < used.min(cells) {
                 ACCENT
@@ -512,15 +687,15 @@ impl GameClient {
                 c,
             );
         }
-        let over = used > cells;
+        let over_full = used > cells;
         ui.bold(
             &format!("{used} / {cells}"),
             gx + 90.0 + most as f32 * (seg_w + 4.0) + 12.0,
             by + 16.0,
             18,
-            if over { BAD } else { TEXT },
+            if over_full { BAD } else { TEXT },
         );
-        if over {
+        if over_full {
             ui.text(
                 t(
                     "Більше, ніж уміщується (бронежилет зламався): нічого не підняти",
@@ -533,13 +708,28 @@ impl GameClient {
             );
         }
 
-        // ---- the ground near by: what lies there and whether it fits
+        // ---- the ground near by: what lies there and whether it fits; drop onto it
         let (fx, fy, fw, fh) = (gx, y + ph - 130.0, grid_w, 110.0);
-        draw_rectangle_lines(fx, fy, fw, fh, 2.0, with_alpha(MUTED, 0.6));
+        let onto_ground = dragging.is_some() && inside(fx, fy, fw, fh);
+        if onto_ground {
+            soft_rect(fx, fy, fw, fh, Color::new(1.0, 0.8, 0.3, 0.12));
+        }
+        draw_rectangle_lines(
+            fx,
+            fy,
+            fw,
+            fh,
+            2.0,
+            if onto_ground {
+                ACCENT
+            } else {
+                with_alpha(MUTED, 0.6)
+            },
+        );
         ui.bold(
             t(
-                "Земля поруч — перетягни сюди, щоб викинути",
-                "The ground near by — drag here to drop",
+                "Земля поруч — перетягни сюди, щоб викинути (з Shift — половину)",
+                "The ground near by — drag here to drop (with Shift: half)",
             ),
             fx + 14.0,
             fy + 24.0,
@@ -564,13 +754,8 @@ impl GameClient {
         for (k, (kind, amount, _)) in near.iter().take(3).enumerate() {
             let tx = fx + 14.0 + k as f32 * (fw - 28.0) / 3.0;
             let label = match kind {
-                LootKind::Ammo(_)
-                | LootKind::Medkit
-                | LootKind::Bandages
-                | LootKind::Frag
-                | LootKind::Smoke => {
-                    format!("{} ×{amount}", kind.name())
-                }
+                LootKind::Armor(_) | LootKind::Helmet(_) | LootKind::Backpack(_) => kind.name(),
+                _ if *amount > 1 => format!("{} ×{amount}", kind.name()),
                 _ => kind.name(),
             };
             ui.bold(
@@ -596,11 +781,11 @@ impl GameClient {
                 (_, Some(b)) => {
                     let room = inv.room(&wt, thrown, b);
                     if room == 0 {
-                        (t("немає місця", "no room").to_string(), BAD)
+                        (t_("немає місця", "no room"), BAD)
                     } else if room < *amount {
                         (tr!("влізе лише {room}", "only {room} fit"), ACCENT)
                     } else {
-                        (t("влізе", "fits").to_string(), GOOD)
+                        (t_("влізе", "fits"), GOOD)
                     }
                 }
                 _ => (String::new(), MUTED),
@@ -611,84 +796,203 @@ impl GameClient {
             ui.text(t("нічого", "nothing"), fx + 14.0, fy + 62.0, 14, MUTED);
         }
 
-        // ---- the hint for the cell under the mouse, and the right button's menu
-        if is_mouse_button_pressed(MouseButton::Right) {
-            self.inv_menu = hover.map(|i| (i as u16, mx, my));
-        } else if is_mouse_button_pressed(MouseButton::Left) && self.inv_menu.is_some() {
-            self.inv_menu = None;
+        // ---- dragging: a ghost under the cursor; let go on a cell, on the ground
+        if let Some(d) = &mut self.inv_ui.drag {
+            if !d.moved && (vec2(mx, my) - vec2(d.from.0, d.from.1)).length() > 6.0 {
+                d.moved = true;
+            }
+            // (Shift held on the way counts: let go of both at once and it is still half)
+            if is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift) {
+                d.half = true;
+            }
         }
-        if let Some((i, ax, ay)) = self.inv_menu {
-            if let Some(&(b, n)) = stacks.get(i as usize) {
-                let items: Vec<(String, Color)> = {
-                    let mut v = Vec::new();
-                    if matches!(b, Bag::Medkit | Bag::Bandage | Bag::Drink) {
-                        v.push((t("Використати", "Use").to_string(), TEXT));
+        if let Some(d) = self.inv_ui.drag.filter(|d| d.moved) {
+            soft_rect(
+                mx - 30.0,
+                my - 30.0,
+                60.0,
+                60.0,
+                Color::new(0.12, 0.14, 0.22, 0.85),
+            );
+            draw_bag_icon(d.bag, mx, my - 4.0, 26.0);
+        }
+        if released {
+            if let Some(d) = self.inv_ui.drag.take().filter(|d| d.moved) {
+                if onto_ground {
+                    let half = d.half;
+                    acts.push(Act::Send(C2S::Item(
+                        toon_shared::protocol::ItemAction::Drop(
+                            crate::inv_ui::item_of(d.bag),
+                            crate::inv_ui::dropped(d.n, half),
+                        ),
+                    )));
+                } else if let Some(&(onto, _)) = (0..stacks.len())
+                    .find(|i| {
+                        let (cx, cy) = cell_at(*i);
+                        inside(cx, cy, CELL, CELL)
+                    })
+                    .and_then(|i| stacks.get(i))
+                {
+                    if crate::inv_ui::move_before(&mut self.inv_ui.order, d.bag, onto) {
+                        self.inv_ui.order_changed = true;
                     }
-                    v.push((t("Викинути 1", "Drop 1").to_string(), TEXT));
-                    if n > 1 {
-                        v.push((tr!("Викинути половину ({})", "Drop half ({})", n / 2), TEXT));
-                    }
-                    v.push((
-                        tr!("Викинути все ({})", "Drop all ({})", inv.count(b, thrown)),
-                        BAD,
-                    ));
-                    if n > 1 {
-                        v.push((t("Розділити…", "Split…").to_string(), TEXT));
-                    }
-                    v
-                };
-                let (mw, mh) = (230.0, 12.0 + items.len() as f32 * 32.0);
-                let (ax, ay) = (ax.min(w - mw - 4.0), ay.min(h - mh - 4.0));
-                round_rect(ax, ay, mw, mh, 8.0, Color::new(0.05, 0.06, 0.1, 0.97));
-                for (k, (label, c)) in items.iter().enumerate() {
-                    let iy = ay + 6.0 + k as f32 * 32.0;
-                    if mx >= ax && mx < ax + mw && my >= iy && my < iy + 32.0 {
-                        round_rect(
-                            ax + 4.0,
-                            iy,
-                            mw - 8.0,
-                            30.0,
-                            6.0,
-                            Color::new(0.25, 0.28, 0.4, 1.0),
-                        );
-                    }
-                    ui.text(label, ax + 14.0, iy + 21.0, 16, *c);
                 }
             }
-        } else if let Some(i) = hover {
-            let (b, n) = stacks[i];
-            let total = inv.count(b, thrown);
-            let mut lines = vec![tr!(
-                "{n} / {} у клітинці",
-                "{n} / {} in the cell",
-                b.stack(&wt)
-            )];
-            if total > n {
-                lines[0] += &tr!(" · усього {total}", " · {total} in all");
-            }
-            if let Bag::Ammo(t) = b {
-                lines.push(tr!("для {}", "for {}", t.guns().join(", ")));
-            }
-            lines.push(
-                t(
-                    "ПКМ — меню · тягни — перемістити",
-                    "RMB — menu · drag — move",
-                )
-                .to_string(),
-            );
-            let title = b.name();
-            let tw = lines
+        }
+
+        // ---- the right button's menu
+        if let Some(target) = menu_for.filter(|_| !modal) {
+            self.inv_ui.menu = Some(Menu {
+                target,
+                x: mx,
+                y: my,
+            });
+        } else if let Some(m) = self.inv_ui.menu {
+            let items = self.menu_items(m.target);
+            let mw = items
                 .iter()
-                .map(|l| ui.width(l, 13, false))
-                .fold(ui.width(&title, 16, true), f32::max)
+                .map(|i| ui.width(&i.0, 16, false))
+                .fold(200.0, f32::max)
                 + 28.0;
-            let th = 34.0 + lines.len() as f32 * 20.0;
-            let (tx, ty) = ((mx + 18.0).min(w - tw - 4.0), (my + 18.0).min(h - th - 4.0));
-            round_rect(tx, ty, tw, th, 8.0, Color::new(0.05, 0.06, 0.1, 0.97));
-            draw_rectangle_lines(tx, ty, tw, th, 2.0, ACCENT);
-            ui.bold(&title, tx + 14.0, ty + 24.0, 16, ACCENT);
-            for (k, l) in lines.iter().enumerate() {
-                ui.text(l, tx + 14.0, ty + 46.0 + k as f32 * 20.0, 13, MUTED);
+            let mh = 12.0 + items.len() as f32 * 32.0;
+            let (ax, ay) = (m.x.min(w - mw - 4.0), m.y.min(h - mh - 4.0));
+            round_rect(ax, ay, mw, mh, 8.0, Color::new(0.05, 0.06, 0.1, 0.97));
+            let mut chosen = None;
+            for (k, (label, c, act)) in items.iter().enumerate() {
+                let iy = ay + 6.0 + k as f32 * 32.0;
+                let hot = inside(ax, iy, mw, 32.0);
+                if hot {
+                    round_rect(
+                        ax + 4.0,
+                        iy,
+                        mw - 8.0,
+                        30.0,
+                        6.0,
+                        Color::new(0.25, 0.28, 0.4, 1.0),
+                    );
+                    if lmb {
+                        chosen = Some(act.clone());
+                    }
+                }
+                ui.text(label, ax + 14.0, iy + 21.0, 16, *c);
+            }
+            if let Some(a) = chosen {
+                acts.push(a);
+                self.inv_ui.menu = None;
+            } else if (lmb || rmb) && !inside(ax, ay, mw, mh) {
+                self.inv_ui.menu = None;
+            }
+        }
+
+        // ---- "Drop N…": how many
+        if let Some(mut p) = self.inv_ui.pick {
+            let (bw, bh) = (360.0, 190.0);
+            let (bx, byy) = ((w - bw) / 2.0, (h - bh) / 2.0);
+            round_rect(bx, byy, bw, bh, 12.0, Color::new(0.05, 0.06, 0.1, 0.98));
+            draw_rectangle_lines(bx, byy, bw, bh, 2.0, ACCENT);
+            ui.bold(
+                &tr!("Викинути: {}", "Drop: {}", p.bag.name()),
+                bx + 18.0,
+                byy + 32.0,
+                17,
+                ACCENT,
+            );
+            let num = format!("{} / {}", p.n, p.max);
+            let nw = ui.width(&num, 26, true);
+            ui.bold(&num, bx + (bw - nw) / 2.0, byy + 74.0, 26, TEXT);
+            let step = |d: i32, p: &mut Picker| {
+                p.n = (p.n as i32 + d).clamp(1, p.max as i32) as u16;
+            };
+            for (k, (label, d)) in [("−10", -10), ("−1", -1), ("+1", 1), ("+10", 10)]
+                .into_iter()
+                .enumerate()
+            {
+                let sx = bx
+                    + 18.0
+                    + if k < 2 {
+                        k as f32 * 56.0
+                    } else {
+                        bw - 36.0 - (4 - k) as f32 * 56.0
+                    };
+                if ui.button2(label, sx, byy + 90.0, 50.0, 32.0) {
+                    step(d, &mut p);
+                }
+            }
+            let wheel = mouse_wheel().1;
+            if wheel != 0.0 {
+                step(wheel.signum() as i32, &mut p);
+            }
+            self.inv_ui.pick = Some(p);
+            if ui.button2(
+                t("Скасувати", "Cancel"),
+                bx + 18.0,
+                byy + bh - 50.0,
+                150.0,
+                34.0,
+            ) {
+                self.inv_ui.pick = None;
+            }
+            if ui.button2(
+                t("Викинути", "Drop"),
+                bx + bw - 168.0,
+                byy + bh - 50.0,
+                150.0,
+                34.0,
+            ) {
+                acts.push(Act::Send(C2S::Item(
+                    toon_shared::protocol::ItemAction::Drop(crate::inv_ui::item_of(p.bag), p.n),
+                )));
+                self.inv_ui.pick = None;
+            }
+        }
+
+        // ---- the hint for the cell under the mouse
+        if self.inv_ui.menu.is_none() && self.inv_ui.pick.is_none() && dragging.is_none() {
+            if let Some(i) = hover {
+                let (b, n) = stacks[i];
+                let total = inv.count(b, thrown);
+                let mut lines = vec![tr!(
+                    "{n} / {} у клітинці",
+                    "{n} / {} in the cell",
+                    b.stack(&wt)
+                )];
+                if total > n {
+                    lines[0] += &tr!(" · усього {total}", " · {total} in all");
+                }
+                if let Bag::Ammo(t) = b {
+                    lines.push(tr!("для {}", "for {}", t.guns().join(", ")));
+                }
+                lines.push(t_(
+                    "ПКМ — меню · тягни — перемістити або на землю",
+                    "RMB — menu · drag — move it, or onto the ground",
+                ));
+                let title = b.name();
+                let tw = lines
+                    .iter()
+                    .map(|l| ui.width(l, 13, false))
+                    .fold(ui.width(&title, 16, true), f32::max)
+                    + 28.0;
+                let th = 34.0 + lines.len() as f32 * 20.0;
+                let (tx, ty) = ((mx + 18.0).min(w - tw - 4.0), (my + 18.0).min(h - th - 4.0));
+                round_rect(tx, ty, tw, th, 8.0, Color::new(0.05, 0.06, 0.1, 0.97));
+                draw_rectangle_lines(tx, ty, tw, th, 2.0, ACCENT);
+                ui.bold(&title, tx + 14.0, ty + 24.0, 16, ACCENT);
+                for (k, l) in lines.iter().enumerate() {
+                    ui.text(l, tx + 14.0, ty + 46.0 + k as f32 * 20.0, 13, MUTED);
+                }
+            }
+        }
+
+        for a in acts {
+            match a {
+                Act::Send(m) => self.net.send(m),
+                Act::Pick(b, max) => {
+                    self.inv_ui.pick = Some(Picker {
+                        bag: b,
+                        n: (max / 2).max(1),
+                        max,
+                    })
+                }
             }
         }
     }

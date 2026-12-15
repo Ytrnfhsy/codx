@@ -178,7 +178,15 @@ impl Game {
         if human {
             let name = l.kind.name();
             self.say(Dest::One(id), || S2C::Center {
-                text: if taken {
+                text: if taken && left > 0 && !gear {
+                    // (part of it: the rest stays on the ground)
+                    let got = l.amount - left;
+                    tr!(
+                        "{name}: узято {got} з {} — немає місця",
+                        "{name}: took {got} of {} — no room",
+                        l.amount
+                    )
+                } else if taken {
                     tr!("Підібрано: {name}", "Picked up: {name}")
                 } else if gear {
                     if matches!(l.kind, LootKind::Sight(_)) {
@@ -232,7 +240,8 @@ impl Game {
     /// The inventory screen: throwing things away and moving sights between the guns
     /// and the backpack.
     pub fn br_item(&mut self, id: u8, action: ItemAction) {
-        if self.mode != Mode::Br || !self.br.running {
+        // (the warm-up too: what can be picked up there can be thrown away)
+        if self.mode != Mode::Br {
             return;
         }
         let Some(p) = self.players[id as usize].as_mut() else {

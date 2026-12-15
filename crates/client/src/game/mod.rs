@@ -639,8 +639,8 @@ pub struct GameClient {
     pub chat_took_keys: bool,
     /// The report on being knocked out was put away to watch the round on.
     pub br_report_closed: bool,
-    /// The inventory's right-button menu: for which cell, and where.
-    pub inv_menu: Option<(u16, f32, f32)>,
+    /// The inventory screen: its menu, a cell dragged, "drop N…", the order of the cells.
+    pub inv_ui: crate::inv_ui::InvUi,
     /// The battle royale moments' replays, as their pieces come in.
     pub clips: crate::clips::ClipsIn,
     /// The player's own choice to leave bots out of the statistics (from the settings).
@@ -1004,7 +1004,10 @@ impl GameClient {
             hide_bot_stats: false,
             clips: Default::default(),
             br_report_closed: false,
-            inv_menu: None,
+            inv_ui: crate::inv_ui::InvUi {
+                order: _settings.bag_order.clone(),
+                ..Default::default()
+            },
             chat_took_keys: false,
             reel: 0,
             reel_texture: None,

@@ -138,9 +138,15 @@ Modes:
   medkits 2, bandages 5, energy drinks 3, each kind of grenade 3, a spare sight or attachment
   1. Guns in hand, what is on them and what you wear take no cells. A pick-up tops up a stack
   first, then takes free cells; rounds come as many as fit ("took 25 of 60"), the rest stays on
-  the ground, everything else only whole. The inventory (`I`) shows the grid with a number in
-  every cell, "Taken 7 / 10", and the ground near by with whether each thing fits; the HUD shows
-  "7/10" by the ammo. When a vest breaks and you carry more than the cells hold, nothing falls
+  the ground, everything else only whole ("Rounds: took 25 of 60 — no room"). The inventory
+  (`I`) shows the grid with a number in every cell, "Taken 7 / 10", and the ground near by with
+  whether each thing fits; the HUD shows "7/10" by the ammo. Drag a cell onto another to change
+  the order they are shown in (the game remembers it; "Tidy up" puts them back by type: rounds →
+  medicine → grenades → attachments); drag it onto "The ground near by" to drop the whole cell,
+  with `Shift` half of it. The right button on a cell: use (medkit, bandage, drink), put a sight
+  or an attachment onto gun 1 / 2, drop 1 / half / all, "Drop N…" (pick how many, the mouse
+  wheel too); on a gun: its sight or attachments off into the backpack, drop the gun; on the
+  vest, the helmet, the backpack: drop it. Things can be dropped during the warm-up too. When a vest breaks and you carry more than the cells hold, nothing falls
   out, but nothing more can be picked up until you drop some. The backpack does not come off
   while what you carry would not fit without it. Bots carry by the same rules and drop rounds
   for guns they do not have when they are short of cells. The numbers are in `tune br` (to
