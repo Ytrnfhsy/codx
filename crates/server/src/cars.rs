@@ -44,21 +44,27 @@ impl Game {
         self.cars.clear();
         for k in 0..self.map.car_spots.len() {
             let spot = self.map.car_spots[k];
-            let id = self.new_ent_id();
-            self.cars.push(Car {
-                id,
-                kind: spot.kind,
-                state: CarState {
-                    pos: spot.pos,
-                    yaw: spot.yaw,
-                    ..Default::default()
-                },
-                hp: spot.kind.health(),
-                seats: [None; SEATS],
-                input: CarInput::default(),
-                input_at: 0.0,
-            });
+            self.add_car(spot.kind, spot.pos, spot.yaw);
         }
+    }
+
+    /// A new, empty car standing at `pos` (an admin's `give car` too). Its id.
+    pub fn add_car(&mut self, kind: CarKind, pos: Vec3, yaw: f32) -> u16 {
+        let id = self.new_ent_id();
+        self.cars.push(Car {
+            id,
+            kind,
+            state: CarState {
+                pos,
+                yaw,
+                ..Default::default()
+            },
+            hp: kind.health(),
+            seats: [None; SEATS],
+            input: CarInput::default(),
+            input_at: 0.0,
+        });
+        id
     }
 
     /// The car and seat a player sits in.
