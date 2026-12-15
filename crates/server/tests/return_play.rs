@@ -408,6 +408,7 @@ impl Game {
             draw: 1.0,
             seen: self.tick as f64,
             at: self.clock(),
+            pull: next_pull(),
         });
         self.run(0.5, 0.0);
         true
@@ -839,4 +840,11 @@ fn fights_without_a_drop_in_a_battle_royale_round() {
 /// A port of its own for each test here.
 fn port(k: u16) -> u16 {
     28350 + k * 20 + (std::process::id() % 20) as u16
+}
+
+/// A new pull of the trigger for every shot (single shots take one each).
+fn next_pull() -> u16 {
+    use std::sync::atomic::{AtomicU16, Ordering};
+    static PULL: AtomicU16 = AtomicU16::new(0);
+    PULL.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
 }

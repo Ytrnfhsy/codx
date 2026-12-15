@@ -89,7 +89,13 @@ Modes:
   throttle and brake, `A`/`D`: steering, space: handbrake; the driver cannot shoot), up to
   three passengers can shoot. A jeep does up to ~85 km/h and does not go into deep water; a boat ~58 km/h, on water
   only. Vehicles run enemies over at speed, crash into walls and can be shot or blown up: then
-  they explode with whoever is inside.
+  they explode with whoever is inside. Only a blow head-on hurts: touching something at a slant
+  (a wall, a fence, a kerb at up to ~35°) the car slides along it, losing a little speed, and
+  only the part of its speed that went across what it touched counts. The body leans with the
+  ground under its four wheels (nose and side, smoothly), and so do those sitting in it and the
+  camera over its roof (the driver's view also tips with the slope). The island's bridges are
+  wooden, two lanes wide (9 m), with no railings; the canyon's highway bridge is stone (10 m):
+  a jeep turns round on them.
   **Supply drops**: three times a round (first ~100 s after take-off, then every 2 minutes) a
   crate comes down on a parachute inside the next circle: everyone is told, it shows on the map
   and the minimap, and once it lands red smoke rises over it until it is opened: **hold the use key
@@ -108,8 +114,8 @@ Modes:
   of "boost" that slowly heals ~1 HP/s up to 40 HP: the yellow bar over the panel), Molotov
   cocktails (they burst on the first thing they touch and burn for 8 s in a ~3.5 m circle) and
   flashbangs (after 1.5 s they blind whoever sees the flash, the more the closer and the more
-  straight they look; bots are blinded too). `X` picks what `G` throws (grenade / Molotov /
-  flashbang).
+  straight they look; bots are blinded too). Hold `G` to pick which one goes into your hand (a
+  ring of every grenade: see "Grenades in hand").
   **Red zone**: about every 1.5 minutes (while the circle is still big) an 80–110 m area inside
   it, but not where it is closing to, is marked in red on the map and the minimap, with a
   warning and a countdown. 8 s later shells fall on it for 20 s; roofs and walls protect (a
@@ -528,7 +534,28 @@ And a few **easter eggs** are hidden on the Island. We will not say where: go an
   Barrett and the Alligator, the rocket sticking out of the RPG, the bow with its string and
   arrow). All the models at once:
   `toon-warfare --model-gallery`.
-* **Smoke grenade** (`Q`, one per life; it is thrown when you let go of the key): after 1.6 s a
+* **Grenades in hand**. A tap of `G` takes your usual grenade into your hand (`G` again, or
+  `1`/`2`, goes back to the gun); hold `G` and a ring of every grenade you carry opens, with
+  their counts (those you have none of are grey): move the mouse to pick one, let go of `G` and
+  it is in your hand and becomes the usual one. With a grenade in hand `LMB` throws it like a
+  shot; held, `LMB` keeps it in your hand to aim: a frag's (3.5 s) or a flashbang's (1.5 s)
+  fuse burns (a ring round the crosshair and the seconds under it), let go and it is thrown, hold
+  it past its fuse and it goes off in your hand. A Molotov and a smoke have no fuse: they go off
+  where they land (the smoke 1.6 s after the throw). The server keeps the fuse on its own clock
+  from the moment the pin comes out: a throw's cook can be no longer than it saw (+0.15 s for the
+  network), and a grenade held past its fuse it sets off in the hand itself.
+* **Put the weapon away** (`Q`): empty hands, a sprint 10 % quicker (`tune
+  movement.holster_sprint`), but no shooting, aiming or reloading. Draw it with `Q` again (the
+  gun that was in hand) or `1`/`2` (that gun); it comes up in 0.4 s (`tune
+  movement.draw_time`). The server takes no shots while it is put away nor for 0.25 s after it
+  is drawn; its movement check allows the quicker sprint. The weapon panel shows a badge
+  "Weapon put away · Q".
+* **Fire mode** (`X`): assault rifles and SMGs switch between automatic and single shots (and a
+  burst, where the gun has one: `tune <gun>.burst 3`). The mode is kept for each gun for the
+  whole game, shows next to the gun's name ("AUTO [X]" / "SINGLE [X]"), and clicks as it
+  switches. The server counts the pulls of the trigger: single shots (and any semi-automatic
+  gun) are one per pull, a burst its shots.
+* **Smoke grenade** (one per life in the team modes; thrown from the hand like the rest): after 1.6 s a
   cartoon cloud ~10 m across blooms and stays for 18 s. Nothing can be seen through it: no
   players, no enemy names, and the bots cannot either (they do not see through smoke, and the
   bomb carrier in Sabotage throws smoke before a site by itself). On the minimap the cloud is a
@@ -566,7 +593,10 @@ And a few **easter eggs** are hidden on the Island. We will not say where: go an
 Every key can be rebound: **Settings → Keys** (in the main menu and in the pause menu). Each
 action has two keys (main and extra), mouse buttons work too; click a key and press the new one,
 `Esc` to cancel, `Backspace` to clear, "Reset all" for the factory keys. The hints in the game
-show your keys. Below are the factory ones.
+show your keys. Below are the factory ones. A new action (such as "Put the weapon away" and "Fire
+mode") gets its factory key for whoever saved their keys before only if that key is free;
+otherwise it stays unbound, and at the start of the first game the chat says which action still
+needs a key and whose key it is.
 
 In text fields (address, name, password, chat) `Ctrl+V` (or `Shift+Insert`) pastes from the
 clipboard, and a held `Backspace` keeps deleting.
@@ -580,15 +610,16 @@ clipboard, and a held `Backspace` keeps deleting.
 | Fire / aim down sights (ADS) | `LMB` / `RMB` |
 | Reload | `R` |
 | Primary / secondary weapon | `1` / `2` / mouse wheel (the wheel only when not aiming: through a variable scope it turns the magnification, through any other sight it does nothing) |
-| Grenade (hold to "cook") | `G` |
-| Smoke grenade (one per life) | hold and let go of `Q` |
+| Grenade in hand (hold: pick from a ring); with a grenade in hand `LMB` throws (hold: the fuse burns) | `G` |
+| Put the weapon away / draw it (sprint +10 %) | `Q` |
+| Fire mode (auto / single / burst) | `X` |
 | Knife (reaches about 2 m; an enemy a little further, up to ~2.7 m, gets a lunge) | `V` |
 | Use: plant / defuse the bomb | hold `F` |
 | Pick up a gun / loot | `F` |
 | Change seats in a car (the wheel / front / rear left / rear right) | `6` / `7` / `8` / `9` |
 | Medkit (battle royale) | `H` |
 | Inventory (battle royale) | `I` |
-| Bandage / energy drink / what to throw (battle royale) | `B` / `N` / `X` |
+| Bandage / energy drink (battle royale) | `B` / `N` |
 | Map (battle royale): LMB puts a marker, RMB removes it | `M` |
 | Ping what you look at; twice quickly: "enemy here" | middle mouse button |
 | Ready for the match / break (before the match starts) | `F1` |
@@ -662,9 +693,9 @@ a grid of 8 columns by kind. Each card shows the gun's silhouette, damage, rate 
 (from the server's settings). A click on a main gun makes it your primary, on a pistol or a
 launcher (RPG, crossbow, bow) your secondary. From the keyboard: a column's number (1–8), then
 the gun's number in it; Enter to fight. Main guns sit on a warm ground, the secondary ones on a blue one. Under the secondary ones are
-the **grenades**: the lethal one on `G` (two frags you can cook, or one molotov: fire where it
-lands) and the tactical one on `Q` (one smoke, or two flashbangs that blind whoever looks their
-way); `9` and `0` switch them from the keyboard. In the battle royale grenades come only from
+the **grenades**: the lethal one (two frags you can cook, or one molotov: fire where it
+lands) and the tactical one (one smoke, or two flashbangs that blind whoever looks their
+way), both on the `G` ring; `9` and `0` switch them from the keyboard. In the battle royale grenades come only from
 loot. The loadout is remembered for next time. There are no perks in the game: the gun and your
 hands decide everything.
 
@@ -1091,6 +1122,7 @@ Three ways, all with the same commands:
 | `bring <id\|name> [metres]` | put a player N m (3 by default) in front of you |
 | `bots passive on\|off` | bots walk about but never shoot or throw |
 | `zone next` | battle royale: the zone shrinks now, over 15 s (repeat it to get to the final quickly) |
+| `give car [jeep\|boat]` | battle royale: a jeep (or a boat, if there is water ahead) 6 m in front of the player, nose the same way: to try the lean on a hillside, a bridge, a crash |
 | `give loot <what> [how many]`, `give take …` | battle royale: put loot at your feet (`rifle`, `medkit`, `frag`, `backpack2`, `vest1`, `sight3`…) or pick it up at once by the usual rules |
 | `plant here` | the bomb is planted on the site nearest you (Sabotage), to try defusing |
 | `give gun <gun>` / `give sight <0..4>` | a gun in your hand / a sight on it (battle royale) |

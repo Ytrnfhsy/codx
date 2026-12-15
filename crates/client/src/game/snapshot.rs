@@ -294,15 +294,19 @@ impl GameClient {
                 pos,
                 yaw,
                 speed,
+                tilt,
                 hp,
                 seats,
             } = e
             {
                 seen_cars.push(*id);
+                let (pitch, roll) = toon_shared::cars::unpack_tilt(*tilt);
                 let target = toon_shared::cars::CarState {
                     pos: Vec3::from_array(*pos),
                     yaw: *yaw,
                     speed: *speed,
+                    pitch,
+                    roll,
                     ..Default::default()
                 };
                 let c = self.cars.entry(*id).or_insert(CarView {
@@ -465,15 +469,16 @@ impl GameClient {
             }
         }
         for a in out.iter_mut() {
-            if let Some((pos, yaw)) = self.seated_at(a.id) {
+            if let Some((pos, yaw, tilt)) = self.seated_at(a.id) {
                 a.pos = pos;
                 a.yaw = yaw;
+                a.tilt = tilt;
                 a.stance = Stance::Crouch;
                 a.walk = 0.0;
                 a.sprint = 0.0;
             }
         }
-        if let Some((pos, yaw)) = self.seat().and_then(|_| self.seated_at(self.my_id)) {
+        if let Some((pos, yaw, tilt)) = self.seat().and_then(|_| self.seated_at(self.my_id)) {
             out.push(Actor {
                 id: self.my_id,
                 pos,
@@ -490,6 +495,7 @@ impl GameClient {
                 reload: None,
                 protected: false,
                 chute: 0,
+                tilt,
             });
         }
         let _ = now;
@@ -521,6 +527,7 @@ impl GameClient {
                 reload: r.reload_since.map(|t| (now - t) as f32),
                 protected: r.protected,
                 chute: r.chute,
+                tilt: Quat::IDENTITY,
             })
             .collect()
     }
@@ -668,9 +675,12 @@ impl GameClient {
             if c.state.pos.distance(want) > 8.0 {
                 c.state.pos = want;
                 c.state.yaw = t.yaw;
+                (c.state.pitch, c.state.roll) = (t.pitch, t.roll);
             } else {
                 c.state.pos = c.state.pos.lerp(want, k);
                 c.state.yaw = wrap_angle(c.state.yaw + wrap_angle(t.yaw - c.state.yaw) * k);
+                c.state.pitch += (t.pitch - c.state.pitch) * k;
+                c.state.roll += (t.roll - c.state.roll) * k;
             }
             c.state.speed = t.speed;
         }

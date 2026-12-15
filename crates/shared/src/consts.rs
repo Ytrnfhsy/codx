@@ -21,7 +21,7 @@ pub const MASTER_PORT: u16 = 27900;
 /// Where game servers announce themselves and the game finds them (a URL, or "host:port"
 /// for plain HTTP).
 pub const MASTER_DEFAULT: &str = "https://master.pagani.com.ua";
-pub const PROTOCOL_VERSION: u16 = 63;
+pub const PROTOCOL_VERSION: u16 = 64;
 /// Version of the game build: the release tag (`TW_VERSION`, set by CI for `v*` tags,
 /// without the `v`); for builds made by hand the nearest `v*` git tag (see build.rs), or
 /// the crate version without git.
@@ -135,6 +135,8 @@ pub const SCORE_DEFUSE: i32 = 25;
 
 /// Smoke grenades: fuse, how long the cloud lasts, its full radius and how fast it swells.
 pub const SMOKE_FUSE: f32 = 1.6;
+/// A flashbang's fuse once its pin is out (s).
+pub const FLASH_FUSE: f32 = 1.5;
 pub const SMOKE_TIME: f32 = 18.0;
 pub const SMOKE_RADIUS: f32 = 5.0;
 pub const SMOKE_GROW: f32 = 2.5;

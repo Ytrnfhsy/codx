@@ -912,7 +912,11 @@ fn greybox(b: &mut MapBuilder, m: &Heightmap, p: &Place, rng: &mut Rng) {
 }
 
 /// A bridge deck from `a` to `b` (along z), `half` wide each side, its ends at the
-/// heights given: segments 10 m long, a railing either side, piers down to the ground.
+/// heights given: segments 10 m long, piers down to the ground; railings either side
+/// when `rails` (the footbridge), none on the highway's (cars graze nothing there).
+/// The highway bridge's stone.
+const STONE: [u8; 3] = [184, 150, 112];
+
 fn deck(
     b: &mut MapBuilder,
     m: &Heightmap,
@@ -920,6 +924,7 @@ fn deck(
     (za, ya): (f32, f32),
     (zb, yb): (f32, f32),
     half: f32,
+    rails: bool,
 ) {
     let n = ((zb - za).abs() / 10.0).ceil() as usize;
     for k in 0..n {
@@ -929,25 +934,13 @@ fn deck(
         );
         let y = ya + (yb - ya) * (k as f32 + 0.5) / n as f32;
         let (lo, hi) = (z0.min(z1), z0.max(z1));
-        b.block(x - half, y - 0.6, lo, x + half, y, hi, pal::CONCRETE);
-        b.block(
-            x - half,
-            y,
-            lo,
-            x - half + 0.3,
-            y + 1.1,
-            hi,
-            pal::CONCRETE_DARK,
-        );
-        b.block(
-            x + half - 0.3,
-            y,
-            lo,
-            x + half,
-            y + 1.1,
-            hi,
-            pal::CONCRETE_DARK,
-        );
+        // sandstone blocks, like the canyon's own rock
+        b.block(x - half, y - 0.6, lo, x + half, y, hi, STONE);
+        if rails {
+            for side in [x - half, x + half - 0.3] {
+                b.block(side, y, lo, side + 0.3, y + 1.1, hi, pal::CONCRETE_DARK);
+            }
+        }
         if k % 3 == 1 {
             let g = m.height(x, (lo + hi) / 2.0);
             if g < y - 3.0 {
@@ -1025,9 +1018,9 @@ pub fn canyon() -> Map {
     }
     // the highway's bridge and the footbridge
     let (n, s) = rims(&m, 0.0);
-    deck(&mut b, &m, 0.0, n, s, 5.0);
+    deck(&mut b, &m, 0.0, n, s, 5.0, false);
     let (n, s) = rims(&m, FOOTBRIDGE_X);
-    deck(&mut b, &m, FOOTBRIDGE_X, n, s, 1.2);
+    deck(&mut b, &m, FOOTBRIDGE_X, n, s, 1.2, true);
     // the dam across the spillway, from rim to rim
     let dam_top = m.height(700.0, DAM_Z) + 1.0;
     b.block(
@@ -1173,6 +1166,82 @@ mod tests {
 
     fn map() -> Map {
         crate::maps::build(MapId::Canyon)
+    }
+
+    /// A jeep drives over the highway's bridge, turns round in the middle of the deck (no
+    /// railings now: it must not go over the edge) and drives back off it.
+    #[test]
+    fn a_jeep_crosses_and_turns_round_on_the_highway_bridge() {
+        use crate::cars::{car_step, CarInput, CarKind, CarState};
+        use crate::physics::World;
+        let map = map();
+        let world = World::from_map(&map);
+        let m = map.terrain.as_ref().unwrap();
+        let ((za, _), (zb, _)) = rims(m, 0.0);
+        let (n, s0) = (za.min(zb), za.max(zb));
+        let dt = 1.0 / 30.0;
+        // north of it, heading south (+z: yaw pi)
+        let start = n - 15.0;
+        let mut s = CarState {
+            pos: vec3(0.0, m.height(0.0, start), start),
+            yaw: PI,
+            ..Default::default()
+        };
+        let go = CarInput {
+            throttle: 1.0,
+            ..Default::default()
+        };
+        let deck_y = |z: f32| {
+            m.height(0.0, n) + (m.height(0.0, s0) - m.height(0.0, n)) * ((z - n) / (s0 - n))
+        };
+        for _ in 0..(20.0 / dt) as usize {
+            car_step(&world, CarKind::Jeep, &mut s, go, dt);
+            if s.pos.z > n + 5.0 && s.pos.z < s0 - 5.0 {
+                assert!(
+                    s.pos.y > deck_y(s.pos.z) - 2.0,
+                    "off the deck at {:?}",
+                    s.pos
+                );
+            }
+            if s.pos.z > s0 + 8.0 {
+                break;
+            }
+        }
+        assert!(s.pos.z > s0 + 8.0, "did not get over: {:?}", s.pos);
+        // round in the middle
+        let mid = (n + s0) / 2.0;
+        let mut s = CarState {
+            pos: vec3(0.0, deck_y(mid) + 1.0, mid),
+            yaw: PI,
+            ..Default::default()
+        };
+        // (the deck: the highest floor over the middle)
+        let y0 = world.floor_below(vec3(0.0, 400.0, mid), 800.0).unwrap();
+        s.pos.y = y0;
+        let mut turned = 0.0f32;
+        for _ in 0..(12.0 / dt) as usize {
+            let yaw0 = s.yaw;
+            let inp = CarInput {
+                throttle: if s.speed < 3.5 { 0.6 } else { 0.0 },
+                steer: 1.0,
+                brake: false,
+            };
+            car_step(&world, CarKind::Jeep, &mut s, inp, dt);
+            turned += crate::wrap_angle(s.yaw - yaw0).abs();
+            assert!(s.pos.y > y0 - 1.5, "fell off turning at {:?}", s.pos);
+            assert!(s.pos.x.abs() < 5.0, "over the edge {:?}", s.pos);
+            if turned > PI {
+                break;
+            }
+        }
+        assert!(turned > PI, "could not turn round");
+        for _ in 0..(20.0 / dt) as usize {
+            car_step(&world, CarKind::Jeep, &mut s, go, dt);
+            if s.pos.z < n - 8.0 {
+                break;
+            }
+        }
+        assert!(s.pos.z < n - 8.0, "did not get back off: {:?}", s.pos);
     }
 
     /// The steepest rise along a way, between points `step` m apart on the ground (over

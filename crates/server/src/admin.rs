@@ -3,6 +3,7 @@
 use crate::game::Game;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use toon_shared::cars::CarKind;
 use toon_shared::map::MapId;
 use toon_shared::protocol::{Farewell, S2C};
 use toon_shared::tr;
@@ -88,6 +89,7 @@ pub const HELP: &str = "Команди:
   give sight <0..4> [here|<id|ім'я>] — приціл на зброю в руках (королівська битва)
   give loot <що> [скільки] [here|<id|ім'я>] — покласти лут під ноги (rifle, medkit, frag, backpack2, vest1, sight3…)
   give take <що> [скільки] [here|<id|ім'я>] — те саме й одразу підібрати за звичайними правилами
+  give car [jeep|boat] [here|<id|ім'я>] — джип (або човен на воді) за 6 м перед гравцем, носом туди ж (королівська битва)
   land [here|<id|ім'я>]      — на землю під собою (королівська битва: одразу з літака)
   goto <x> <z>               — на землю в точці карти (перевірити щось там)
   (кілька команд через ;)
@@ -555,6 +557,35 @@ fn testing(g: &mut Game, caller: Option<u8>, line: &str) -> Option<String> {
                 ));
             }
             format!("{} ×{amount} на землі", kind.name())
+        }
+        "give" if rest.first().is_some_and(|w| w.eq_ignore_ascii_case("car")) => {
+            if g.mode != Mode::Br {
+                return Some("Машини є лише в королівській битві".into());
+            }
+            let (kind, whom) = match rest.get(1).map(|w| w.to_lowercase()) {
+                Some(w) if w == "boat" => (CarKind::Boat, rest.get(2)),
+                Some(w) if w == "jeep" => (CarKind::Jeep, rest.get(2)),
+                _ => (CarKind::Jeep, rest.get(1)),
+            };
+            let id = match who(g, whom) {
+                Ok(id) => id,
+                Err(e) => return Some(e),
+            };
+            let (Some(at), Some(yaw)) = (ahead(g, id, 6.0), g.p(id).map(|p| p.yaw)) else {
+                return Some("Гравця не знайдено".into());
+            };
+            let y = match kind {
+                CarKind::Boat => match g.world.terrain.as_ref() {
+                    Some(t) if t.height(at.x, at.z) < t.water - 0.5 => t.water - 0.15,
+                    _ => return Some("Човну треба воду перед гравцем".into()),
+                },
+                CarKind::Jeep => g
+                    .world
+                    .floor_below(at + glam::vec3(0.0, 3.0, 0.0), 30.0)
+                    .unwrap_or(at.y),
+            };
+            g.add_car(kind, glam::vec3(at.x, y, at.z), yaw);
+            format!("{} перед тобою", kind.name())
         }
         "give" if rest.first().is_some_and(|w| w.eq_ignore_ascii_case("bomb")) => {
             let id = match who(g, rest.get(1)) {

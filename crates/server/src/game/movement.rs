@@ -22,6 +22,7 @@ impl Game {
         let world = &self.world;
         let now = self.time;
         let sprint = self.tuning.max_sprint_speed();
+        let holster_sprint = self.tuning.movement.holster_sprint.max(1.0);
         let Some(p) = self.players[id as usize].as_mut() else {
             return;
         };
@@ -55,6 +56,17 @@ impl Game {
             p.fall_top = None;
         }
         p.flags = inp.flags & (flags::SPRINT | flags::ADS | flags::ON_GROUND | flags::USE);
+        // the weapon put away: no aiming, a quicker sprint; drawn again, a moment before
+        // it shoots
+        let holstered = inp.flags & flags::HOLSTERED != 0;
+        if p.holstered && !holstered {
+            p.drawn_at = now;
+        }
+        p.holstered = holstered;
+        p.sprint_bonus = if holstered { holster_sprint } else { 1.0 };
+        if holstered {
+            p.flags &= !flags::ADS;
+        }
         if p.flags & flags::SPRINT != 0 {
             p.last_sprint = self.time;
         }

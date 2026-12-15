@@ -121,8 +121,54 @@ pub struct CarView {
 
 impl CarView {
     pub fn seat_pos(&self, k: usize) -> Vec3 {
-        self.state.to_world(self.kind.seat(k))
+        self.state.to_body(self.kind.seat(k))
     }
+}
+
+/// A word about actions new since the player's keys were saved: those on a free key, the
+/// new grenade key's ways, and each one whose key another action had (left unbound).
+pub fn news_lines(news: &binds::News) -> Vec<String> {
+    use toon_shared::lang::t;
+    if news.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = Vec::new();
+    let on: Vec<String> = news
+        .iter()
+        .filter(|(_, taken)| taken.is_none())
+        .map(|(a, _)| format!("{} — {}", binds::key(*a), a.name()))
+        .collect();
+    if !on.is_empty() {
+        lines.push(format!(
+            "{}: {}",
+            t("Нове керування", "New controls"),
+            on.join(", ")
+        ));
+    }
+    lines.push(tr!(
+        "Граната: {} — у руку (утримати — вибір), ЛКМ — кинути (тримати — затримати)",
+        "Grenade: {} to hand (hold: pick), LMB to throw (hold: cook)",
+        binds::key(Action::Grenade)
+    ));
+    for (a, taken) in news {
+        if let Some(o) = taken {
+            lines.push(tr!(
+                "«{}» без клавіші: її клавішу має «{}» — признач у Налаштування → Клавіші",
+                "«{}» has no key: «{}» has its key — bind it in Settings → Controls",
+                a.name(),
+                o.name()
+            ));
+        }
+    }
+    lines
+}
+
+/// How steeply a leaning car's floor rises along a heading (radians): what the driver's
+/// view tips by looking that way.
+pub fn car_view_slope(s: &toon_shared::cars::CarState, yaw: f32) -> f32 {
+    let up = s.rot() * Vec3::Y;
+    let h = look_dir(yaw, 0.0);
+    (-up.dot(h)).atan2(up.y)
 }
 
 /// The footstep of somebody standing at `pos`: soft on the bare ground of a big map
@@ -451,8 +497,14 @@ pub struct GameClient {
     next_drive: f64,
     /// When the crates' signal smoke puffs next.
     next_flare: f64,
-    /// What G throws in the battle royale: 0 a grenade, else `inventory::THROW_*`.
-    pub throw_kind: u8,
+    /// What a tap of the grenade key takes into the hand (the last one picked on its ring).
+    pub nade_usual: toon_shared::weapons::Nade,
+    /// A grenade in the hand instead of the gun (the trigger throws it).
+    pub nade_hand: Option<toon_shared::weapons::Nade>,
+    /// The grenade key: tapped or held (`nade_keys`).
+    pub gkey: crate::nade_keys::GKey,
+    /// How far the mouse moved since the grenade ring opened (its pick).
+    pub ring_v: Vec2,
     /// Blinded by a flashbang: until when, and how hard.
     pub flashed: (f64, f32),
     /// When the fires' flames flicker next.
@@ -512,6 +564,12 @@ pub struct GameClient {
     pub tuning: Tuning,
     /// Consecutive shots in the current burst (recoil build-up).
     shot_streak: u32,
+    /// The fire mode chosen for each gun (kept for the whole game).
+    pub fire_modes: HashMap<WeaponId, toon_shared::weapons::FireMode>,
+    /// Pulls of the trigger so far (each shot says which one fired it).
+    pull: u16,
+    /// Shots of the burst still to come from this pull.
+    burst_left: u8,
     /// Camera climb from recoil that recovers after the burst.
     recoil_accum: f32,
     /// When we last stopped sprinting (weapon raise delay).
@@ -532,10 +590,13 @@ pub struct GameClient {
     /// 0..1 how far the first-person gun is into its sprint pose (smoothed).
     pub sprint_pose: f32,
     pub sprinting: bool,
+    /// The weapon put away (`Action::Holster`): no shooting or aiming, a quicker sprint.
+    pub holstered: bool,
     pub grenades: u8,
     pub smokes: u8,
     /// The loadout of this life (which grenades the counts above are).
     pub kit: Loadout,
+    /// The pin out of the grenade in hand: since when (the trigger held).
     pub cooking: Option<f64>,
     pub melee_until: f64,
     pub melee_ready: f64,
@@ -564,8 +625,6 @@ pub struct GameClient {
     /// How much the scope sways (1 = freely; eases down to almost nothing while the
     /// breath is held, and back up after).
     pub steady: f32,
-    /// Q is held with a smoke grenade ready: it is thrown when Q comes up.
-    pub smoke_held: bool,
     /// The Controls page (opened from the pause menu's settings).
     pub binds_editor: binds::Editor,
     pub using: bool,
@@ -868,7 +927,10 @@ impl GameClient {
             cars: HashMap::new(),
             next_drive: 0.0,
             next_flare: 0.0,
-            throw_kind: 0,
+            nade_usual: toon_shared::weapons::Nade::Frag,
+            nade_hand: None,
+            gkey: Default::default(),
+            ring_v: Vec2::ZERO,
             flashed: (0.0, 0.0),
             next_flame: 0.0,
             spectate: None,
@@ -912,6 +974,9 @@ impl GameClient {
             spread_bonus: 0.0,
             tuning: Tuning::default(),
             shot_streak: 0,
+            fire_modes: HashMap::new(),
+            pull: 0,
+            burst_left: 0,
             recoil_accum: 0.0,
             sprint_end: -10.0,
             switch_dur: 0.5,
@@ -923,6 +988,7 @@ impl GameClient {
             winded: false,
             sprint_pose: 0.0,
             sprinting: false,
+            holstered: false,
             grenades: 0,
             smokes: 0,
             kit: DEFAULT_CLASSES[0].1,
@@ -944,7 +1010,6 @@ impl GameClient {
             step_acc: 0.0,
             breath: 4.0,
             steady: 1.0,
-            smoke_held: false,
             binds_editor: Default::default(),
             using: false,
             last_throw: -10.0,
@@ -1038,6 +1103,11 @@ impl GameClient {
         if !w.motd.is_empty() {
             g.push_chat(format!("[{}] {}", g.server_name, w.motd), crate::ui::ACCENT);
         }
+        // keys saved before new actions came: what they are on now, or that their key was
+        // taken (they wait to be bound)
+        for line in news_lines(&binds::take_news()) {
+            g.push_chat(line, crate::ui::ACCENT);
+        }
         {
             use binds::key as k;
             let mv = format!(
@@ -1061,9 +1131,9 @@ impl GameClient {
                 ),
                 crate::ui::MUTED,
             );
-            let (gr, sm, kn, us, ks) = (
+            let (gr, ho, kn, us, ks) = (
                 k(Action::Grenade),
-                k(Action::Smoke),
+                k(Action::Holster),
                 k(Action::Knife),
                 k(Action::Use),
                 k(Action::Killstreak),
@@ -1076,8 +1146,8 @@ impl GameClient {
             );
             g.push_chat(
                 tr!(
-                    "{gr} — граната, {sm} — дим, {kn} — ніж, {us} — дія, {ks} — кілстрік, {ca}/{ct} — чат, {sc} — рахунок, {cl} — спорядження",
-                    "{gr} — grenade, {sm} — smoke, {kn} — knife, {us} — use, {ks} — killstreak, {ca}/{ct} — chat, {sc} — score, {cl} — loadout"
+                    "{gr} — граната (утримай — вибір), {ho} — сховати зброю, {kn} — ніж, {us} — дія, {ks} — кілстрік, {ca}/{ct} — чат, {sc} — рахунок, {cl} — спорядження",
+                    "{gr} — grenade (hold: pick), {ho} — put the weapon away, {kn} — knife, {us} — use, {ks} — killstreak, {ca}/{ct} — chat, {sc} — score, {cl} — loadout"
                 ),
                 crate::ui::MUTED,
             );
@@ -1241,12 +1311,14 @@ impl GameClient {
     }
 
     /// Where somebody sits in a car (in the car as we draw it).
-    fn seated_at(&self, id: u8) -> Option<(Vec3, f32)> {
+    /// Where somebody sits in a car (in the car as we draw it), which way it heads and how
+    /// it leans.
+    fn seated_at(&self, id: u8) -> Option<(Vec3, f32, Quat)> {
         self.cars.values().find_map(|c| {
             c.seats
                 .iter()
                 .position(|s| *s == id)
-                .map(|k| (c.seat_pos(k), c.state.yaw))
+                .map(|k| (c.seat_pos(k), c.state.yaw, c.state.tilt()))
         })
     }
 
@@ -1334,14 +1406,20 @@ impl GameClient {
             ((self.now * 53.0).sin() as f32) * self.shake * 0.02,
             ((self.now * 61.0).cos() as f32) * self.shake * 0.02,
         );
-        // in a car: from behind and above it
-        if let Some((c, _)) = self.seat() {
+        // in a car: from behind and above it, over its roof as it leans; the driver's view
+        // also tips with the slope it looks along (a passenger's stays where they aim)
+        if let Some((c, k)) = self.seat() {
             let dir = look_dir(self.yaw, self.pitch.min(0.6));
-            let mut cam = c.state.pos + vec3(0.0, 2.4, 0.0) - dir * 7.5;
+            let mut cam = c.state.to_body(vec3(0.0, 2.4, 0.0)) - dir * 7.5;
             if let Some(g) = self.world.ground(cam.x, cam.z) {
                 cam.y = cam.y.max(g + 0.8);
             }
-            return (cam, self.yaw, self.pitch);
+            let pitch = if k == 0 {
+                self.pitch + car_view_slope(&c.state, self.yaw)
+            } else {
+                self.pitch
+            };
+            return (cam, self.yaw, pitch);
         }
         if self.alive {
             let s = self.sway_offset();
@@ -1502,5 +1580,45 @@ mod tests {
         }
         assert!(!s.first(4999));
         assert!(s.first(5), "long forgotten");
+    }
+
+    /// Up a slope the driver's view tips up looking ahead, down looking back, and stays
+    /// level looking across it.
+    #[test]
+    fn the_drivers_view_tips_with_the_slope() {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        let s = toon_shared::cars::CarState {
+            yaw: 0.4,
+            pitch: 0.2,
+            ..Default::default()
+        };
+        let v = |yaw: f32| super::car_view_slope(&s, yaw);
+        assert!((v(0.4) - 0.2).abs() < 1e-4, "ahead {}", v(0.4));
+        assert!((v(0.4 + PI) + 0.2).abs() < 1e-4, "back {}", v(0.4 + PI));
+        assert!(
+            v(0.4 + FRAC_PI_2).abs() < 1e-4,
+            "across {}",
+            v(0.4 + FRAC_PI_2)
+        );
+        let level = toon_shared::cars::CarState::default();
+        assert_eq!(super::car_view_slope(&level, 1.0), 0.0);
+    }
+
+    /// The word to a player whose saved keys predate the holster and the fire mode: the
+    /// new keys, the grenade key's ways, and one with its key taken.
+    #[test]
+    fn players_with_old_keys_hear_of_the_new_ones() {
+        use crate::binds::Action;
+        assert!(super::news_lines(&Vec::new()).is_empty());
+        toon_shared::lang::set(toon_shared::lang::Lang::Uk);
+        let lines = super::news_lines(&vec![
+            (Action::Holster, None),
+            (Action::FireMode, Some(Action::Reload)),
+        ]);
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(lines[0].contains("Сховати"), "{}", lines[0]);
+        assert!(!lines[0].contains("Режим вогню"), "{}", lines[0]);
+        assert!(lines[1].starts_with("Граната"), "{}", lines[1]);
+        assert!(lines[2].contains("Режим вогню") && lines[2].contains("Перезарядка"));
     }
 }

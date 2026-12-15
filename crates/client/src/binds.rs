@@ -26,7 +26,6 @@ pub enum Action {
     Primary,
     Secondary,
     Grenade,
-    Smoke,
     Knife,
     Use,
     Killstreak,
@@ -41,7 +40,6 @@ pub enum Action {
     Ready,
     Bandage,
     Drink,
-    NextThrow,
     /// Point out what the crosshair rests on to our side.
     Ping,
     /// In a car: to its seat 1 (the wheel) .. 4, if free.
@@ -54,6 +52,10 @@ pub enum Action {
     ResultsHide,
     ResultsLobby,
     ResultsAgain,
+    /// Put the weapon away (a quicker sprint) or draw it again.
+    Holster,
+    /// A rifle's or an SMG's fire mode: automatic, single shots (a burst, if it has one).
+    FireMode,
 }
 
 impl Action {
@@ -75,7 +77,6 @@ impl Action {
         Action::Primary,
         Action::Secondary,
         Action::Grenade,
-        Action::Smoke,
         Action::Knife,
         Action::Use,
         Action::Killstreak,
@@ -89,7 +90,6 @@ impl Action {
         Action::Ready,
         Action::Bandage,
         Action::Drink,
-        Action::NextThrow,
         Action::Ping,
         Action::Seat1,
         Action::Seat2,
@@ -98,6 +98,8 @@ impl Action {
         Action::ResultsHide,
         Action::ResultsLobby,
         Action::ResultsAgain,
+        Action::Holster,
+        Action::FireMode,
     ];
 
     pub fn name(self) -> &'static str {
@@ -115,8 +117,10 @@ impl Action {
             Action::Reload => t("Перезарядка", "Reload"),
             Action::Primary => t("Основна зброя", "Primary"),
             Action::Secondary => t("Додаткова зброя", "Secondary"),
-            Action::Grenade => t("Бойова граната", "Lethal grenade"),
-            Action::Smoke => t("Тактична граната", "Tactical grenade"),
+            Action::Grenade => t(
+                "Граната: натиснути — в руку, утримати — вибір",
+                "Grenade: tap to hand, hold to pick",
+            ),
             Action::Knife => t("Ніж", "Knife"),
             Action::Use => t("Дія (бомба, зброя, лут)", "Use (bomb, gun, loot)"),
             Action::Killstreak => t("Кілстрік", "Killstreak"),
@@ -130,10 +134,6 @@ impl Action {
             Action::Ready => t("Готовий до матчу", "Ready for the match"),
             Action::Bandage => t("Бинт", "Bandage"),
             Action::Drink => t("Енергетик", "Energy drink"),
-            Action::NextThrow => t(
-                "Що кидати (граната / молотов / світлошумова)",
-                "What to throw (grenade / molotov / flashbang)",
-            ),
             Action::Ping => t(
                 "Позначка (двічі — «тут ворог»)",
                 "Ping (twice: «enemy here»)",
@@ -154,6 +154,11 @@ impl Action {
             ),
             Action::ResultsLobby => t("Підсумок: у лобі", "Results: to the lobby"),
             Action::ResultsAgain => t("Підсумок: грати знову", "Results: play again"),
+            Action::Holster => t("Сховати / дістати зброю", "Put away / draw the weapon"),
+            Action::FireMode => t(
+                "Режим вогню (авто / один / черга)",
+                "Fire mode (auto / single / burst)",
+            ),
         }
     }
 
@@ -176,7 +181,6 @@ impl Action {
             Action::Primary => [k(K::Key1), Bind::None],
             Action::Secondary => [k(K::Key2), Bind::None],
             Action::Grenade => [k(K::G), Bind::None],
-            Action::Smoke => [k(K::Q), Bind::None],
             Action::Knife => [k(K::V), Bind::None],
             Action::Use => [k(K::F), Bind::None],
             Action::Killstreak => [k(K::Key5), k(K::Key4)],
@@ -190,7 +194,6 @@ impl Action {
             Action::Ready => [k(K::F1), Bind::None],
             Action::Bandage => [k(K::B), Bind::None],
             Action::Drink => [k(K::N), Bind::None],
-            Action::NextThrow => [k(K::X), Bind::None],
             Action::Ping => [Bind::Mouse(2), Bind::None],
             // (1 and 2 pick the gun, which passengers shoot; 4 and 5 the killstreak)
             Action::Seat1 => [k(K::Key6), Bind::None],
@@ -201,6 +204,8 @@ impl Action {
             Action::ResultsHide => [k(K::K), Bind::None],
             Action::ResultsLobby => [k(K::L), Bind::None],
             Action::ResultsAgain => [k(K::P), Bind::None],
+            Action::Holster => [k(K::Q), Bind::None],
+            Action::FireMode => [k(K::X), Bind::None],
         }
     }
 }
@@ -421,18 +426,76 @@ impl<'de> Deserialize<'de> for Binds {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         // unknown action names are skipped, missing ones keep their factory keys
         let raw: BTreeMap<String, [String; 2]> = BTreeMap::deserialize(d)?;
-        let mut b = Binds::default();
-        for (name, slots) in raw {
-            if let Ok(a) = serde_json::from_value::<Action>(serde_json::Value::String(name)) {
-                b.map
-                    .insert(a, [Bind::load(&slots[0]), Bind::load(&slots[1])]);
+        let b = Binds::from_saved(&raw);
+        if !b.1.is_empty() {
+            if let Ok(mut n) = NEWS.lock() {
+                *n = b.1;
             }
         }
-        Ok(b)
+        Ok(b.0)
     }
 }
 
+/// Actions new since the saved bindings were written, as they were loaded: each with the
+/// action that already had its factory key (it is then left unbound), if any.
+pub type News = Vec<(Action, Option<Action>)>;
+
+/// What the last load of saved bindings found new (`take_news`).
+static NEWS: Mutex<News> = Mutex::new(Vec::new());
+
+/// Once: the new actions the saved bindings did not know, for a word to the player.
+pub fn take_news() -> News {
+    NEWS.lock()
+        .map(|mut n| std::mem::take(&mut *n))
+        .unwrap_or_default()
+}
+
+/// Whether loading found new actions (the settings are then written back at once, so the
+/// word comes only once).
+pub fn has_news() -> bool {
+    NEWS.lock().is_ok_and(|n| !n.is_empty())
+}
+
 impl Binds {
+    /// Bindings as saved (action name → two slots). An action the saved ones do not name
+    /// gets its factory keys, unless another action took one of them already: that slot
+    /// stays empty, and the action is told in the news (with who has its key).
+    pub fn from_saved(raw: &BTreeMap<String, [String; 2]>) -> (Binds, News) {
+        let mut b = Binds::default();
+        let mut named = Vec::new();
+        for (name, slots) in raw {
+            if let Ok(a) = serde_json::from_value::<Action>(serde_json::Value::String(name.clone()))
+            {
+                b.map
+                    .insert(a, [Bind::load(&slots[0]), Bind::load(&slots[1])]);
+                named.push(a);
+            }
+        }
+        let mut news = News::new();
+        if named.is_empty() {
+            return (b, news);
+        }
+        for a in Action::ALL {
+            if named.contains(&a) {
+                continue;
+            }
+            let mut taken_by = None;
+            let mut slots = a.defaults();
+            for s in slots.iter_mut() {
+                if *s == Bind::None {
+                    continue;
+                }
+                if let Some(other) = named.iter().find(|o| b.map[o].contains(s)) {
+                    taken_by = Some(*other);
+                    *s = Bind::None;
+                }
+            }
+            b.map.insert(a, slots);
+            news.push((a, taken_by));
+        }
+        (b, news)
+    }
+
     pub fn get(&self, a: Action) -> [Bind; 2] {
         self.map.get(&a).copied().unwrap_or_else(|| a.defaults())
     }
@@ -638,6 +701,55 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Bindings saved before the holster and the fire mode: their keys are free (the old
+    /// smoke on Q and the next throw on X are gone), so they get Q and X, and the player
+    /// is told; one who had put the reload on X keeps it there, the fire mode stays
+    /// unbound and the word says who has its key.
+    #[test]
+    fn new_actions_take_free_keys_and_leave_taken_ones_to_the_player() {
+        let old = |reload: &str| -> BTreeMap<String, [String; 2]> {
+            let mut m = BTreeMap::new();
+            for a in Action::ALL {
+                if matches!(a, Action::Holster | Action::FireMode) {
+                    continue;
+                }
+                let d = a.defaults();
+                m.insert(
+                    serde_json::to_value(a)
+                        .unwrap()
+                        .as_str()
+                        .unwrap()
+                        .to_string(),
+                    [d[0].save(), d[1].save()],
+                );
+            }
+            m.insert("Smoke".into(), ["Q".into(), "".into()]);
+            m.insert("NextThrow".into(), ["X".into(), "".into()]);
+            m.insert("Reload".into(), [reload.into(), "".into()]);
+            m
+        };
+        let (b, news) = Binds::from_saved(&old("R"));
+        assert_eq!(b.get(Action::Holster)[0], Bind::Key(KeyCode::Q));
+        assert_eq!(b.get(Action::FireMode)[0], Bind::Key(KeyCode::X));
+        assert_eq!(
+            news,
+            vec![(Action::Holster, None), (Action::FireMode, None)]
+        );
+        let (b, news) = Binds::from_saved(&old("X"));
+        assert_eq!(b.get(Action::Reload)[0], Bind::Key(KeyCode::X));
+        assert_eq!(b.get(Action::FireMode), [Bind::None, Bind::None]);
+        assert_eq!(
+            news,
+            vec![
+                (Action::Holster, None),
+                (Action::FireMode, Some(Action::Reload))
+            ]
+        );
+        // nothing saved yet: the factory keys, nothing to tell
+        let (_, news) = Binds::from_saved(&BTreeMap::new());
+        assert!(news.is_empty());
+    }
 
     #[test]
     fn saves_and_loads_and_moves_a_key() {

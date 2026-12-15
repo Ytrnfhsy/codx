@@ -166,6 +166,7 @@ fn duel(net: Net, interp: f64, back: f64, seed: u64, cap: f32) -> Duel {
                         // (in ticks, as the game numbers its snapshots)
                         seen: (rt - tick_zero) / TICK_DT as f64,
                         at: clock(c),
+                        pull: next_pull(),
                     });
                     fired += 1;
                     next_shot = c + 0.6;
@@ -564,6 +565,7 @@ fn backtrack_hits(shift: f64, lag: f32) -> bool {
                     draw: 1.0,
                     seen: (at - tick_zero) / TICK_DT as f64,
                     at: f64::NAN,
+                    pull: next_pull(),
                 },
             );
             for _ in 0..5 {
@@ -645,4 +647,11 @@ fn a_shot_is_late_only_when_a_datagram_was_lost_then() {
     // but not one said to be from long before that loss, nor later than the cap
     assert_eq!(g.shot_late(a, clock(lost - 0.5)), 0.0);
     assert!(g.shot_late(a, clock(lost)) <= toon_server::combat::LATE_MAX);
+}
+
+/// A new pull of the trigger for every shot (single shots take one each).
+fn next_pull() -> u16 {
+    use std::sync::atomic::{AtomicU16, Ordering};
+    static PULL: AtomicU16 = AtomicU16::new(0);
+    PULL.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
 }

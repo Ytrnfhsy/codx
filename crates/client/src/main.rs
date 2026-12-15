@@ -21,6 +21,7 @@ mod lobby;
 mod menu;
 mod mesh;
 mod models;
+mod nade_keys;
 mod netclient;
 mod party;
 mod pilot;
@@ -493,6 +494,11 @@ async fn load(args: Args) -> App {
     let mats = mesh::Materials::new();
     let mut settings = Settings::load();
     binds::use_binds(&settings.binds);
+    // new actions found in old saved bindings: written back now (the word about them is
+    // said once, in the first game)
+    if binds::has_news() {
+        settings.save();
+    }
     match args.lang.as_deref() {
         Some("en") => settings.lang = toon_shared::lang::Lang::En,
         Some("uk") => settings.lang = toon_shared::lang::Lang::Uk,

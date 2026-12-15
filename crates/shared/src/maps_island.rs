@@ -1069,22 +1069,43 @@ fn odd_finds(b: &mut MapBuilder, m: &Heightmap) -> Vec<(Vec2, f32)> {
     taken
 }
 
+/// Half a bridge's width: two lanes for a jeep and room to turn one round.
+pub const BRIDGE_HALF_WIDTH: f32 = 4.5;
+
 fn bridge(b: &mut MapBuilder, br: &Bridge) {
+    let w = BRIDGE_HALF_WIDTH;
     let (hx, hz) = if br.along_x {
-        (br.half, 2.6)
+        (br.half, w)
     } else {
-        (2.6, br.half)
+        (w, br.half)
     };
     let (x0, x1, z0, z1) = (br.c.x - hx, br.c.x + hx, br.c.y - hz, br.c.y + hz);
     let wood = [150, 104, 64];
+    // a plank deck, no railings and no kerb (cars graze nothing, go off at the edge)
     b.block(x0, DECK - 0.3, z0, x1, DECK, z1, wood);
-    // railings: planks bullets go through
-    if br.along_x {
-        b.wood(x0, DECK, z0, x1, DECK + 1.0, z0 + 0.2, shade(wood, 0.85));
-        b.wood(x0, DECK, z1 - 0.2, x1, DECK + 1.0, z1, shade(wood, 0.85));
-    } else {
-        b.wood(x0, DECK, z0, x0 + 0.2, DECK + 1.0, z1, shade(wood, 0.85));
-        b.wood(x1 - 0.2, DECK, z0, x1, DECK + 1.0, z1, shade(wood, 0.85));
+    // planks across it, a shade darker, every metre
+    let n = (2.0 * br.half) as usize;
+    for k in (0..n).step_by(2) {
+        let t = -br.half + k as f32 + 0.5;
+        if br.along_x {
+            b.decal(
+                br.c.x + t - 0.15,
+                z0,
+                br.c.x + t + 0.15,
+                z1,
+                DECK,
+                shade(wood, 0.85),
+            );
+        } else {
+            b.decal(
+                x0,
+                br.c.y + t - 0.15,
+                x1,
+                br.c.y + t + 0.15,
+                DECK,
+                shade(wood, 0.85),
+            );
+        }
     }
     // piers in the water, up to the deck's underside (the roadway stays clear)
     for k in [-0.5f32, 0.0, 0.5] {
@@ -1440,6 +1461,100 @@ mod tests {
             }
         }
         assert!(buried.len() < 3, "loot inside walls: {buried:?}");
+    }
+
+    /// A jeep drives over every bridge, turns round in the middle of the deck without
+    /// going over its edge, and drives back off it.
+    #[test]
+    fn a_jeep_crosses_and_turns_round_on_the_bridges() {
+        use crate::cars::{car_step, CarInput, CarKind, CarState};
+        use crate::physics::World;
+        use glam::Vec3;
+        let map = island();
+        let world = World::from_map(&map);
+        let dt = 1.0 / 30.0;
+        for br in bridges() {
+            let (axis, yaw) = if br.along_x {
+                (vec3(1.0, 0.0, 0.0), -std::f32::consts::FRAC_PI_2)
+            } else {
+                (vec3(0.0, 0.0, 1.0), PI)
+            };
+            let c = vec3(br.c.x, DECK, br.c.y);
+            let along = |p: Vec3| (p - c).dot(axis);
+            let across = |p: Vec3| (p - c - axis * along(p)).length();
+            let start = c - axis * (br.half + 12.0);
+            let mut s = CarState {
+                pos: vec3(start.x, m_height(&map, start), start.z),
+                yaw,
+                ..Default::default()
+            };
+            let go = CarInput {
+                throttle: 1.0,
+                ..Default::default()
+            };
+            // over it
+            for _ in 0..(8.0 / dt) as usize {
+                car_step(&world, CarKind::Jeep, &mut s, go, dt);
+                if along(s.pos).abs() < br.half - 1.0 {
+                    assert!(s.pos.y > DECK - 0.2, "{br:?}: off the deck at {:?}", s.pos);
+                }
+                if along(s.pos) > br.half + 6.0 {
+                    break;
+                }
+            }
+            assert!(
+                along(s.pos) > br.half + 6.0,
+                "{br:?}: did not get over: {:?}",
+                s.pos
+            );
+            // round in the middle: slowly, the wheel full over
+            let mut s = CarState {
+                pos: vec3(c.x, DECK, c.z),
+                yaw,
+                ..Default::default()
+            };
+            let mut turned = 0.0f32;
+            for _ in 0..(12.0 / dt) as usize {
+                let yaw0 = s.yaw;
+                let inp = CarInput {
+                    throttle: if s.speed < 3.5 { 0.6 } else { 0.0 },
+                    steer: 1.0,
+                    brake: false,
+                };
+                car_step(&world, CarKind::Jeep, &mut s, inp, dt);
+                turned += crate::wrap_angle(s.yaw - yaw0).abs();
+                assert!(
+                    s.pos.y > DECK - 0.2,
+                    "{br:?}: fell off turning at {:?}",
+                    s.pos
+                );
+                assert!(
+                    across(s.pos) < BRIDGE_HALF_WIDTH,
+                    "{br:?}: over the edge {:?}",
+                    s.pos
+                );
+                if turned > PI {
+                    break;
+                }
+            }
+            assert!(turned > PI, "{br:?}: could not turn round");
+            // and back off the way it came
+            for _ in 0..(8.0 / dt) as usize {
+                car_step(&world, CarKind::Jeep, &mut s, go, dt);
+                if along(s.pos) < -(br.half + 3.0) {
+                    break;
+                }
+            }
+            assert!(
+                along(s.pos) < -(br.half + 3.0),
+                "{br:?}: did not get back off: {:?}",
+                s.pos
+            );
+        }
+    }
+
+    fn m_height(map: &Map, p: glam::Vec3) -> f32 {
+        map.terrain.as_ref().unwrap().height(p.x, p.z)
     }
 
     #[test]

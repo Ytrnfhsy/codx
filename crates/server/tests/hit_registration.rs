@@ -128,6 +128,7 @@ fn every_shot_at_a_still_dummy_hits() {
                 draw: 1.0,
                 seen: (g.time - tick_zero) / TICK_DT as f64,
                 at: f64::NAN,
+                pull: next_pull(),
             },
         );
         for _ in 0..4 {
@@ -240,6 +241,7 @@ fn running(speed: f32) {
                 draw: 1.0,
                 seen: seen as f64,
                 at: f64::NAN,
+                pull: next_pull(),
             },
         );
         for _ in 0..4 {
@@ -252,4 +254,11 @@ fn running(speed: f32) {
     let hits = g.p(a).unwrap().shots_hit - hit0;
     println!("{speed} m/s: {hits} of 1000; missed: {misses:#?}");
     assert!(misses.is_empty(), "{} missed: {misses:#?}", misses.len());
+}
+
+/// A new pull of the trigger for every shot (single shots take one each).
+fn next_pull() -> u16 {
+    use std::sync::atomic::{AtomicU16, Ordering};
+    static PULL: AtomicU16 = AtomicU16::new(0);
+    PULL.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
 }

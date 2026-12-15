@@ -1,6 +1,6 @@
 //! Shooting, damage, deaths, grenades, melee and killstreaks.
 
-use crate::game::{Dest, Fire, Game, Grenade, Heli, PendingBlast, WState};
+use crate::game::{Dest, Fire, Game, Grenade, Heli, PendingBlast, Player, WState};
 use glam::{vec3, Vec3};
 use toon_shared::ballistics::{trace_path, Ballistics, Path};
 use toon_shared::consts::*;
@@ -8,7 +8,7 @@ use toon_shared::lang::{pick, t};
 use toon_shared::protocol::{MatchState, ShotFx, S2C};
 use toon_shared::ray::{ray_player, ray_sphere, HitZone};
 use toon_shared::tr;
-use toon_shared::weapons::{Cause, Killstreak, WeaponId};
+use toon_shared::weapons::{Cause, Killstreak, Nade, WeaponId};
 use toon_shared::{look_dir, Mode, Team};
 
 /// Result of tracing one bullet.
@@ -72,6 +72,9 @@ pub fn body_pass(w: WeaponId, zone: HitZone, armor: u8, helmet: u8) -> f32 {
 pub const MULTI_KILL_WINDOW: f64 = 4.0;
 /// Bonus points for each kill of a run after the first.
 const SCORE_MULTI: i32 = 25;
+/// How much longer than the server saw a grenade's pin out a cook may be (s): the
+/// network's jitter between the pin and the throw.
+const COOK_SLACK: f32 = 0.15;
 
 /// What a run of `n` quick kills is called.
 pub fn multi_kill_name(n: u8) -> String {
@@ -267,7 +270,7 @@ impl Game {
     /// A shot; `draw` is how far a bow was drawn (the server allows no more than the time
     /// since the last shot gave).
     pub fn fire_drawn(&mut self, id: u8, weapon: WeaponId, origin: Vec3, dirs: &[Vec3], draw: f32) {
-        self.fire_seen(id, weapon, origin, dirs, draw, None);
+        self.fire_seen(id, weapon, origin, dirs, draw, None, None);
     }
 
     /// A shot from a client that showed the world at tick `seen` (fractional) when it
@@ -282,6 +285,7 @@ impl Game {
         dirs: &[Vec3],
         draw: f32,
         seen: Option<(f64, f64)>,
+        pull: Option<u16>,
     ) {
         if !self.combat_allowed() {
             return;
@@ -292,6 +296,15 @@ impl Game {
         };
         // the driver keeps both hands on the wheel
         if matches!(self.seat_of(id), Some((_, 0))) {
+            return;
+        }
+        // not with the weapon put away, nor before it is out again (a little early is the
+        // network's jitter between the input that drew it and the shot)
+        let draw_time = (self.tuning.movement.draw_time - 0.15).max(0.0) as f64;
+        if self
+            .p(id)
+            .is_some_and(|p| p.holstered || time < p.drawn_at + draw_time)
+        {
             return;
         }
         // nobody shoots while skydiving or swimming
@@ -340,6 +353,15 @@ impl Game {
         if p.shot_budget < 0.8 {
             return;
         }
+        // single shots (and a semi-automatic gun): one per pull of the trigger; a burst
+        // its shots; a person's pulls are counted, a bot's not
+        let modes = toon_shared::weapons::FireMode::modes(weapon.def().class, def.auto, def.burst);
+        let per_pull = p.fire_mode(weapon).effective(&modes).per_pull(def.burst);
+        if let (Some(pull), Some(n)) = (pull, per_pull) {
+            if p.pull.0 == pull && p.pull.1 >= n {
+                return;
+            }
+        }
         // invulnerable players can't attack (they must drop the protection first)
         if time < p.protected_until {
             return;
@@ -349,6 +371,13 @@ impl Game {
             return;
         }
         p.shot_budget -= 1.0;
+        if let Some(pull) = pull {
+            p.pull = if p.pull.0 == pull {
+                (pull, p.pull.1.saturating_add(1))
+            } else {
+                (pull, 1)
+            };
+        }
         let draw_time = weapon.draw_time();
         let (speed, force) = if draw_time > 0.0 {
             // the string is drawn after the arrow is nocked: no sooner than the reload
@@ -1213,113 +1242,119 @@ impl Game {
         p.shot_budget = p.shot_budget.min(1.0);
     }
 
-    pub fn throw_grenade(&mut self, id: u8, origin: Vec3, dir: Vec3, cook: f32, smoke: bool) {
-        if !self.combat_allowed() {
-            return;
+    /// A bot's grenade: the lethal one (`tactical`: the smoke or flashbang) its loadout
+    /// carries, or in the battle royale a frag (a smoke). Its cook is its own business.
+    pub fn throw_grenade(&mut self, id: u8, origin: Vec3, dir: Vec3, cook: f32, tactical: bool) {
+        let Some(p) = self.p(id) else { return };
+        let nade = match (self.mode == Mode::Br, tactical) {
+            (true, false) => Nade::Frag,
+            (true, true) => Nade::Smoke,
+            (false, false) => Nade::of_lethal(p.loadout.lethal),
+            (false, true) => Nade::of_tactical(p.loadout.tactical),
+        };
+        self.throw_from_hand(id, origin, dir, nade, cook, true);
+    }
+
+    /// How many of `nade` a player carries (None: not this life's kind).
+    fn nades_left(mode: Mode, p: &mut Player, nade: Nade) -> Option<&mut u8> {
+        if mode == Mode::Br {
+            return Some(match nade {
+                Nade::Frag => &mut p.grenades,
+                Nade::Smoke => &mut p.smokes,
+                Nade::Molotov => &mut p.inv.molotovs,
+                Nade::Flash => &mut p.inv.flashes,
+            });
         }
-        let time = self.time;
+        if nade == Nade::of_lethal(p.loadout.lethal) {
+            Some(&mut p.grenades)
+        } else if nade == Nade::of_tactical(p.loadout.tactical) {
+            Some(&mut p.smokes)
+        } else {
+            None
+        }
+    }
+
+    /// A grenade's pin out: its fuse runs from now on the server's clock (`throw_nade`
+    /// holds the cook to it, `update_cooks` sets it off in the hand once it runs out).
+    pub fn pull_pin(&mut self, id: u8, nade: Nade) {
+        let (time, mode, allowed) = (self.time, self.mode, self.combat_allowed());
         let Some(p) = self.players[id as usize].as_mut() else {
             return;
         };
-        let left = if smoke { p.smokes } else { p.grenades };
-        if !p.alive
-            || p.downed
-            || left == 0
-            || !dir.is_finite()
-            || dir.length_squared() < 0.1
-            || time < p.protected_until
-        {
+        p.cook = None;
+        if !allowed || !p.alive || p.downed || time < p.protected_until {
             return;
         }
-        if smoke {
-            p.smokes -= 1;
-        } else {
-            p.grenades -= 1;
-        }
-        // the team modes: what the loadout carries instead of a frag or a smoke
-        let kind = if self.mode == Mode::Br {
-            0
-        } else if smoke {
-            match p.loadout.tactical {
-                toon_shared::weapons::Tactical::Flash => toon_shared::inventory::THROW_FLASH,
-                toon_shared::weapons::Tactical::Smoke => 0,
-            }
-        } else {
-            match p.loadout.lethal {
-                toon_shared::weapons::Lethal::Molotov => toon_shared::inventory::THROW_MOLOTOV,
-                toon_shared::weapons::Lethal::Frag => 0,
-            }
-        };
-        let eye = p.eye();
-        let origin = if origin.is_finite() && origin.distance(eye) < 1.2 {
-            origin
-        } else {
-            eye
-        };
-        let gt = &self.tuning.grenade;
-        // (a huge direction would normalise to NaN, a broken speed spoil the throw)
-        let dir = dir.normalize_or_zero();
-        let own = if p.body.vel.is_finite() {
-            p.body.vel
-        } else {
-            Vec3::ZERO
-        };
-        let vel = dir * gt.throw_speed + own * gt.inherit_velocity;
-        if dir == Vec3::ZERO || !vel.is_finite() {
+        if nade.fuse(self.tuning.grenade.fuse).is_none() {
             return;
         }
-        let (fuse, cook) = if kind == toon_shared::inventory::THROW_MOLOTOV {
-            (5.0, 0.0)
-        } else if kind == toon_shared::inventory::THROW_FLASH {
-            (1.5, 0.0)
-        } else if smoke {
-            (SMOKE_FUSE, 0.0)
-        } else {
-            (gt.fuse, cook.clamp(0.0, (gt.fuse - 0.3).max(0.0)))
-        };
-        let gid = self.new_ent_id();
-        self.grenades.push(Grenade {
-            id: gid,
-            owner: id,
-            pos: origin,
-            vel,
-            explode_at: time + (fuse - cook) as f64,
-            smoke: smoke && kind == 0,
-            kind,
-        });
+        if Self::nades_left(mode, p, nade).is_some_and(|n| *n > 0) {
+            p.cook = Some((nade, time));
+        }
     }
 
-    /// Battle royale: a molotov (bursts into fire where it lands) or a flashbang (blinds
-    /// those looking its way after a second and a half).
-    pub fn throw_special(&mut self, id: u8, origin: Vec3, dir: Vec3, kind: u8) {
+    /// A person's throw from the hand: its cook counts only as long as the server saw the
+    /// pin out (a little more for the network), and never the whole fuse.
+    pub fn throw_nade(&mut self, id: u8, origin: Vec3, dir: Vec3, nade: Nade, cook: f32) {
+        self.throw_from_hand(id, origin, dir, nade, cook, false);
+    }
+
+    /// Thrown from the hand; a bot's cook (`bot`) is taken as it says (as long as it leaves
+    /// a moment of the fuse).
+    fn throw_from_hand(
+        &mut self,
+        id: u8,
+        origin: Vec3,
+        dir: Vec3,
+        nade: Nade,
+        cook: f32,
+        bot: bool,
+    ) {
         use toon_shared::inventory::{THROW_FLASH, THROW_MOLOTOV};
         if !self.combat_allowed() || !dir.is_finite() || dir.length_squared() < 0.1 {
             return;
         }
-        let time = self.time;
+        let (time, mode) = (self.time, self.mode);
+        let gt = self.tuning.grenade.clone();
         let Some(p) = self.players[id as usize].as_mut() else {
             return;
         };
+        let held = p.cook.take();
         if !p.alive || p.downed || time < p.protected_until {
             return;
         }
-        let left = match kind {
-            THROW_MOLOTOV => &mut p.inv.molotovs,
-            THROW_FLASH => &mut p.inv.flashes,
-            _ => return,
+        let Some(left) = Self::nades_left(mode, p, nade) else {
+            return;
         };
         if *left == 0 {
             return;
         }
         *left -= 1;
-        p.inv.healing = 0.0;
+        if matches!(nade, Nade::Molotov | Nade::Flash) {
+            p.inv.healing = 0.0;
+        }
+        let fuse = match nade {
+            Nade::Frag => gt.fuse,
+            Nade::Flash => FLASH_FUSE,
+            Nade::Smoke => SMOKE_FUSE,
+            Nade::Molotov => 5.0,
+        };
+        let cook = if nade.fuse(gt.fuse).is_none() || !cook.is_finite() {
+            0.0
+        } else if bot {
+            cook.clamp(0.0, (fuse - 0.3).max(0.0))
+        } else {
+            let seen = held
+                .filter(|(n, _)| *n == nade)
+                .map_or(0.0, |(_, at)| (time - at) as f32 + COOK_SLACK);
+            cook.clamp(0.0, seen.min(fuse - 0.05).max(0.0))
+        };
         let eye = p.eye();
         let origin = if origin.is_finite() && origin.distance(eye) < 1.2 {
             origin
         } else {
             eye
         };
-        let gt = &self.tuning.grenade;
         // (a huge direction would normalise to NaN, a broken speed spoil the throw)
         let dir = dir.normalize_or_zero();
         let own = if p.body.vel.is_finite() {
@@ -1331,17 +1366,69 @@ impl Game {
         if dir == Vec3::ZERO || !vel.is_finite() {
             return;
         }
+        let kind = match nade {
+            Nade::Molotov => THROW_MOLOTOV,
+            Nade::Flash => THROW_FLASH,
+            Nade::Frag | Nade::Smoke => 0,
+        };
+        eprintln!(
+            "NADE {time:.3} {id} {kind} {} {:?} {:?}",
+            time + (fuse - cook) as f64,
+            origin,
+            vel
+        );
         let gid = self.new_ent_id();
         self.grenades.push(Grenade {
             id: gid,
             owner: id,
             pos: origin,
             vel,
-            // a molotov bursts on impact (or after a while in the air)
-            explode_at: time + if kind == THROW_MOLOTOV { 5.0 } else { 1.5 },
-            smoke: false,
+            // (a molotov bursts on impact, or after a while in the air)
+            explode_at: time + (fuse - cook) as f64,
+            smoke: nade == Nade::Smoke,
             kind,
         });
+    }
+
+    /// Grenades held past their fuse go off in the hand.
+    pub fn update_cooks(&mut self) {
+        let (time, mode, frag_fuse) = (self.time, self.mode, self.tuning.grenade.fuse);
+        let mut blown = Vec::new();
+        for p in self.players.iter_mut().flatten() {
+            let Some((nade, at)) = p.cook else { continue };
+            if !p.alive || p.downed {
+                p.cook = None;
+                continue;
+            }
+            let fuse = nade.fuse(frag_fuse).unwrap_or(f32::MAX);
+            if time < at + (fuse + COOK_SLACK) as f64 {
+                continue;
+            }
+            p.cook = None;
+            let hand = p.eye() - vec3(0.0, 0.35, 0.0);
+            if let Some(left) = Self::nades_left(mode, p, nade) {
+                if *left > 0 {
+                    *left -= 1;
+                    blown.push((p.id, nade, hand));
+                }
+            }
+        }
+        for (id, nade, at) in blown {
+            let gid = self.new_ent_id();
+            self.grenades.push(Grenade {
+                id: gid,
+                owner: id,
+                pos: at,
+                vel: Vec3::ZERO,
+                explode_at: time,
+                smoke: false,
+                kind: if nade == Nade::Flash {
+                    toon_shared::inventory::THROW_FLASH
+                } else {
+                    0
+                },
+            });
+        }
     }
 
     /// Fires burn whoever stands in them (twice a second) and die down.

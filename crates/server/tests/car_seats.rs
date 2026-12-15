@@ -131,3 +131,68 @@ fn the_seat_is_the_one_by_where_you_stand() {
     let c = g.cars.iter().find(|c| c.id == car).unwrap();
     assert!(g.p(me).unwrap().body.pos.distance(c.seat_pos(0)) < 0.01);
 }
+
+/// `give car` puts a jeep in front of an admin, nose the way they look; standing on a
+/// hillside it leans with the slope, and whoever sits in it leans along: the seat is
+/// where the leaning body puts it.
+#[test]
+fn an_admin_gets_a_jeep_that_leans_on_a_hillside() {
+    let (mut g, [me, _]) = game();
+    // a bare, dry hillside of the island, facing up it
+    let t = g.world.terrain.clone().unwrap();
+    let (min, max) = (g.map.min, g.map.max);
+    let mut spot = None;
+    'find: for i in 0..60 {
+        for j in 0..60 {
+            let x = min.x + (max.x - min.x) * (i as f32 + 0.5) / 60.0;
+            let z = min.y + (max.y - min.y) * (j as f32 + 0.5) / 60.0;
+            let h = t.height(x, z);
+            let (dx, dz) = (t.height(x + 2.0, z) - h, t.height(x, z + 2.0) - h);
+            let grade = (dx * dx + dz * dz).sqrt() / 2.0;
+            let bare = (-6..=6).all(|a| {
+                (-6..=6).all(|b| {
+                    let (qx, qz) = (x + a as f32, z + b as f32);
+                    g.world
+                        .floor_below(vec3(qx, t.height(qx, qz) + 3.0, qz), 6.0)
+                        .is_some_and(|f| (f - t.height(qx, qz)).abs() < 0.05)
+                })
+            });
+            if h > t.water + 2.0 && (0.15..0.35).contains(&grade) && bare {
+                // look up the slope: from a point 6 m downhill
+                let up = glam::vec2(dx, dz).normalize();
+                let from = glam::vec2(x, z) - up * 6.0;
+                spot = Some((from, (-up.x).atan2(-up.y), grade));
+                break 'find;
+            }
+        }
+    }
+    let (from, yaw, grade) = spot.expect("no hillside on the island");
+    {
+        let p = g.pm(me).unwrap();
+        p.alive = true;
+        p.in_plane = false;
+        p.body.chute = Chute::None;
+        p.body.pos = vec3(from.x, t.height(from.x, from.y), from.y);
+        p.yaw = yaw;
+    }
+    let out = toon_server::admin::exec_as(&mut g, Some(me), "give car");
+    assert!(out.contains("перед тобою"), "{out}");
+    let car = g.cars.last().unwrap().id;
+    for _ in 0..(1.0 / TICK_DT) as usize {
+        g.tick(TICK_DT);
+        g.outbox.clear();
+    }
+    let c = g.cars.iter().find(|c| c.id == car).unwrap();
+    assert!(
+        c.state.pitch > grade.atan() * 0.6 && c.state.pitch < grade.atan() * 1.4,
+        "nose up the slope: pitch {} on a grade of {grade} at {:?}",
+        c.state.pitch,
+        c.state.pos
+    );
+    stand(&mut g, me, car, vec3(-1.6, 0.0, 0.4));
+    assert_eq!(get_in(&mut g, me, car), Some(0));
+    g.tick(TICK_DT);
+    let c = g.cars.iter().find(|c| c.id == car).unwrap();
+    let want = c.state.to_body(CarKind::Jeep.seat(0));
+    assert!(g.p(me).unwrap().body.pos.distance(want) < 0.05);
+}

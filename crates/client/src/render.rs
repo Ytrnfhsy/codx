@@ -36,6 +36,8 @@ pub struct Actor {
     pub protected: bool,
     /// Skydiving: 0 no, 1 free fall, 2 under the parachute.
     pub chute: u8,
+    /// Leaning with the car they sit in (about their feet).
+    pub tilt: Quat,
 }
 
 /// Everything the first-person weapon animation needs.
@@ -868,11 +870,12 @@ pub fn render_world(
                     pos,
                     yaw,
                     speed,
+                    tilt,
                     hp,
                     ..
                 } = e
                 {
-                    let st = crate::killcam::car_state(*pos, *yaw, *speed);
+                    let st = crate::killcam::car_state(*pos, *yaw, *speed, *tilt);
                     models::add_car(&mut m, *kind, &st, *hp, now as f32);
                 }
             }
@@ -989,6 +992,7 @@ pub fn render_world(
             melee: a.melee,
             reload: a.reload,
             outline: soldier::outline_at(a.pos.distance(view.pos)),
+            tilt: a.tilt,
         };
         // a squadmate seen through walls (battle royale only, where the player turned it
         // on): built once, into the frame and as a silhouette in their colour (not right
@@ -1712,6 +1716,7 @@ pub fn draw_model_gallery(mats: &Materials) {
             melee: 0.0,
             reload: None,
             outline: soldier::OUTLINE,
+            tilt: Quat::IDENTITY,
         };
         soldier::add_soldier(&mut m, &pose);
     }
@@ -1813,6 +1818,7 @@ pub fn draw_soldier_preview(
             melee: 0.0,
             reload: None,
             outline: soldier::OUTLINE,
+            tilt: Quat::IDENTITY,
         },
     );
     mats.draw_toon(&m);
@@ -1911,6 +1917,7 @@ pub fn draw_lobby_scene(mats: &Materials, cast: &[(u8, u8)], t: f32, turn: f32, 
                 melee: 0.0,
                 reload: None,
                 outline: soldier::OUTLINE,
+                tilt: Quat::IDENTITY,
             },
         );
     }

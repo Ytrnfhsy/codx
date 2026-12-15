@@ -32,6 +32,19 @@ pub enum Nade {
     Tactical(Tactical),
 }
 
+impl Nade {
+    /// The icon of a grenade as the game names it.
+    pub fn of(n: toon_shared::weapons::Nade) -> Nade {
+        use toon_shared::weapons::Nade as N;
+        match n {
+            N::Frag => Nade::Lethal(Lethal::Frag),
+            N::Molotov => Nade::Lethal(Lethal::Molotov),
+            N::Smoke => Nade::Tactical(Tactical::Smoke),
+            N::Flash => Nade::Tactical(Tactical::Flash),
+        }
+    }
+}
+
 /// A small grenade icon centred on (x, y); `k` scales it (1 = the HUD's size).
 pub fn draw_grenade(n: Nade, x: f32, y: f32, k: f32) {
     let ink = Color::from_rgba(12, 12, 18, 255);

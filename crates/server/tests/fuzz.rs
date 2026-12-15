@@ -95,6 +95,7 @@ fn random_msg(rng: &mut Rng, life: u16, seq: &mut u32) -> C2S {
             },
             // (any clock, any nonsense: a shot counts as late by `LATE_MAX` at most)
             at: wild_f64(rng),
+            pull: next_pull(),
         },
         7 => C2S::Reload,
         8 => C2S::Switch(rng.below(256) as u8),
@@ -102,7 +103,7 @@ fn random_msg(rng: &mut Rng, life: u16, seq: &mut u32) -> C2S {
             origin: wild_v3(rng),
             dir: wild_v3(rng),
             cook: wild_f32(rng),
-            smoke: rng.chance(0.5),
+            nade: toon_shared::weapons::Nade::ALL[rng.below(4)],
         },
         10 => C2S::Melee,
         11 => C2S::UseKillstreak {
@@ -191,11 +192,13 @@ fn random_br_msg(rng: &mut Rng, g: &Game) -> C2S {
         0 => C2S::UseMedkit,
         1 => C2S::UseBandage,
         2 => C2S::UseDrink,
-        3 => C2S::Throw {
-            origin: wild_v3(rng),
-            dir: wild_v3(rng),
-            kind: small(rng),
-        },
+        3 => {
+            if rng.chance(0.5) {
+                C2S::PullPin(toon_shared::weapons::Nade::ALL[rng.below(4)])
+            } else {
+                C2S::PinBack
+            }
+        }
         4 => C2S::Ready(rng.chance(0.5)),
         5 => C2S::Marker(rng.chance(0.8).then(|| [wild_f32(rng), wild_f32(rng)])),
         6 => C2S::tap(
@@ -462,4 +465,11 @@ fn garbage_datagrams() {
         "{} messages held for later",
         ch.held_len()
     );
+}
+
+/// A new pull of the trigger for every shot (single shots take one each).
+fn next_pull() -> u16 {
+    use std::sync::atomic::{AtomicU16, Ordering};
+    static PULL: AtomicU16 = AtomicU16::new(0);
+    PULL.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
 }

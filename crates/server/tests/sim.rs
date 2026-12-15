@@ -354,7 +354,7 @@ fn smoke_grenade_makes_a_cloud_that_fades() {
         origin: eye.to_array(),
         dir: [0.0, 0.3, -1.0],
         cook: 0.0,
-        smoke: true,
+        nade: toon_shared::weapons::Nade::Smoke,
     };
     g.handle(me, throw.clone());
     g.handle(me, throw);
@@ -551,14 +551,16 @@ fn the_loadout_picks_what_g_and_q_throw() {
         p.protected_until = 0.0;
     }
     let eye = g.p(a).unwrap().eye();
-    for smoke in [false, true] {
+    // (a frag or a smoke is not this life's to throw)
+    use toon_shared::weapons::Nade;
+    for nade in [Nade::Frag, Nade::Smoke, Nade::Molotov, Nade::Flash] {
         g.handle(
             a,
             C2S::Grenade {
                 origin: eye.to_array(),
                 dir: [0.3, -1.0, 0.0],
                 cook: 0.0,
-                smoke,
+                nade,
             },
         );
     }

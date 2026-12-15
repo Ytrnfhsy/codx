@@ -347,6 +347,118 @@ impl WeaponId {
     }
 }
 
+/// How a gun fires while its trigger is held: rifles and SMGs that fire on their own can
+/// be switched to single shots (and to bursts, where the gun has one: `burst` in its
+/// tuning); the rest fire only as they are made to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum FireMode {
+    #[default]
+    Auto,
+    Single,
+    Burst,
+}
+
+impl FireMode {
+    /// As the HUD shows it, next to the ammo.
+    pub fn label(self) -> &'static str {
+        match self {
+            FireMode::Auto => t("АВТО", "AUTO"),
+            FireMode::Single => t("ОДИН", "SINGLE"),
+            FireMode::Burst => t("ЧЕРГА", "BURST"),
+        }
+    }
+
+    /// The modes a gun of `class` has (its tuning's `auto` and `burst`), in the order the
+    /// switch goes through them.
+    pub fn modes(class: WeaponClass, auto: bool, burst: u8) -> Vec<FireMode> {
+        if !auto {
+            return vec![FireMode::Single];
+        }
+        if !matches!(class, WeaponClass::Rifle | WeaponClass::Smg) {
+            return vec![FireMode::Auto];
+        }
+        let mut m = vec![FireMode::Auto, FireMode::Single];
+        if burst > 1 {
+            m.push(FireMode::Burst);
+        }
+        m
+    }
+
+    /// The one after this among `modes` (round again to the first).
+    pub fn next(self, modes: &[FireMode]) -> FireMode {
+        let k = modes.iter().position(|m| *m == self).map_or(0, |k| k + 1);
+        modes.get(k % modes.len().max(1)).copied().unwrap_or(self)
+    }
+
+    /// What the gun fires in with this mode chosen for it: the choice if the gun has it,
+    /// else the first it has.
+    pub fn effective(self, modes: &[FireMode]) -> FireMode {
+        if modes.contains(&self) {
+            self
+        } else {
+            modes.first().copied().unwrap_or(FireMode::Auto)
+        }
+    }
+
+    /// Shots one pull of the trigger may fire (None: as long as it is held).
+    pub fn per_pull(self, burst: u8) -> Option<u8> {
+        match self {
+            FireMode::Auto => None,
+            FireMode::Single => Some(1),
+            FireMode::Burst => Some(burst.max(1)),
+        }
+    }
+}
+
+/// Anything thrown by hand, as the grenade key picks it: in the team modes the loadout's
+/// lethal and tactical one, in the battle royale whatever is carried.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Nade {
+    #[default]
+    Frag,
+    Molotov,
+    Smoke,
+    Flash,
+}
+
+impl Nade {
+    pub const ALL: [Nade; 4] = [Nade::Frag, Nade::Molotov, Nade::Smoke, Nade::Flash];
+    pub fn name(self) -> &'static str {
+        match self {
+            Nade::Frag => Lethal::Frag.name(),
+            Nade::Molotov => Lethal::Molotov.name(),
+            Nade::Smoke => Tactical::Smoke.name(),
+            Nade::Flash => Tactical::Flash.name(),
+        }
+    }
+    /// How long it may be held once its pin is out before it goes off in the hand (s);
+    /// None: no fuse to cook (a molotov bursts where it lands, a smoke pops on its own
+    /// time after the throw).
+    pub fn fuse(self, frag_fuse: f32) -> Option<f32> {
+        match self {
+            Nade::Frag => Some(frag_fuse),
+            Nade::Flash => Some(crate::consts::FLASH_FUSE),
+            Nade::Molotov | Nade::Smoke => None,
+        }
+    }
+    /// The tactical kind (smoke, flash) rather than the lethal one.
+    pub fn tactical(self) -> bool {
+        matches!(self, Nade::Smoke | Nade::Flash)
+    }
+    pub fn of_lethal(l: Lethal) -> Nade {
+        match l {
+            Lethal::Frag => Nade::Frag,
+            Lethal::Molotov => Nade::Molotov,
+        }
+    }
+    pub fn of_tactical(t: Tactical) -> Nade {
+        match t {
+            Tactical::Smoke => Nade::Smoke,
+            Tactical::Flash => Nade::Flash,
+        }
+    }
+}
+
 /// The grenade thrown with `G` in the team modes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Lethal {
