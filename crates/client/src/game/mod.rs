@@ -125,6 +125,44 @@ impl CarView {
     }
 }
 
+/// A word about actions new since the player's keys were saved: those on a free key, the
+/// new grenade key's ways, and each one whose key another action had (left unbound).
+pub fn news_lines(news: &binds::News) -> Vec<String> {
+    use toon_shared::lang::t;
+    if news.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = Vec::new();
+    let on: Vec<String> = news
+        .iter()
+        .filter(|(_, taken)| taken.is_none())
+        .map(|(a, _)| format!("{} — {}", binds::key(*a), a.name()))
+        .collect();
+    if !on.is_empty() {
+        lines.push(format!(
+            "{}: {}",
+            t("Нове керування", "New controls"),
+            on.join(", ")
+        ));
+    }
+    lines.push(tr!(
+        "Граната: {} — у руку (утримати — вибір), ЛКМ — кинути (тримати — затримати)",
+        "Grenade: {} to hand (hold: pick), LMB to throw (hold: cook)",
+        binds::key(Action::Grenade)
+    ));
+    for (a, taken) in news {
+        if let Some(o) = taken {
+            lines.push(tr!(
+                "«{}» без клавіші: її клавішу має «{}» — признач у Налаштування → Клавіші",
+                "«{}» has no key: «{}» has its key — bind it in Settings → Controls",
+                a.name(),
+                o.name()
+            ));
+        }
+    }
+    lines
+}
+
 /// How steeply a leaning car's floor rises along a heading (radians): what the driver's
 /// view tips by looking that way.
 pub fn car_view_slope(s: &toon_shared::cars::CarState, yaw: f32) -> f32 {
@@ -1065,6 +1103,11 @@ impl GameClient {
         if !w.motd.is_empty() {
             g.push_chat(format!("[{}] {}", g.server_name, w.motd), crate::ui::ACCENT);
         }
+        // keys saved before new actions came: what they are on now, or that their key was
+        // taken (they wait to be bound)
+        for line in news_lines(&binds::take_news()) {
+            g.push_chat(line, crate::ui::ACCENT);
+        }
         {
             use binds::key as k;
             let mv = format!(
@@ -1559,5 +1602,23 @@ mod tests {
         );
         let level = toon_shared::cars::CarState::default();
         assert_eq!(super::car_view_slope(&level, 1.0), 0.0);
+    }
+
+    /// The word to a player whose saved keys predate the holster and the fire mode: the
+    /// new keys, the grenade key's ways, and one with its key taken.
+    #[test]
+    fn players_with_old_keys_hear_of_the_new_ones() {
+        use crate::binds::Action;
+        assert!(super::news_lines(&Vec::new()).is_empty());
+        toon_shared::lang::set(toon_shared::lang::Lang::Uk);
+        let lines = super::news_lines(&vec![
+            (Action::Holster, None),
+            (Action::FireMode, Some(Action::Reload)),
+        ]);
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(lines[0].contains("Сховати"), "{}", lines[0]);
+        assert!(!lines[0].contains("Режим вогню"), "{}", lines[0]);
+        assert!(lines[1].starts_with("Граната"), "{}", lines[1]);
+        assert!(lines[2].contains("Режим вогню") && lines[2].contains("Перезарядка"));
     }
 }

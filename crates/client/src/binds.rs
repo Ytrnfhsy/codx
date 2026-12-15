@@ -426,18 +426,76 @@ impl<'de> Deserialize<'de> for Binds {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         // unknown action names are skipped, missing ones keep their factory keys
         let raw: BTreeMap<String, [String; 2]> = BTreeMap::deserialize(d)?;
-        let mut b = Binds::default();
-        for (name, slots) in raw {
-            if let Ok(a) = serde_json::from_value::<Action>(serde_json::Value::String(name)) {
-                b.map
-                    .insert(a, [Bind::load(&slots[0]), Bind::load(&slots[1])]);
+        let b = Binds::from_saved(&raw);
+        if !b.1.is_empty() {
+            if let Ok(mut n) = NEWS.lock() {
+                *n = b.1;
             }
         }
-        Ok(b)
+        Ok(b.0)
     }
 }
 
+/// Actions new since the saved bindings were written, as they were loaded: each with the
+/// action that already had its factory key (it is then left unbound), if any.
+pub type News = Vec<(Action, Option<Action>)>;
+
+/// What the last load of saved bindings found new (`take_news`).
+static NEWS: Mutex<News> = Mutex::new(Vec::new());
+
+/// Once: the new actions the saved bindings did not know, for a word to the player.
+pub fn take_news() -> News {
+    NEWS.lock()
+        .map(|mut n| std::mem::take(&mut *n))
+        .unwrap_or_default()
+}
+
+/// Whether loading found new actions (the settings are then written back at once, so the
+/// word comes only once).
+pub fn has_news() -> bool {
+    NEWS.lock().is_ok_and(|n| !n.is_empty())
+}
+
 impl Binds {
+    /// Bindings as saved (action name → two slots). An action the saved ones do not name
+    /// gets its factory keys, unless another action took one of them already: that slot
+    /// stays empty, and the action is told in the news (with who has its key).
+    pub fn from_saved(raw: &BTreeMap<String, [String; 2]>) -> (Binds, News) {
+        let mut b = Binds::default();
+        let mut named = Vec::new();
+        for (name, slots) in raw {
+            if let Ok(a) = serde_json::from_value::<Action>(serde_json::Value::String(name.clone()))
+            {
+                b.map
+                    .insert(a, [Bind::load(&slots[0]), Bind::load(&slots[1])]);
+                named.push(a);
+            }
+        }
+        let mut news = News::new();
+        if named.is_empty() {
+            return (b, news);
+        }
+        for a in Action::ALL {
+            if named.contains(&a) {
+                continue;
+            }
+            let mut taken_by = None;
+            let mut slots = a.defaults();
+            for s in slots.iter_mut() {
+                if *s == Bind::None {
+                    continue;
+                }
+                if let Some(other) = named.iter().find(|o| b.map[o].contains(s)) {
+                    taken_by = Some(*other);
+                    *s = Bind::None;
+                }
+            }
+            b.map.insert(a, slots);
+            news.push((a, taken_by));
+        }
+        (b, news)
+    }
+
     pub fn get(&self, a: Action) -> [Bind; 2] {
         self.map.get(&a).copied().unwrap_or_else(|| a.defaults())
     }
@@ -643,6 +701,55 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Bindings saved before the holster and the fire mode: their keys are free (the old
+    /// smoke on Q and the next throw on X are gone), so they get Q and X, and the player
+    /// is told; one who had put the reload on X keeps it there, the fire mode stays
+    /// unbound and the word says who has its key.
+    #[test]
+    fn new_actions_take_free_keys_and_leave_taken_ones_to_the_player() {
+        let old = |reload: &str| -> BTreeMap<String, [String; 2]> {
+            let mut m = BTreeMap::new();
+            for a in Action::ALL {
+                if matches!(a, Action::Holster | Action::FireMode) {
+                    continue;
+                }
+                let d = a.defaults();
+                m.insert(
+                    serde_json::to_value(a)
+                        .unwrap()
+                        .as_str()
+                        .unwrap()
+                        .to_string(),
+                    [d[0].save(), d[1].save()],
+                );
+            }
+            m.insert("Smoke".into(), ["Q".into(), "".into()]);
+            m.insert("NextThrow".into(), ["X".into(), "".into()]);
+            m.insert("Reload".into(), [reload.into(), "".into()]);
+            m
+        };
+        let (b, news) = Binds::from_saved(&old("R"));
+        assert_eq!(b.get(Action::Holster)[0], Bind::Key(KeyCode::Q));
+        assert_eq!(b.get(Action::FireMode)[0], Bind::Key(KeyCode::X));
+        assert_eq!(
+            news,
+            vec![(Action::Holster, None), (Action::FireMode, None)]
+        );
+        let (b, news) = Binds::from_saved(&old("X"));
+        assert_eq!(b.get(Action::Reload)[0], Bind::Key(KeyCode::X));
+        assert_eq!(b.get(Action::FireMode), [Bind::None, Bind::None]);
+        assert_eq!(
+            news,
+            vec![
+                (Action::Holster, None),
+                (Action::FireMode, Some(Action::Reload))
+            ]
+        );
+        // nothing saved yet: the factory keys, nothing to tell
+        let (_, news) = Binds::from_saved(&BTreeMap::new());
+        assert!(news.is_empty());
+    }
 
     #[test]
     fn saves_and_loads_and_moves_a_key() {
