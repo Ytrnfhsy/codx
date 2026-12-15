@@ -91,6 +91,7 @@ fn shoot(g: &mut Game, a: u8, eye: Vec3, at: Vec3) {
             draw: 1.0,
             seen: f64::NAN,
             at: f64::NAN,
+            pull: next_pull(),
         },
     );
 }
@@ -289,4 +290,11 @@ fn a_shot_goes_in_two_snapshots_in_a_row() {
     assert_eq!(seen[first], vec![seq]);
     assert_eq!(seen[first + 1], vec![seq], "again in the next one");
     assert!(seen[first + 2..].iter().all(|s| s.is_empty()), "{seen:?}");
+}
+
+/// A new pull of the trigger for every shot (single shots take one each).
+fn next_pull() -> u16 {
+    use std::sync::atomic::{AtomicU16, Ordering};
+    static PULL: AtomicU16 = AtomicU16::new(0);
+    PULL.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
 }

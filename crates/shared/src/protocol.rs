@@ -111,6 +111,14 @@ pub enum C2S {
         /// The client's own clock when it fired (as `InputState::at`): a shot that came
         /// late because its datagram was lost is rewound as far as when it was fired.
         at: f64,
+        /// Which pull of the trigger fired it (counting up): single shots and bursts allow
+        /// one shot, or the burst's, per pull.
+        pull: u16,
+    },
+    /// The fire mode chosen for a gun (remembered for that gun).
+    FireMode {
+        weapon: WeaponId,
+        mode: crate::weapons::FireMode,
     },
     Reload,
     Switch(u8),

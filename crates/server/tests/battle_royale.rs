@@ -839,6 +839,7 @@ fn squads_knock_down_and_revive() {
             draw: 1.0,
             seen: f64::NAN,
             at: f64::NAN,
+            pull: next_pull(),
         },
     );
     assert_eq!(g.p(me).unwrap().weapon().mag, mag, "fired while down");
@@ -890,6 +891,7 @@ fn squads_knock_down_and_revive() {
             draw: 1.0,
             seen: f64::NAN,
             at: f64::NAN,
+            pull: next_pull(),
         },
     );
     step(&mut g, 0.2);
@@ -1058,6 +1060,7 @@ fn jeeps_drive_carry_and_blow_up() {
                 draw: 1.0,
                 seen: f64::NAN,
                 at: f64::NAN,
+                pull: next_pull(),
             },
         );
     };
@@ -1328,6 +1331,7 @@ fn attachments_change_the_gun() {
             draw: 1.0,
             seen: f64::NAN,
             at: f64::NAN,
+            pull: next_pull(),
         },
     );
     assert!(g.shots.iter().all(|s| s.quiet) && !g.shots.is_empty());
@@ -2436,4 +2440,11 @@ fn bots_open_doors_and_crates_through_the_shared_choice() {
         "the bot did not open the crate"
     );
     assert_eq!(g.br.boxes.len(), boxes + 1);
+}
+
+/// A new pull of the trigger for every shot (single shots take one each).
+fn next_pull() -> u16 {
+    use std::sync::atomic::{AtomicU16, Ordering};
+    static PULL: AtomicU16 = AtomicU16::new(0);
+    PULL.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
 }

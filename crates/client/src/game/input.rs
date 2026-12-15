@@ -3,6 +3,7 @@
 use super::*;
 use crate::nade_keys::{self, GEvent};
 use toon_shared::prof;
+use toon_shared::weapons::FireMode;
 
 impl GameClient {
     /// Per-frame update. `input_enabled` is false while menus are open.
@@ -801,7 +802,20 @@ impl GameClient {
         // (knocked down: no attacks of any kind)
         let shielded =
             self.is_protected() || self.downed() || self.seat().is_some_and(|(_, k)| k == 0);
-        let trigger = if def.auto { trig_down } else { trig_pressed };
+        // each pull of the trigger counted (the server allows single shots and bursts that
+        // many per pull); the fire mode says what the trigger asks for
+        let mode = self.fire_mode_now();
+        if trig_pressed {
+            self.pull = self.pull.wrapping_add(1);
+            self.burst_left = match mode {
+                FireMode::Burst => self.ws().burst.max(1),
+                _ => 0,
+            };
+        }
+        if can_act && pressed(Action::FireMode) {
+            self.next_fire_mode(&audio);
+        }
+        let trigger = trigger_wants(mode, trig_down, trig_pressed, self.burst_left);
         let raising = now - self.sprint_end < def.sprint_out_time as f64;
         let busy = shielded
             || self.reload_until.is_some()
@@ -1373,6 +1387,16 @@ pub fn wheel_use(ads: f32, variable: bool) -> WheelUse {
     }
 }
 
+/// Whether the trigger asks for a shot now: in automatic while it is held, single shots
+/// as it goes down, a burst as long as the pull's shots last (held or not).
+pub fn trigger_wants(mode: FireMode, down: bool, pressed: bool, burst_left: u8) -> bool {
+    match mode {
+        FireMode::Auto => down,
+        FireMode::Single => pressed,
+        FireMode::Burst => burst_left > 0,
+    }
+}
+
 /// What the holster's key and the guns' keys do this frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HolsterDo {
@@ -1399,6 +1423,32 @@ pub fn holster_keys(holstered: bool, slot: u8, holster: bool, gun: Option<u8>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_trigger_fires_held_once_a_press_or_a_bursts_shots() {
+        use FireMode::*;
+        assert!(trigger_wants(Auto, true, false, 0));
+        assert!(!trigger_wants(Auto, false, false, 0));
+        // single: only as it goes down
+        assert!(trigger_wants(Single, true, true, 0));
+        assert!(!trigger_wants(Single, true, false, 0));
+        // a burst: its shots, even let go
+        assert!(trigger_wants(Burst, false, false, 2));
+        assert!(!trigger_wants(Burst, true, false, 0));
+        // the switch goes round the gun's modes, an unknown choice falls back to the first
+        let rifle = FireMode::modes(toon_shared::weapons::WeaponClass::Rifle, true, 0);
+        assert_eq!(rifle, vec![Auto, Single]);
+        assert_eq!(Auto.next(&rifle), Single);
+        assert_eq!(Single.next(&rifle), Auto);
+        assert_eq!(Burst.effective(&rifle), Auto);
+        let burst = FireMode::modes(toon_shared::weapons::WeaponClass::Smg, true, 3);
+        assert_eq!(Single.next(&burst), Burst);
+        assert_eq!(Burst.next(&burst), Auto);
+        let pistol = FireMode::modes(toon_shared::weapons::WeaponClass::Pistol, false, 0);
+        assert_eq!(Auto.effective(&pistol), Single);
+        let lmg = FireMode::modes(toon_shared::weapons::WeaponClass::Lmg, true, 0);
+        assert_eq!(lmg, vec![Auto]);
+    }
 
     #[test]
     fn the_holster_key_puts_away_and_draws_and_either_gun_key_draws_that_gun() {

@@ -95,6 +95,7 @@ fn random_msg(rng: &mut Rng, life: u16, seq: &mut u32) -> C2S {
             },
             // (any clock, any nonsense: a shot counts as late by `LATE_MAX` at most)
             at: wild_f64(rng),
+            pull: next_pull(),
         },
         7 => C2S::Reload,
         8 => C2S::Switch(rng.below(256) as u8),
@@ -464,4 +465,11 @@ fn garbage_datagrams() {
         "{} messages held for later",
         ch.held_len()
     );
+}
+
+/// A new pull of the trigger for every shot (single shots take one each).
+fn next_pull() -> u16 {
+    use std::sync::atomic::{AtomicU16, Ordering};
+    static PULL: AtomicU16 = AtomicU16::new(0);
+    PULL.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
 }

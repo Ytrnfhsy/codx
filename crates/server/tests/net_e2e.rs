@@ -207,6 +207,7 @@ fn join_move_and_shoot_over_udp() {
                     draw: 1.0,
                     seen: f64::NAN,
                     at: f64::NAN,
+                    pull: next_pull(),
                 });
                 fired = true;
             }
@@ -230,4 +231,11 @@ fn join_move_and_shoot_over_udp() {
     }
     let status = server.command("status");
     assert!(status.contains("E2E"), "{status}");
+}
+
+/// A new pull of the trigger for every shot (single shots take one each).
+fn next_pull() -> u16 {
+    use std::sync::atomic::{AtomicU16, Ordering};
+    static PULL: AtomicU16 = AtomicU16::new(0);
+    PULL.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
 }

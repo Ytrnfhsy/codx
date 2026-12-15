@@ -270,7 +270,7 @@ impl Game {
     /// A shot; `draw` is how far a bow was drawn (the server allows no more than the time
     /// since the last shot gave).
     pub fn fire_drawn(&mut self, id: u8, weapon: WeaponId, origin: Vec3, dirs: &[Vec3], draw: f32) {
-        self.fire_seen(id, weapon, origin, dirs, draw, None);
+        self.fire_seen(id, weapon, origin, dirs, draw, None, None);
     }
 
     /// A shot from a client that showed the world at tick `seen` (fractional) when it
@@ -285,6 +285,7 @@ impl Game {
         dirs: &[Vec3],
         draw: f32,
         seen: Option<(f64, f64)>,
+        pull: Option<u16>,
     ) {
         if !self.combat_allowed() {
             return;
@@ -352,6 +353,15 @@ impl Game {
         if p.shot_budget < 0.8 {
             return;
         }
+        // single shots (and a semi-automatic gun): one per pull of the trigger; a burst
+        // its shots; a person's pulls are counted, a bot's not
+        let modes = toon_shared::weapons::FireMode::modes(weapon.def().class, def.auto, def.burst);
+        let per_pull = p.fire_mode(weapon).effective(&modes).per_pull(def.burst);
+        if let (Some(pull), Some(n)) = (pull, per_pull) {
+            if p.pull.0 == pull && p.pull.1 >= n {
+                return;
+            }
+        }
         // invulnerable players can't attack (they must drop the protection first)
         if time < p.protected_until {
             return;
@@ -361,6 +371,13 @@ impl Game {
             return;
         }
         p.shot_budget -= 1.0;
+        if let Some(pull) = pull {
+            p.pull = if p.pull.0 == pull {
+                (pull, p.pull.1.saturating_add(1))
+            } else {
+                (pull, 1)
+            };
+        }
         let draw_time = weapon.draw_time();
         let (speed, force) = if draw_time > 0.0 {
             // the string is drawn after the arrow is nocked: no sooner than the reload

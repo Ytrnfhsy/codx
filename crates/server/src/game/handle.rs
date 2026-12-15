@@ -57,6 +57,7 @@ impl Game {
                 draw,
                 seen,
                 at,
+                pull,
             } => {
                 let dirs: Vec<Vec3> = dirs.iter().map(|d| Vec3::from_array(*d)).collect();
                 let late = self.shot_late(id, at);
@@ -67,7 +68,17 @@ impl Game {
                     &dirs,
                     draw,
                     Some((seen, late)),
+                    Some(pull),
                 );
+            }
+            C2S::FireMode { weapon, mode } => {
+                if let Some(p) = self.pm(id) {
+                    p.fire_modes.retain(|(w, _)| *w != weapon);
+                    // (a list of every gun at most)
+                    if p.fire_modes.len() < 64 {
+                        p.fire_modes.push((weapon, mode));
+                    }
+                }
             }
             C2S::Reload => self.start_reload(id),
             C2S::Switch(slot) => self.switch_weapon(id, slot),

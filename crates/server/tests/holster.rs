@@ -110,6 +110,7 @@ fn shot_taken(g: &mut Game, me: u8) -> bool {
             draw: 1.0,
             seen: 0.0,
             at: f64::NAN,
+            pull: next_pull(),
         },
     );
     g.p(me).unwrap().weapons[0].mag < 30
@@ -208,4 +209,11 @@ fn a_holstered_sprint_is_quicker_and_still_honest() {
         run(false, quick * 1.15) > 0,
         "the holster's speed passed with the gun out"
     );
+}
+
+/// A new pull of the trigger for every shot (single shots take one each).
+fn next_pull() -> u16 {
+    use std::sync::atomic::{AtomicU16, Ordering};
+    static PULL: AtomicU16 = AtomicU16::new(0);
+    PULL.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
 }

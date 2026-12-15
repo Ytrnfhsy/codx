@@ -1,7 +1,7 @@
 //! The gun in hand: sights and scopes, spread, the bow's draw, firing, reloading, switching.
 
 use super::*;
-use toon_shared::weapons::Nade;
+use toon_shared::weapons::{FireMode, Nade};
 
 impl GameClient {
     /// Sleeve and hand colours for a first-person view.
@@ -316,7 +316,9 @@ impl GameClient {
             draw,
             seen: self.render_time() / TICK_DT as f64,
             at: crate::clock::now(),
+            pull: self.pull,
         });
+        self.burst_left = self.burst_left.saturating_sub(1);
 
         // local visuals: the bullet's arc through the world, and remote players on it
         // (an arrow leaves from where it is seen on the bow)
@@ -547,6 +549,38 @@ impl GameClient {
         self.nade_spent(n);
         if self.nades_of(n) == 0 {
             self.put_nade_away();
+        }
+    }
+
+    /// The fire modes the gun in hand has (the first is what it starts in).
+    pub fn fire_modes_now(&self) -> Vec<FireMode> {
+        let def = self.ws();
+        FireMode::modes(self.weapon().def().class, def.auto, def.burst)
+    }
+
+    /// The mode the gun in hand fires in.
+    pub fn fire_mode_now(&self) -> FireMode {
+        let chosen = self
+            .fire_modes
+            .get(&self.weapon())
+            .copied()
+            .unwrap_or_default();
+        chosen.effective(&self.fire_modes_now())
+    }
+
+    /// The fire mode switch: the gun's next mode (it remembers it), with a click.
+    pub(crate) fn next_fire_mode(&mut self, audio: &Option<&Audio>) {
+        let modes = self.fire_modes_now();
+        if modes.len() < 2 {
+            return;
+        }
+        let m = self.fire_mode_now().next(&modes);
+        let w = self.weapon();
+        self.fire_modes.insert(w, m);
+        self.burst_left = 0;
+        self.net.send(C2S::FireMode { weapon: w, mode: m });
+        if let Some(a) = audio {
+            a.play(Sfx::Click, 0.5);
         }
     }
 

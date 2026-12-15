@@ -54,13 +54,15 @@ pub enum Action {
     ResultsAgain,
     /// Put the weapon away (a quicker sprint) or draw it again.
     Holster,
+    /// A rifle's or an SMG's fire mode: automatic, single shots (a burst, if it has one).
+    FireMode,
 }
 
 impl Action {
     /// The keys to a car's seats, the driver's first.
     pub const SEATS: [Action; 4] = [Action::Seat1, Action::Seat2, Action::Seat3, Action::Seat4];
 
-    pub const ALL: [Action; 36] = [
+    pub const ALL: [Action; 37] = [
         Action::Forward,
         Action::Back,
         Action::Left,
@@ -97,6 +99,7 @@ impl Action {
         Action::ResultsLobby,
         Action::ResultsAgain,
         Action::Holster,
+        Action::FireMode,
     ];
 
     pub fn name(self) -> &'static str {
@@ -152,6 +155,10 @@ impl Action {
             Action::ResultsLobby => t("Підсумок: у лобі", "Results: to the lobby"),
             Action::ResultsAgain => t("Підсумок: грати знову", "Results: play again"),
             Action::Holster => t("Сховати / дістати зброю", "Put away / draw the weapon"),
+            Action::FireMode => t(
+                "Режим вогню (авто / один / черга)",
+                "Fire mode (auto / single / burst)",
+            ),
         }
     }
 
@@ -198,6 +205,7 @@ impl Action {
             Action::ResultsLobby => [k(K::L), Bind::None],
             Action::ResultsAgain => [k(K::P), Bind::None],
             Action::Holster => [k(K::Q), Bind::None],
+            Action::FireMode => [k(K::X), Bind::None],
         }
     }
 }

@@ -99,6 +99,7 @@ tuned! {
         head_mult: f32 = 1.4, [0.5, 5.0], "Множник урону в голову";
         rpm: f32 = 750.0, [10.0, 2000.0], "Темп стрільби, постр./хв";
         auto: bool = true, [0.0, 1.0], "Автоматичний вогонь (true/false)";
+        burst: u8 = 0, [0.0, 10.0], "Черга: пострілів на натискання (0 — немає режиму черги)";
         pellets: u8 = 1, [1.0, 20.0], "Дробин за постріл";
         mag: u16 = 30, [1.0, 500.0], "Набоїв у магазині";
         reserve: u16 = 120, [0.0, 2000.0], "Запасні набої";
@@ -465,6 +466,7 @@ impl WeaponStats {
             head_mult: d.head_mult,
             rpm: d.rpm,
             auto: d.auto,
+            burst: 0,
             pellets: d.pellets,
             mag: d.mag,
             reserve: d.reserve,

@@ -43,6 +43,10 @@ pub struct Player {
     pub drawn_at: f64,
     /// How much quicker than the guns allow it may run now (the holster's sprint).
     pub sprint_bonus: f32,
+    /// The fire mode chosen for each gun (`C2S::FireMode`; the rest fire as they first can).
+    pub fire_modes: Vec<(WeaponId, toon_shared::weapons::FireMode)>,
+    /// The last pull of the trigger shots came from, and how many it fired.
+    pub pull: (u16, u8),
     /// A grenade held with its pin out, and since when (server time).
     pub cook: Option<(toon_shared::weapons::Nade, f64)>,
     /// Invulnerable until this time (spawn protection).
@@ -331,6 +335,8 @@ impl Player {
             drawn_at: -100.0,
             sprint_bonus: 1.0,
             cook: None,
+            fire_modes: Vec::new(),
+            pull: (0, 0),
             protected_until: 0.0,
             shots_fired: 0,
             shots_hit: 0,
@@ -496,6 +502,15 @@ impl Player {
         } else {
             sprint * self.sprint_bonus * 1.2
         }
+    }
+
+    /// The mode the player chose for `w` (Auto if none).
+    pub fn fire_mode(&self, w: WeaponId) -> toon_shared::weapons::FireMode {
+        self.fire_modes
+            .iter()
+            .find(|(k, _)| *k == w)
+            .map(|(_, m)| *m)
+            .unwrap_or_default()
     }
 
     /// What may be moved where the server put a player (m, `move_grace`).

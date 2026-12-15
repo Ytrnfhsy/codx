@@ -526,6 +526,12 @@ pub struct GameClient {
     pub tuning: Tuning,
     /// Consecutive shots in the current burst (recoil build-up).
     shot_streak: u32,
+    /// The fire mode chosen for each gun (kept for the whole game).
+    pub fire_modes: HashMap<WeaponId, toon_shared::weapons::FireMode>,
+    /// Pulls of the trigger so far (each shot says which one fired it).
+    pull: u16,
+    /// Shots of the burst still to come from this pull.
+    burst_left: u8,
     /// Camera climb from recoil that recovers after the burst.
     recoil_accum: f32,
     /// When we last stopped sprinting (weapon raise delay).
@@ -930,6 +936,9 @@ impl GameClient {
             spread_bonus: 0.0,
             tuning: Tuning::default(),
             shot_streak: 0,
+            fire_modes: HashMap::new(),
+            pull: 0,
+            burst_left: 0,
             recoil_accum: 0.0,
             sprint_end: -10.0,
             switch_dur: 0.5,

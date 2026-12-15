@@ -95,6 +95,16 @@ impl GameClient {
             let mw = ui.width(&format!("{mag}"), 46, true);
             ui.shadowed(&format!("/ {res}"), x + mw + 8.0, y + 42.0, 24, MUTED);
             ui.shadowed(def.name(), x, y + 70.0, 18, TEXT);
+            // the fire mode, on a gun that has more than one
+            if self.fire_modes_now().len() > 1 {
+                let nw = ui.width(def.name(), 18, true);
+                let label = format!(
+                    "{} [{}]",
+                    self.fire_mode_now().label(),
+                    key(Action::FireMode)
+                );
+                ui.shadowed(&label, x + nw + 10.0, y + 70.0, 14, ACCENT);
+            }
         }
         // the weapon put away: a badge over the panel, with the key that draws it
         if self.holstered && !self.hand_empty() {

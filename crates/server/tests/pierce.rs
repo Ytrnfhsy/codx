@@ -107,6 +107,7 @@ fn row_shot(weapon: WeaponId, vest: u8) -> Vec<f32> {
             draw: 1.0,
             seen: f64::NAN,
             at: f64::NAN,
+            pull: next_pull(),
         },
     );
     for _ in 0..10 {
@@ -234,6 +235,7 @@ fn single_shot(weapon: WeaponId, draw: f32, wait: f64) -> (Vec<f32>, bool) {
             draw,
             seen: f64::NAN,
             at: f64::NAN,
+            pull: next_pull(),
         },
     );
     let mut boom = false;
@@ -281,4 +283,11 @@ fn a_bow_hits_harder_drawn_fully() {
     // claiming a full draw at once gets only what the time allowed
     let (cheat, _) = single_shot(WeaponId::Bow, 1.0, 0.0);
     assert!(cheat[0] < full[0] * 0.75, "{cheat:?} vs {full:?}");
+}
+
+/// A new pull of the trigger for every shot (single shots take one each).
+fn next_pull() -> u16 {
+    use std::sync::atomic::{AtomicU16, Ordering};
+    static PULL: AtomicU16 = AtomicU16::new(0);
+    PULL.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
 }
