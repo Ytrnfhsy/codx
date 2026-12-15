@@ -57,6 +57,54 @@ pub fn chat(input: &mut Option<(String, bool)>, k: &ChatKeys) -> Chat {
     }
 }
 
+/// Whether the game may act on this frame's keys: not while the chat had them (open,
+/// sending, put away) nor in the frame it opened. On a slow computer (a frame of 35–50 ms)
+/// the last letter and Enter come in one frame: they are the chat's alone.
+pub fn game_gets_keys(chat: &Chat, opened_now: bool) -> bool {
+    !chat.took_keys() && !opened_now
+}
+
+impl Chat {
+    /// (`game_gets_keys` for a chat that had the keys or not)
+    pub fn had(took: bool) -> Chat {
+        if took {
+            Chat::Typing
+        } else {
+            Chat::Closed
+        }
+    }
+}
+
+/// Keys still held when the chat let go of the keyboard (the letter typed just before
+/// Enter): they count for the game only once let go and pressed again. A bit per action.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Swallow {
+    mask: u64,
+}
+
+impl Swallow {
+    pub const fn new() -> Swallow {
+        Swallow { mask: 0 }
+    }
+
+    /// The chat had the keys this frame: whatever is `held` now is the chat's until let go.
+    pub fn chat_had(&mut self, held: u64) {
+        self.mask |= held;
+    }
+
+    /// A new frame with these keys held: those let go are the game's again. Returns what
+    /// the game sees held.
+    pub fn frame(&mut self, held: u64) -> u64 {
+        self.mask &= held;
+        held & !self.mask
+    }
+
+    /// Whether the game may see action `bit` this frame.
+    pub fn lets(&self, bit: u64) -> bool {
+        self.mask & bit == 0
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum EndKey {
     /// Put the report away and watch on.
@@ -90,6 +138,43 @@ pub fn end_key(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// «g4» and Enter in one frame (a slow computer): only the message, no grenade and no
+    /// killstreak; the «g» still held the next frame is not a tap of the grenade key; let
+    /// go and pressed again, it is.
+    #[test]
+    fn the_last_letters_and_enter_in_one_frame_are_only_the_chats() {
+        let mut input = Some((String::new(), false));
+        let keys = ChatKeys {
+            chars: vec!['g', '4'],
+            enter: true,
+            ..Default::default()
+        };
+        let c = chat(&mut input, &keys);
+        assert_eq!(c, Chat::Sent("g4".into(), false));
+        assert!(input.is_none());
+        assert!(
+            !game_gets_keys(&c, false),
+            "the game acted on the chat's keys"
+        );
+        // (bits: the grenade key 1, the killstreak 2)
+        let (g, ks) = (1u64, 2u64);
+        let mut sw = Swallow::default();
+        sw.frame(g | ks);
+        sw.chat_had(g | ks);
+        assert!(!sw.lets(g) && !sw.lets(ks));
+        // next frame: the chat closed, «g» still down — not the game's
+        let next = chat(&mut input, &ChatKeys::default());
+        assert!(game_gets_keys(&next, false));
+        assert_eq!(sw.frame(g), 0);
+        assert!(!sw.lets(g));
+        // let go, then pressed again: the game's
+        assert_eq!(sw.frame(0), 0);
+        assert_eq!(sw.frame(g), g);
+        assert!(sw.lets(g) && sw.lets(ks));
+        // the frame the chat opens is not the game's either
+        assert!(!game_gets_keys(&Chat::Closed, true));
+    }
 
     #[test]
     fn enter_in_the_chat_only_sends() {

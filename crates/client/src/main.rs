@@ -1022,6 +1022,7 @@ fn game_keys(g: &mut GameClient, input: &FrameInput, settings: &mut Settings) ->
     // ---- keyboard routing
     let mut chars_for_ui: Vec<char> = Vec::new();
     // (the chat open, every key of this frame is its own: see `keys`)
+    let was_open = g.chat_input.is_some();
     let chat = keys::chat(
         &mut g.chat_input,
         &keys::ChatKeys {
@@ -1032,6 +1033,7 @@ fn game_keys(g: &mut GameClient, input: &FrameInput, settings: &mut Settings) ->
         },
     );
     g.chat_took_keys = chat.took_keys();
+    let had = g.chat_took_keys;
     if let keys::Chat::Sent(t, team) = chat {
         g.send_chat(t, team);
     } else if g.chat_took_keys {
@@ -1082,6 +1084,11 @@ fn game_keys(g: &mut GameClient, input: &FrameInput, settings: &mut Settings) ->
             };
         }
     }
+    // the frame the chat sent, put away or opened is the chat's alone (the last letter
+    // and Enter come together on a slow computer); keys still held stay its own
+    let opened = !was_open && g.chat_input.is_some();
+    g.chat_took_keys = !keys::game_gets_keys(&keys::Chat::had(had), opened);
+    binds::frame_keys(g.chat_took_keys);
     chars_for_ui
 }
 
