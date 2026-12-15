@@ -62,6 +62,8 @@ pub struct SoldierPose {
     pub reload: Option<f32>,
     /// Team silhouette width (metres).
     pub outline: f32,
+    /// Leaning with the car they sit in: a turn in the world about their feet.
+    pub tilt: Quat,
 }
 
 thread_local! {
@@ -194,7 +196,10 @@ pub fn add_soldier(m: &mut ToonMesh, p: &SoldierPose) -> Vec3 {
     let mid = |g: &[Xf]| (g[ids.upper_arm[0]].t + g[ids.upper_arm[1]].t) * 0.5;
     let sway = mid(&r.globals(&local)) - mid(&r.globals(&idle));
 
-    let mut root = trs(p.pos, p.yaw, 0.0, 0.0);
+    let mut root = Mat4::from_translation(p.pos)
+        * Mat4::from_quat(p.tilt)
+        * Mat4::from_translation(-p.pos)
+        * trs(p.pos, p.yaw, 0.0, 0.0);
     let mut lean = 0.0;
     match p.stance {
         Stance::Crouch => {
@@ -436,6 +441,7 @@ mod tests {
                     melee: 0.0,
                     reload: None,
                     outline: OUTLINE,
+                    tilt: Quat::IDENTITY,
                 };
                 add_soldier(&mut m, &pose);
             }
@@ -479,6 +485,7 @@ mod fit {
                 melee: 0.0,
                 reload: None,
                 outline: OUTLINE,
+                tilt: Quat::IDENTITY,
             };
             add_soldier(&mut m, &pose);
             let top = m
@@ -538,6 +545,7 @@ mod smooth {
                     melee: 0.0,
                     reload: None,
                     outline: OUTLINE,
+                    tilt: Quat::IDENTITY,
                 };
                 let muzzle = add_soldier(&mut m, &pose);
                 prev.push(muzzle);

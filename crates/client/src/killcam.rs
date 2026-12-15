@@ -511,7 +511,7 @@ impl Killcam {
                 }
             }
         }
-        let seated: Vec<(u8, Vec3, f32)> = self
+        let seated: Vec<(u8, Vec3, f32, Quat)> = self
             .ents
             .iter()
             .filter_map(|e| match e {
@@ -520,9 +520,10 @@ impl Killcam {
                     pos,
                     yaw,
                     speed,
+                    tilt,
                     seats,
                     ..
-                } => Some((*kind, car_state(*pos, *yaw, *speed), *seats)),
+                } => Some((*kind, car_state(*pos, *yaw, *speed, *tilt), *seats)),
                 _ => None,
             })
             .flat_map(|(kind, st, seats)| {
@@ -530,7 +531,7 @@ impl Killcam {
                     .into_iter()
                     .enumerate()
                     .filter(|(_, id)| *id != 255)
-                    .map(move |(k, id)| (id, st.to_world(kind.seat(k)), st.yaw))
+                    .map(move |(k, id)| (id, st.to_body(kind.seat(k)), st.yaw, st.tilt()))
             })
             .collect();
         self.bomb = fb.bomb.clone();
@@ -622,9 +623,9 @@ impl Killcam {
             if !alive {
                 continue;
             }
-            let (yaw, stance) = match seat {
-                Some(s) => (s.2, Stance::Crouch),
-                None => (yaw, Stance::from_u8(b.stance & 3)),
+            let (yaw, stance, tilt) = match seat {
+                Some(s) => (s.2, Stance::Crouch, s.3),
+                None => (yaw, Stance::from_u8(b.stance & 3), Quat::IDENTITY),
             };
             actors.push(Actor {
                 id: b.id,
@@ -653,6 +654,7 @@ impl Killcam {
                 } else {
                     0
                 },
+                tilt,
             });
             let _ = stance_bits::PROTECTED;
         }
@@ -782,11 +784,19 @@ impl Killcam {
 }
 
 /// A car as a replay frame has it.
-pub fn car_state(pos: [f32; 3], yaw: f32, speed: f32) -> toon_shared::cars::CarState {
+pub fn car_state(
+    pos: [f32; 3],
+    yaw: f32,
+    speed: f32,
+    tilt: [i8; 2],
+) -> toon_shared::cars::CarState {
+    let (pitch, roll) = toon_shared::cars::unpack_tilt(tilt);
     toon_shared::cars::CarState {
         pos: Vec3::from_array(pos),
         yaw,
         speed,
+        pitch,
+        roll,
         ..Default::default()
     }
 }

@@ -34,7 +34,7 @@ impl Car {
         (self.state.pos + vec3(0.0, 0.55, 0.0), r)
     }
     pub fn seat_pos(&self, k: usize) -> Vec3 {
-        self.state.to_world(self.kind.seat(k))
+        self.state.to_body(self.kind.seat(k))
     }
 }
 
@@ -318,6 +318,7 @@ impl Game {
             pos: c.state.pos.to_array(),
             yaw: c.state.yaw,
             speed: c.state.speed,
+            tilt: toon_shared::cars::pack_tilt(&c.state),
             hp: ((c.hp / c.kind.health()).clamp(0.0, 1.0) * 100.0) as u8,
             seats: c.seats.map(|s| s.unwrap_or(255)),
         })

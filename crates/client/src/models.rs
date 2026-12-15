@@ -1256,10 +1256,11 @@ pub fn add_car(
     t: f32,
 ) {
     use toon_shared::cars::CarKind;
-    let rot = Mat4::from_rotation_y(s.yaw + std::f32::consts::PI);
+    // (heading and lean together)
+    let rot = Mat4::from_quat(s.rot()) * Mat4::from_rotation_y(std::f32::consts::PI);
     let worn = if hp < 35 { 0.7 } else { 1.0 };
     let mut part = |local: Vec3, half: Vec3, c: [u8; 3], outline: f32| {
-        let at = s.to_world(local);
+        let at = s.to_body(local);
         let c = toon_shared::map::shade(c, worn);
         m.boxed(&(Mat4::from_translation(at) * rot), half, c, outline);
     };

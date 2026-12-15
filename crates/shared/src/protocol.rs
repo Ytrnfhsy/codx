@@ -518,6 +518,8 @@ pub enum EntSnap {
         pos: V3,
         yaw: f32,
         speed: f32,
+        /// How it leans with the ground (`cars::pack_tilt`).
+        tilt: [i8; 2],
         /// Per cent of its health left.
         hp: u8,
         /// Who sits in each seat (255 = nobody; the driver first).

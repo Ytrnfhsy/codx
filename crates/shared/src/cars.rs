@@ -4,7 +4,7 @@
 
 use crate::physics::{Aabb, World};
 use crate::{look_dir, wrap_angle};
-use glam::{vec3, Vec3};
+use glam::{vec3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +73,10 @@ pub struct CarState {
     pub vy: f32,
     /// Which way it last ran into something: 1 forward, -1 backing, 0 nothing yet.
     pub hit: f32,
+    /// How the body leans with the ground under its wheels (radians, smoothed): nose up,
+    /// and its right side up.
+    pub pitch: f32,
+    pub roll: f32,
 }
 
 /// What the driver does: throttle and steering (-1..1), handbrake.
@@ -95,6 +99,22 @@ impl CarState {
     /// A point given relative to the car (x right, y up, z forward) in the world.
     pub fn to_world(&self, local: Vec3) -> Vec3 {
         self.pos + self.right() * local.x + Vec3::Y * local.y + self.forward() * local.z
+    }
+    /// The body's turn: heading, then its lean with the ground.
+    pub fn rot(&self) -> Quat {
+        Quat::from_rotation_y(self.yaw)
+            * Quat::from_rotation_x(self.pitch)
+            * Quat::from_rotation_z(self.roll)
+    }
+    /// The lean alone, as a turn in the world (about the car's feet): what tilts its
+    /// sitters along with it, whichever way they look.
+    pub fn tilt(&self) -> Quat {
+        self.rot() * Quat::from_rotation_y(-self.yaw)
+    }
+    /// A point of the body (x right, y up, z forward) in the world, leaning with it: seats,
+    /// the model's parts. (`to_world` keeps level: where the wheels and bumpers reach.)
+    pub fn to_body(&self, local: Vec3) -> Vec3 {
+        self.pos + self.rot() * vec3(local.x, local.y, -local.z)
     }
     pub fn velocity(&self) -> Vec3 {
         self.forward() * self.speed + Vec3::Y * self.vy
@@ -192,9 +212,59 @@ fn settle(s: &mut CarState, kind: CarKind, to: Vec3, y: f32, dt: f32) {
     }
 }
 
+/// Steepest lean the body takes (radians, about 29°).
+const MAX_TILT: f32 = 0.5;
+
+/// The lean in a network message: hundredths of a radian, pitch then roll.
+pub fn pack_tilt(s: &CarState) -> [i8; 2] {
+    let q = |a: f32| (a * 100.0).round().clamp(-127.0, 127.0) as i8;
+    [q(s.pitch), q(s.roll)]
+}
+
+/// Back from `pack_tilt`: pitch, roll.
+pub fn unpack_tilt(t: [i8; 2]) -> (f32, f32) {
+    (t[0] as f32 / 100.0, t[1] as f32 / 100.0)
+}
+
+/// How the body would lean standing where it is: from the heights under its four wheels
+/// (a wheel over nothing, or against a wall, counts as level with the car). A boat sits
+/// level: the water has no waves.
+fn lean_at(world: &World, kind: CarKind, s: &CarState) -> (f32, f32) {
+    if kind == CarKind::Boat {
+        return (0.0, 0.0);
+    }
+    let (hx, hz) = kind.half();
+    let (wx, wz) = (hx, hz - 0.8);
+    let h = |x: f32, z: f32| {
+        let q = s.to_world(vec3(x, 0.0, z));
+        world
+            .floor_below(vec3(q.x, s.pos.y + 0.9, q.z), 2.4)
+            .unwrap_or(s.pos.y)
+    };
+    let (fl, fr, bl, br) = (h(-wx, wz), h(wx, wz), h(-wx, -wz), h(wx, -wz));
+    let pitch = ((fl + fr) * 0.5 - (bl + br) * 0.5).atan2(2.0 * wz);
+    let roll = ((fr + br) * 0.5 - (fl + bl) * 0.5).atan2(2.0 * wx);
+    (
+        pitch.clamp(-MAX_TILT, MAX_TILT),
+        roll.clamp(-MAX_TILT, MAX_TILT),
+    )
+}
+
 /// One step of driving. Returns the speed of a crash: what of the car's speed went into
-/// what it ran into (0 when nothing was hit, little when it only grazed it).
+/// what it ran into (0 when nothing was hit, little when it only grazed it). The body then
+/// leans towards the ground under its wheels, smoothly (in the air it keeps its lean).
 pub fn car_step(world: &World, kind: CarKind, s: &mut CarState, inp: CarInput, dt: f32) -> f32 {
+    let crash = drive(world, kind, s, inp, dt);
+    if s.vy == 0.0 {
+        let (p, r) = lean_at(world, kind, s);
+        let k = 1.0 - (-10.0 * dt).exp();
+        s.pitch += (p - s.pitch) * k;
+        s.roll += (r - s.roll) * k;
+    }
+    crash
+}
+
+fn drive(world: &World, kind: CarKind, s: &mut CarState, inp: CarInput, dt: f32) -> f32 {
     let max = kind.max_speed();
     let throttle = inp.throttle.clamp(-1.0, 1.0);
     let steer = inp.steer.clamp(-1.0, 1.0);
@@ -295,6 +365,7 @@ mod tests {
     use super::*;
     use crate::map::MapId;
     use glam::vec2;
+    use std::f32::consts::PI;
 
     /// Rammed into a wall with the wheel turned towards it, a jeep still backs out and
     /// drives away; one wedged in already backs out too.
@@ -493,5 +564,110 @@ mod tests {
             );
         }
         assert!((b.pos.y - (w - 0.15)).abs() < 0.01);
+    }
+
+    /// Bare ground rising to the east (x 0..30) at 0.3 (about 17°), level elsewhere.
+    fn hill() -> World {
+        use crate::map::Map;
+        let (lo, hi) = (vec2(-40.0, -40.0), vec2(60.0, 40.0));
+        let mut hm = crate::terrain::Heightmap::flat(lo, hi, 1.0, 0.0);
+        for j in 0..hm.h {
+            for i in 0..hm.w {
+                let x = hm.point(i, j).x;
+                hm.set(i, j, x.clamp(0.0, 30.0) * 0.3);
+            }
+        }
+        World::from_map(&Map {
+            id: MapId::Depot,
+            name: "hill",
+            min: lo,
+            max: hi,
+            boxes: Vec::new(),
+            ladders: Vec::new(),
+            spawns: [Vec::new(), Vec::new()],
+            bomb: Vec3::ZERO,
+            sites: [Vec3::ZERO; 2],
+            sky: [0; 3],
+            fog: [0; 3],
+            tint: [1.0; 3],
+            terrain: Some(std::sync::Arc::new(hm)),
+            loot: Vec::new(),
+            nav_detail: Vec::new(),
+            car_spots: Vec::new(),
+            doors: Vec::new(),
+            places: Vec::new(),
+        })
+    }
+
+    /// Up a slope the jeep's nose rises, across it its uphill side does, on the level it
+    /// sits level; the lean comes on smoothly, the seats lean with it, and it survives the
+    /// trip over the network.
+    #[test]
+    fn a_jeep_leans_with_the_ground_under_its_wheels() {
+        let world = hill();
+        let slope = 0.3f32.atan();
+        let dt = 1.0 / 60.0;
+        let east = -PI / 2.0;
+        let go = CarInput {
+            throttle: 0.5,
+            steer: 0.0,
+            brake: false,
+        };
+        // from the level up the slope, eastwards
+        let mut s = CarState {
+            pos: vec3(-15.0, 0.0, 0.0),
+            yaw: east,
+            ..Default::default()
+        };
+        let (mut climbed, mut last) = (false, (0.0f32, 0.0f32));
+        for _ in 0..(6.0 / dt) as usize {
+            car_step(&world, CarKind::Jeep, &mut s, go, dt);
+            // never snaps from one lean to another
+            assert!(
+                (s.pitch - last.0).abs() < 0.06 && (s.roll - last.1).abs() < 0.06,
+                "jumped from {last:?} to {:?}",
+                (s.pitch, s.roll)
+            );
+            last = (s.pitch, s.roll);
+            if s.pos.x < -4.0 {
+                assert!(s.pitch.abs() < 0.01, "level ground: {}", s.pitch);
+            }
+            if (8.0..25.0).contains(&s.pos.x) {
+                climbed = true;
+                assert!(
+                    (s.pitch - slope).abs() < 0.03,
+                    "uphill: {} at {}",
+                    s.pitch,
+                    s.pos
+                );
+                assert!(s.roll.abs() < 0.01, "uphill roll: {}", s.roll);
+                // the front seats sit higher than the back ones
+                let (f, b) = (
+                    s.to_body(CarKind::Jeep.seat(0)),
+                    s.to_body(CarKind::Jeep.seat(2)),
+                );
+                assert!(f.y > b.y + 0.25, "seats {f} {b}");
+            }
+        }
+        assert!(climbed, "never got up the slope: {}", s.pos);
+        // halfway up, heading north: the right (east) side is the uphill one
+        let mut s = CarState {
+            pos: vec3(15.0, 4.5, 20.0),
+            yaw: 0.0,
+            ..Default::default()
+        };
+        for _ in 0..(1.5 / dt) as usize {
+            car_step(&world, CarKind::Jeep, &mut s, go, dt);
+        }
+        assert!((s.roll - slope).abs() < 0.03, "across: {}", s.roll);
+        assert!(s.pitch.abs() < 0.02, "across pitch: {}", s.pitch);
+        let (r, l) = (
+            s.to_body(CarKind::Jeep.seat(1)),
+            s.to_body(CarKind::Jeep.seat(0)),
+        );
+        assert!(r.y > l.y + 0.2, "right seat {r} left {l}");
+        // over the network, to a hundredth of a radian
+        let (p, r) = unpack_tilt(pack_tilt(&s));
+        assert!((p - s.pitch).abs() <= 0.005 && (r - s.roll).abs() <= 0.005);
     }
 }

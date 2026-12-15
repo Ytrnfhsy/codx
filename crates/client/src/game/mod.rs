@@ -121,8 +121,16 @@ pub struct CarView {
 
 impl CarView {
     pub fn seat_pos(&self, k: usize) -> Vec3 {
-        self.state.to_world(self.kind.seat(k))
+        self.state.to_body(self.kind.seat(k))
     }
+}
+
+/// How steeply a leaning car's floor rises along a heading (radians): what the driver's
+/// view tips by looking that way.
+pub fn car_view_slope(s: &toon_shared::cars::CarState, yaw: f32) -> f32 {
+    let up = s.rot() * Vec3::Y;
+    let h = look_dir(yaw, 0.0);
+    (-up.dot(h)).atan2(up.y)
 }
 
 /// The footstep of somebody standing at `pos`: soft on the bare ground of a big map
@@ -1241,12 +1249,14 @@ impl GameClient {
     }
 
     /// Where somebody sits in a car (in the car as we draw it).
-    fn seated_at(&self, id: u8) -> Option<(Vec3, f32)> {
+    /// Where somebody sits in a car (in the car as we draw it), which way it heads and how
+    /// it leans.
+    fn seated_at(&self, id: u8) -> Option<(Vec3, f32, Quat)> {
         self.cars.values().find_map(|c| {
             c.seats
                 .iter()
                 .position(|s| *s == id)
-                .map(|k| (c.seat_pos(k), c.state.yaw))
+                .map(|k| (c.seat_pos(k), c.state.yaw, c.state.tilt()))
         })
     }
 
@@ -1334,14 +1344,20 @@ impl GameClient {
             ((self.now * 53.0).sin() as f32) * self.shake * 0.02,
             ((self.now * 61.0).cos() as f32) * self.shake * 0.02,
         );
-        // in a car: from behind and above it
-        if let Some((c, _)) = self.seat() {
+        // in a car: from behind and above it, over its roof as it leans; the driver's view
+        // also tips with the slope it looks along (a passenger's stays where they aim)
+        if let Some((c, k)) = self.seat() {
             let dir = look_dir(self.yaw, self.pitch.min(0.6));
-            let mut cam = c.state.pos + vec3(0.0, 2.4, 0.0) - dir * 7.5;
+            let mut cam = c.state.to_body(vec3(0.0, 2.4, 0.0)) - dir * 7.5;
             if let Some(g) = self.world.ground(cam.x, cam.z) {
                 cam.y = cam.y.max(g + 0.8);
             }
-            return (cam, self.yaw, self.pitch);
+            let pitch = if k == 0 {
+                self.pitch + car_view_slope(&c.state, self.yaw)
+            } else {
+                self.pitch
+            };
+            return (cam, self.yaw, pitch);
         }
         if self.alive {
             let s = self.sway_offset();
@@ -1502,5 +1518,27 @@ mod tests {
         }
         assert!(!s.first(4999));
         assert!(s.first(5), "long forgotten");
+    }
+
+    /// Up a slope the driver's view tips up looking ahead, down looking back, and stays
+    /// level looking across it.
+    #[test]
+    fn the_drivers_view_tips_with_the_slope() {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        let s = toon_shared::cars::CarState {
+            yaw: 0.4,
+            pitch: 0.2,
+            ..Default::default()
+        };
+        let v = |yaw: f32| super::car_view_slope(&s, yaw);
+        assert!((v(0.4) - 0.2).abs() < 1e-4, "ahead {}", v(0.4));
+        assert!((v(0.4 + PI) + 0.2).abs() < 1e-4, "back {}", v(0.4 + PI));
+        assert!(
+            v(0.4 + FRAC_PI_2).abs() < 1e-4,
+            "across {}",
+            v(0.4 + FRAC_PI_2)
+        );
+        let level = toon_shared::cars::CarState::default();
+        assert_eq!(super::car_view_slope(&level, 1.0), 0.0);
     }
 }
