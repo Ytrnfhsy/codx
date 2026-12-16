@@ -188,7 +188,7 @@ impl Game {
             C2S::Chat { text, team_only } => self.on_chat(id, text, team_only),
             C2S::Rcon { seq, proof, cmd } => self.on_rcon(id, seq, &proof, &cmd),
             C2S::Pong(ms) => {
-                let now_ms = (self.time * 1000.0) as u32;
+                let now_ms = self.clock_ms();
                 if let Some(p) = self.pm(id) {
                     let rtt = now_ms.wrapping_sub(ms) as f32 / 1000.0;
                     if rtt < 2.0 {
