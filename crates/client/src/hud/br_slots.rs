@@ -4,10 +4,11 @@
 
 use super::icons::{draw_icon, Icon};
 use super::*;
-use crate::inv_ui::{Drag, Menu, Picker, Target};
+use crate::inv_ui::{Drag, Dst, Fit, Menu, Picker, Src, Target, DOUBLE_CLICK};
 use toon_shared::inventory::{
-    armor_durability, helmet_durability, level_name, mod_name, sight_name, AmmoType, Bag,
-    Throwables, MAX_LEVEL,
+    armor_durability, helmet_durability, level_name, mod_name, port_name, ports, AmmoType, Bag,
+    Throwables, MAX_LEVEL, MOD_COMPENSATOR, MOD_EXTMAG, MOD_GRIP, MOD_SUPPRESSOR, PORT_MAG,
+    PORT_MUZZLE, PORT_SIGHT,
 };
 use toon_shared::protocol::{EntSnap, LootKind, C2S};
 
@@ -15,6 +16,10 @@ use toon_shared::protocol::{EntSnap, LootKind, C2S};
 const COLS: usize = 7;
 const CELL: f32 = 84.0;
 const GAP: f32 = 8.0;
+/// A gun's card (with its row of attachment cells), a cell in that row.
+const GUN_H: f32 = 112.0;
+const PORT_W: f32 = 60.0;
+const PORT_H: f32 = 42.0;
 
 /// A picture for a kind of thing in a cell, `sz` across, centred on (cx, cy).
 fn draw_bag_icon(b: Bag, cx: f32, cy: f32, sz: f32) {
@@ -146,12 +151,73 @@ fn draw_bag_icon(b: Bag, cx: f32, cy: f32, sz: f32) {
             sz,
             Color::from_rgba(230, 230, 235, 255),
         ),
-        Bag::Mod(_) => {
-            // a part: a short tube with a ring
-            let c = Color::from_rgba(150, 155, 165, 255);
-            round_rect(cx - 10.0 * u, cy - 3.0 * u, 20.0 * u, 6.0 * u, 2.0 * u, c);
-            draw_rectangle(cx - 2.0 * u, cy - 6.0 * u, 4.0 * u, 12.0 * u, c);
+        Bag::Mod(k) => draw_mod_icon(k, cx, cy, sz, Color::from_rgba(150, 155, 165, 255)),
+    }
+}
+
+/// An attachment of a kind (`MOD_*`): a long tube, a short slotted one, a curved
+/// magazine, a grip.
+fn draw_mod_icon(kind: u8, cx: f32, cy: f32, sz: f32, c: Color) {
+    let u = sz / 24.0;
+    match kind {
+        MOD_SUPPRESSOR => {
+            round_rect(cx - 11.0 * u, cy - 3.5 * u, 22.0 * u, 7.0 * u, 3.0 * u, c);
+            draw_rectangle(cx - 11.0 * u, cy - 1.0 * u, 2.0 * u, 2.0 * u, BLACK);
         }
+        MOD_COMPENSATOR => {
+            round_rect(cx - 6.0 * u, cy - 3.5 * u, 12.0 * u, 7.0 * u, 1.5 * u, c);
+            for i in 0..3 {
+                draw_rectangle(
+                    cx + (-4.0 + i as f32 * 3.0) * u,
+                    cy - 3.5 * u,
+                    1.2 * u,
+                    3.0 * u,
+                    BLACK,
+                );
+            }
+        }
+        MOD_EXTMAG => {
+            // a magazine curving forward
+            for i in 0..4 {
+                let t = i as f32;
+                draw_rectangle(
+                    cx - 3.5 * u + t * 1.2 * u,
+                    cy - 9.0 * u + t * 4.5 * u,
+                    7.0 * u,
+                    5.0 * u,
+                    c,
+                );
+            }
+        }
+        MOD_GRIP => {
+            draw_rectangle(cx - 8.0 * u, cy - 7.0 * u, 16.0 * u, 3.5 * u, c);
+            round_rect(cx - 3.0 * u, cy - 5.0 * u, 6.0 * u, 14.0 * u, 2.0 * u, c);
+        }
+        _ => {
+            round_rect(cx - 10.0 * u, cy - 3.0 * u, 20.0 * u, 6.0 * u, 2.0 * u, c);
+        }
+    }
+}
+
+/// An empty place on a gun: what goes there, as an outline's picture.
+fn draw_port_icon(port: u8, cx: f32, cy: f32, sz: f32, c: Color) {
+    match port {
+        PORT_SIGHT => draw_icon(Icon::Scope, cx, cy, sz, c),
+        PORT_MUZZLE => draw_mod_icon(MOD_SUPPRESSOR, cx, cy, sz, c),
+        PORT_MAG => draw_mod_icon(MOD_EXTMAG, cx, cy, sz, c),
+        _ => draw_mod_icon(MOD_GRIP, cx, cy, sz, c),
+    }
+}
+
+/// A short name under an attachment's cell.
+fn port_short(b: Bag) -> String {
+    match b {
+        Bag::Sight(l) => toon_shared::inventory::sight_short(l).into(),
+        Bag::Mod(MOD_SUPPRESSOR) => t_("Глушник", "Suppr."),
+        Bag::Mod(MOD_COMPENSATOR) => t_("Компенс.", "Comp."),
+        Bag::Mod(MOD_EXTMAG) => t_("Магазин+", "Ext. mag"),
+        Bag::Mod(MOD_GRIP) => t_("Руків'я", "Grip"),
+        b => b.name(),
     }
 }
 
@@ -208,6 +274,12 @@ impl GameClient {
             frags: self.grenades,
             smokes: self.smokes,
         }
+    }
+
+    /// The guns in the hand slots (None: none there).
+    fn guns(&self) -> crate::inv_ui::Guns {
+        let empty = self.br.as_ref().map_or(0b11, |b| b.empty);
+        [0, 1].map(|k| (empty & (1 << k) == 0).then_some(self.weapons[k].0))
     }
 
     /// Cells taken and cells there are, in a battle royale.
@@ -288,29 +360,24 @@ impl GameClient {
                 ));
             }
             Target::Gun(k) => {
-                let ks = k as usize & 1;
-                if inv.sights[ks] > 0 {
-                    v.push((
-                        t_("Зняти приціл у рюкзак", "Sight off, into the backpack"),
-                        TEXT,
-                        Act::Send(C2S::Item(ItemAction::DetachSight(k))),
-                    ));
+                for (label, a) in crate::inv_ui::gun_menu(&inv, k) {
+                    let c = if matches!(a, ItemAction::Drop(..)) {
+                        BAD
+                    } else {
+                        TEXT
+                    };
+                    v.push((label.to_string(), c, Act::Send(C2S::Item(a))));
                 }
-                if inv.mods[ks].iter().any(|m| *m != 0) {
-                    v.push((
-                        t_(
-                            "Зняти обвіси в рюкзак",
-                            "Attachments off, into the backpack",
-                        ),
-                        TEXT,
-                        Act::Send(C2S::Item(ItemAction::DetachMods(k))),
-                    ));
+            }
+            Target::Port(k, port) => {
+                for (label, a) in crate::inv_ui::port_menu(&inv, k, port, self.guns()) {
+                    let c = if matches!(a, ItemAction::DropAttached { .. }) {
+                        BAD
+                    } else {
+                        TEXT
+                    };
+                    v.push((label, c, Act::Send(C2S::Item(a))));
                 }
-                v.push((
-                    t_("Викинути зброю", "Drop the gun"),
-                    BAD,
-                    drop(Item::Weapon(k), 1),
-                ));
             }
             Target::Wear(item) => {
                 v.push((t_("Викинути", "Drop"), BAD, drop(item, 1)));
@@ -388,13 +455,26 @@ impl GameClient {
         );
         ly += 12.0;
         let mut menu_for: Option<Target> = None;
-        let card = |ui: &Ui, ly: f32, title: &str, sub: &str, sub_c: Color, badge: Option<&str>| {
-            let hot = !modal && inside(lx, ly, lw, 62.0);
+        let guns = self.guns();
+        let dragging = self.inv_ui.drag.filter(|d| d.moved);
+        // what a press of the left button is on: a drag starts there, two make a double
+        // click (what the place holds, for a drag: None when nothing can be dragged)
+        let mut press: Option<(Src, Option<(Bag, u16)>)> = None;
+        // the place on a gun under the mouse
+        let mut port_hover: Option<(u8, u8, Option<Bag>)> = None;
+        let card = |ui: &Ui,
+                    ly: f32,
+                    h: f32,
+                    title: &str,
+                    sub: &str,
+                    sub_c: Color,
+                    badge: Option<&str>| {
+            let hot = !modal && inside(lx, ly, lw, h);
             soft_rect(
                 lx,
                 ly,
                 lw,
-                62.0,
+                h,
                 Color::new(0.0, 0.0, 0.0, if hot { 0.5 } else { 0.35 }),
             );
             let tx = if let Some(b) = badge {
@@ -424,28 +504,108 @@ impl GameClient {
         for k in 0..2usize {
             let (wid, mag, res) = self.weapons[k];
             let badge = Some(if k == 0 { "1" } else { "2" });
-            if br.empty & (1 << k) != 0 {
-                card(ui, ly, t("— порожньо —", "— empty —"), "", MUTED, badge);
-            } else {
-                let mut on: Vec<String> = Vec::new();
-                if inv.sights[k] > 0 {
-                    on.push(sight_name(inv.sights[k]).to_lowercase());
+            if guns[k].is_none() {
+                card(
+                    ui,
+                    ly,
+                    GUN_H,
+                    t("— порожньо —", "— empty —"),
+                    "",
+                    MUTED,
+                    badge,
+                );
+                ly += GUN_H + 8.0;
+                continue;
+            }
+            let hot = card(
+                ui,
+                ly,
+                GUN_H,
+                wid.def().name(),
+                &format!("{mag} / {res}"),
+                MUTED,
+                badge,
+            );
+            // a cell for each place the gun has: what is on it, or what would go there
+            let py = ly + 62.0;
+            for (i, port) in ports(wid).into_iter().enumerate() {
+                let px = lx + 12.0 + i as f32 * (PORT_W + 6.0);
+                let on = inv.on_port(k, port);
+                let over = !modal && inside(px, py, PORT_W, PORT_H);
+                let fit =
+                    dragging.map(|d| crate::inv_ui::port_fit(d.bag, d.src, k as u8, port, guns));
+                let dim = fit == Some(Fit::Other);
+                let from_here = dragging.is_some_and(|d| {
+                    d.src
+                        == (Src::Port {
+                            slot: k as u8,
+                            port,
+                        })
+                });
+                soft_rect(
+                    px,
+                    py,
+                    PORT_W,
+                    PORT_H,
+                    match fit {
+                        Some(Fit::Yes) => Color::new(0.2, 0.6, 0.3, if over { 0.75 } else { 0.5 }),
+                        Some(Fit::No) => Color::new(0.65, 0.18, 0.18, 0.5),
+                        _ => Color::new(0.12, 0.14, 0.22, if on.is_some() { 0.95 } else { 0.6 }),
+                    },
+                );
+                let edge = match fit {
+                    Some(Fit::Yes) => Some((GOOD, 3.0)),
+                    Some(Fit::No) => Some((BAD, 3.0)),
+                    _ if over => Some((ACCENT, 2.0)),
+                    _ if on.is_none() => {
+                        Some((with_alpha(MUTED, if dim { 0.2 } else { 0.45 }), 1.0))
+                    }
+                    _ => None,
+                };
+                if let Some((c, th)) = edge {
+                    draw_rectangle_lines(px, py, PORT_W, PORT_H, th, c);
                 }
-                for m in inv.mods[k] {
-                    if m != 0 {
-                        on.push(mod_name(m).to_lowercase());
+                let (icx, icy) = (px + PORT_W / 2.0, py + 16.0);
+                let label = match on {
+                    Some(b) if !from_here => {
+                        draw_bag_icon(b, icx, icy, 22.0);
+                        (port_short(b), TEXT)
+                    }
+                    _ => {
+                        let a = if dim { 0.2 } else { 0.45 };
+                        draw_port_icon(port, icx, icy, 20.0, with_alpha(MUTED, a));
+                        (port_name(port).to_string(), with_alpha(MUTED, a + 0.2))
+                    }
+                };
+                let name = ui.fit(&label.0, 10, false, PORT_W - 4.0);
+                let nw = ui.width(&name, 10, false);
+                ui.text(
+                    &name,
+                    px + (PORT_W - nw) / 2.0,
+                    py + PORT_H - 5.0,
+                    10,
+                    label.1,
+                );
+                if over {
+                    port_hover = Some((k as u8, port, on));
+                    if let Some(b) = on {
+                        press = Some((
+                            Src::Port {
+                                slot: k as u8,
+                                port,
+                            },
+                            Some((b, 1)),
+                        ));
                     }
                 }
-                let sub = if on.is_empty() {
-                    format!("{mag} / {res}")
-                } else {
-                    format!("{mag} / {res} · + {}", on.join(" · "))
-                };
-                if card(ui, ly, wid.def().name(), &sub, MUTED, badge) && rmb {
-                    menu_for = Some(Target::Gun(k as u8));
-                }
             }
-            ly += 72.0;
+            if hot && rmb {
+                menu_for = Some(match port_hover {
+                    Some((slot, port, Some(_))) => Target::Port(slot, port),
+                    _ => Target::Gun(k as u8),
+                });
+            }
+            ly += GUN_H + 8.0;
         }
         use toon_shared::protocol::Item;
         let gear: [(String, String, Color, Option<Item>); 3] = [
@@ -508,20 +668,38 @@ impl GameClient {
             },
         ];
         for (title, sub, c, item) in &gear {
-            if card(ui, ly, title, sub, *c, None) && rmb {
+            if card(ui, ly, 62.0, title, sub, *c, None) && rmb {
                 if let Some(i) = item {
                     menu_for = Some(Target::Wear(*i));
                 }
             }
-            ly += 72.0;
+            ly += 70.0;
         }
-        ui.text(
-            t("ПКМ — що зробити", "RMB — what to do"),
-            lx,
-            ly + 10.0,
-            13,
-            with_alpha(MUTED, 0.8),
-        );
+        for (i, line) in [
+            t(
+                "ПКМ — що зробити · тягни — перемістити",
+                "RMB — what to do · drag — move",
+            ),
+            t(
+                "Подвійний клік: у рюкзаку — викинути,",
+                "Double click: in the backpack — drop,",
+            ),
+            t(
+                "на обвісі — зняти, на землі — підняти",
+                "on an attachment — off, on the ground — take",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            ui.text(
+                line,
+                lx,
+                ly + 8.0 + i as f32 * 17.0,
+                13,
+                with_alpha(MUTED, 0.8),
+            );
+        }
 
         // ---- the right: the backpack's grid, in the player's order
         let gx = lx + lw + 24.0;
@@ -555,7 +733,10 @@ impl GameClient {
                 gy + (i / COLS) as f32 * (CELL + GAP),
             )
         };
-        let dragging = self.inv_ui.drag.filter(|d| d.moved);
+        let grid_h = rows as f32 * (CELL + GAP) - GAP;
+        // something off a gun or off the ground held over the backpack: it goes in
+        let onto_bag = dragging.is_some_and(|d| !matches!(d.src, Src::Cell(_)))
+            && inside(gx, gy, grid_w, grid_h);
         for i in 0..most {
             let (cx, cy) = cell_at(i);
             let over = !modal && inside(cx, cy, CELL, CELL);
@@ -604,7 +785,7 @@ impl GameClient {
             if over {
                 hover = Some(i);
             }
-            let dragged = self.inv_ui.drag.is_some_and(|d| d.moved && d.bag == b);
+            let dragged = dragging.is_some_and(|d| d.src == Src::Cell(i as u16));
             let selected = self
                 .inv_ui
                 .menu
@@ -616,7 +797,7 @@ impl GameClient {
                 CELL,
                 Color::new(0.12, 0.14, 0.22, if dragged { 0.5 } else { 0.95 }),
             );
-            if over || selected || dragging.is_some_and(|d| d.bag != b) && over {
+            if over && !onto_bag || selected {
                 draw_rectangle_lines(cx, cy, CELL, CELL, 3.0, ACCENT);
             }
             draw_bag_icon(b, cx + CELL / 2.0, cy + 36.0, 30.0);
@@ -650,17 +831,12 @@ impl GameClient {
             let name = ui.fit(&short_name(b), 11, false, CELL - 10.0);
             ui.text(&name, cx + 5.0, cy + CELL - 6.0, 11, MUTED);
         }
+        if onto_bag {
+            draw_rectangle_lines(gx - 4.0, gy - 4.0, grid_w + 8.0, grid_h + 8.0, 3.0, GOOD);
+        }
         if let Some(i) = hover {
             let (b, n) = stacks[i];
-            if lmb {
-                self.inv_ui.drag = Some(Drag {
-                    bag: b,
-                    n,
-                    from: (mx, my),
-                    moved: false,
-                    half: false,
-                });
-            }
+            press = Some((Src::Cell(i as u16), Some((b, n))));
             if rmb {
                 menu_for = Some(Target::Cell(b, n));
             }
@@ -710,7 +886,8 @@ impl GameClient {
 
         // ---- the ground near by: what lies there and whether it fits; drop onto it
         let (fx, fy, fw, fh) = (gx, y + ph - 130.0, grid_w, 110.0);
-        let onto_ground = dragging.is_some() && inside(fx, fy, fw, fh);
+        let onto_ground = dragging.is_some_and(|d| !matches!(d.src, Src::Ground { .. }))
+            && inside(fx, fy, fw, fh);
         if onto_ground {
             soft_rect(fx, fy, fw, fh, Color::new(1.0, 0.8, 0.3, 0.12));
         }
@@ -728,7 +905,7 @@ impl GameClient {
         );
         ui.bold(
             t(
-                "Земля поруч — перетягни сюди, щоб викинути (з Shift — половину)",
+                "Земля поруч — тягни сюди, щоб викинути (з Shift — половину)",
                 "The ground near by — drag here to drop (with Shift: half)",
             ),
             fx + 14.0,
@@ -737,29 +914,44 @@ impl GameClient {
             MUTED,
         );
         let me = self.body.pos;
-        let mut near: Vec<(LootKind, u16, f32)> = self
+        let mut near: Vec<(LootKind, u16, f32, u16)> = self
             .ents
             .iter()
             .filter_map(|e| match e {
                 EntSnap::Loot {
-                    kind, amount, pos, ..
+                    id,
+                    kind,
+                    amount,
+                    pos,
                 } => {
                     let d = Vec3::from_array(*pos).distance(me);
-                    (d < 4.0).then_some((*kind, *amount, d))
+                    (d < 4.0).then_some((*kind, *amount, d, *id))
                 }
                 _ => None,
             })
             .collect();
         near.sort_by(|a, b| a.2.total_cmp(&b.2));
-        for (k, (kind, amount, _)) in near.iter().take(3).enumerate() {
-            let tx = fx + 14.0 + k as f32 * (fw - 28.0) / 3.0;
+        let col = (fw - 28.0) / 3.0;
+        for (k, (kind, amount, _, ent)) in near.iter().take(3).enumerate() {
+            let tx = fx + 14.0 + k as f32 * col;
+            // each a thing to drag onto a gun or into the backpack, or to double click
+            let (ix, iy, iw, ih) = (tx - 8.0, fy + 38.0, col - 6.0, 62.0);
+            let src = Src::Ground { ent: *ent };
+            let held = dragging.is_some_and(|d| d.src == src);
+            if !modal && dragging.is_none() && inside(ix, iy, iw, ih) {
+                soft_rect(ix, iy, iw, ih, Color::new(1.0, 1.0, 1.0, 0.06));
+                draw_rectangle_lines(ix, iy, iw, ih, 2.0, ACCENT);
+                press = Some((src, bag_of(*kind).map(|b| (b, *amount))));
+            } else if held {
+                soft_rect(ix, iy, iw, ih, Color::new(0.0, 0.0, 0.0, 0.25));
+            }
             let label = match kind {
                 LootKind::Armor(_) | LootKind::Helmet(_) | LootKind::Backpack(_) => kind.name(),
                 _ if *amount > 1 => format!("{} ×{amount}", kind.name()),
                 _ => kind.name(),
             };
             ui.bold(
-                &ui.fit(&label, 15, true, (fw - 28.0) / 3.0 - 10.0),
+                &ui.fit(&label, 15, true, col - 10.0),
                 tx,
                 fy + 58.0,
                 15,
@@ -796,7 +988,36 @@ impl GameClient {
             ui.text(t("нічого", "nothing"), fx + 14.0, fy + 62.0, 14, MUTED);
         }
 
-        // ---- dragging: a ghost under the cursor; let go on a cell, on the ground
+        // ---- a press: a drag begins (it moves once the mouse does), or a double click
+        if lmb && !modal {
+            if let Some((src, what)) = press {
+                let now = self.now;
+                let twice = self
+                    .inv_ui
+                    .last_click
+                    .is_some_and(|(s, at)| s == src && now - at < DOUBLE_CLICK);
+                if twice {
+                    self.inv_ui.last_click = None;
+                    self.inv_ui.drag = None;
+                    if let Some(a) = crate::inv_ui::double_click(src, what) {
+                        acts.push(Act::Send(C2S::Item(a)));
+                    }
+                } else {
+                    self.inv_ui.last_click = Some((src, now));
+                    self.inv_ui.drag = what.map(|(bag, n)| Drag {
+                        src,
+                        bag,
+                        n,
+                        from: (mx, my),
+                        moved: false,
+                        half: false,
+                    });
+                }
+            }
+        }
+
+        // ---- dragging: a ghost under the cursor; let go on a gun's cell, in the
+        // backpack, on the ground
         if let Some(d) = &mut self.inv_ui.drag {
             if !d.moved && (vec2(mx, my) - vec2(d.from.0, d.from.1)).length() > 6.0 {
                 d.moved = true;
@@ -807,34 +1028,56 @@ impl GameClient {
             }
         }
         if let Some(d) = self.inv_ui.drag.filter(|d| d.moved) {
+            // (beside the cursor, not over the place it is let go on)
             soft_rect(
-                mx - 30.0,
-                my - 30.0,
-                60.0,
-                60.0,
+                mx + 10.0,
+                my + 6.0,
+                48.0,
+                48.0,
                 Color::new(0.12, 0.14, 0.22, 0.85),
             );
-            draw_bag_icon(d.bag, mx, my - 4.0, 26.0);
+            draw_bag_icon(d.bag, mx + 34.0, my + 30.0, 24.0);
+            // over a gun's cell it does not fit: why not
+            if let Some((slot, port, _)) = port_hover {
+                if crate::inv_ui::port_fit(d.bag, d.src, slot, port, guns) == Fit::No {
+                    let why = t("не підходить до цієї зброї", "does not fit this gun");
+                    let ww = ui.width(why, 13, true);
+                    soft_rect(
+                        mx + 62.0,
+                        my + 18.0,
+                        ww + 12.0,
+                        22.0,
+                        Color::new(0.0, 0.0, 0.0, 0.8),
+                    );
+                    ui.bold(why, mx + 68.0, my + 34.0, 13, BAD);
+                }
+            }
         }
         if released {
             if let Some(d) = self.inv_ui.drag.take().filter(|d| d.moved) {
-                if onto_ground {
-                    let half = d.half;
-                    acts.push(Act::Send(C2S::Item(
-                        toon_shared::protocol::ItemAction::Drop(
-                            crate::inv_ui::item_of(d.bag),
-                            crate::inv_ui::dropped(d.n, half),
-                        ),
-                    )));
-                } else if let Some(&(onto, _)) = (0..stacks.len())
-                    .find(|i| {
-                        let (cx, cy) = cell_at(*i);
-                        inside(cx, cy, CELL, CELL)
-                    })
-                    .and_then(|i| stacks.get(i))
-                {
-                    if crate::inv_ui::move_before(&mut self.inv_ui.order, d.bag, onto) {
-                        self.inv_ui.order_changed = true;
+                let dst = if let Some((slot, port, _)) = port_hover {
+                    Some(Dst::Port { slot, port })
+                } else if onto_ground {
+                    Some(Dst::Ground)
+                } else if inside(gx, gy, grid_w, grid_h) {
+                    Some(Dst::Backpack)
+                } else {
+                    None
+                };
+                if let Some(a) = dst.and_then(|dst| crate::inv_ui::drop_action(&d, dst, guns)) {
+                    acts.push(Act::Send(C2S::Item(a)));
+                } else if dst == Some(Dst::Backpack) && matches!(d.src, Src::Cell(_)) {
+                    // a cell onto another: only the order of the kinds changes
+                    if let Some(&(onto, _)) = (0..stacks.len())
+                        .find(|i| {
+                            let (cx, cy) = cell_at(*i);
+                            inside(cx, cy, CELL, CELL)
+                        })
+                        .and_then(|i| stacks.get(i))
+                    {
+                        if crate::inv_ui::move_before(&mut self.inv_ui.order, d.bag, onto) {
+                            self.inv_ui.order_changed = true;
+                        }
                     }
                 }
             }
@@ -966,6 +1209,10 @@ impl GameClient {
                     "ПКМ — меню · тягни — перемістити або на землю",
                     "RMB — menu · drag — move it, or onto the ground",
                 ));
+                lines.push(t_(
+                    "подвійний клік — викинути клітинку",
+                    "double click — drop the cell",
+                ));
                 let title = b.name();
                 let tw = lines
                     .iter()
@@ -980,6 +1227,60 @@ impl GameClient {
                 for (k, l) in lines.iter().enumerate() {
                     ui.text(l, tx + 14.0, ty + 46.0 + k as f32 * 20.0, 13, MUTED);
                 }
+            }
+        }
+
+        // ---- a sight or attachment under the mouse: what it is, what to do with it
+        if self.inv_ui.menu.is_none() && self.inv_ui.pick.is_none() && dragging.is_none() {
+            if let Some((slot, port, on)) = port_hover {
+                let (title, lines) = match on {
+                    Some(b) => (
+                        b.name(),
+                        vec![
+                            t_(
+                                "тягни — у рюкзак, на іншу зброю або на землю",
+                                "drag — into the backpack, onto the other gun or the ground",
+                            ),
+                            t_(
+                                "подвійний клік — зняти в рюкзак · ПКМ — меню",
+                                "double click — off, into the backpack · RMB — menu",
+                            ),
+                        ],
+                    ),
+                    None => (
+                        format!("{}: {}", port_name(port), t("порожньо", "empty")),
+                        vec![tr!(
+                            "перетягни сюди з рюкзака або з землі (що підходить до {})",
+                            "drag here from the backpack or the ground (what fits the {})",
+                            self.weapons[slot as usize & 1].0.def().name()
+                        )],
+                    ),
+                };
+                let tw = lines
+                    .iter()
+                    .map(|l| ui.width(l, 13, false))
+                    .fold(ui.width(&title, 16, true), f32::max)
+                    + 28.0;
+                let th = 34.0 + lines.len() as f32 * 20.0;
+                let (tx, ty) = ((mx + 18.0).min(w - tw - 4.0), (my + 18.0).min(h - th - 4.0));
+                round_rect(tx, ty, tw, th, 8.0, Color::new(0.05, 0.06, 0.1, 0.97));
+                draw_rectangle_lines(tx, ty, tw, th, 2.0, ACCENT);
+                ui.bold(&title, tx + 14.0, ty + 24.0, 16, ACCENT);
+                for (k, l) in lines.iter().enumerate() {
+                    ui.text(l, tx + 14.0, ty + 46.0 + k as f32 * 20.0, 13, MUTED);
+                }
+            }
+        }
+
+        // ---- what the server said (no room, does not fit…): over the screen, or it would
+        // be lost under it
+        if let Some((text, until, c)) = self.center.clone() {
+            if self.now < until {
+                let tw = ui.width(&text, 16, true) + 32.0;
+                let (tx, ty) = (gx + (grid_w - tw) / 2.0, fy - 52.0);
+                round_rect(tx, ty, tw, 34.0, 8.0, Color::new(0.05, 0.06, 0.1, 0.95));
+                draw_rectangle_lines(tx, ty, tw, 34.0, 2.0, ACCENT);
+                ui.bold(&text, tx + 16.0, ty + 23.0, 16, c);
             }
         }
 

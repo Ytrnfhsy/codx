@@ -3,14 +3,38 @@
 use super::*;
 use crate::game::Player;
 use toon_shared::interact::Kind;
-use toon_shared::inventory::{Bag, Throwables};
+use toon_shared::inventory::{bag_fits, port_of, Bag, Throwables};
 use toon_shared::lang::{pick, Text};
+use toon_shared::protocol::{ONTO_ANY, ONTO_BACKPACK};
+use toon_shared::tuning::BrTuning;
 
 /// What a move between a gun and the backpack is refused for.
-const NO_ROOM: Text = (
-    "У рюкзаку немає вільної клітинки",
-    "No free cell in the backpack",
-);
+const NO_ROOM: Text = ("Немає місця в рюкзаку", "No room in the backpack");
+
+/// A sight or attachment as it lies on the ground.
+fn loot_of(b: Bag) -> Option<LootKind> {
+    match b {
+        Bag::Sight(l) => Some(LootKind::Sight(l)),
+        Bag::Mod(k) => Some(LootKind::Mod(k)),
+        _ => None,
+    }
+}
+
+/// A sight or attachment taken off a gun: into the backpack while it has room, otherwise
+/// onto the ground (`out`). True if it went onto the ground.
+fn stash_or_drop(p: &mut Player, wt: &BrTuning, b: Bag, out: &mut Vec<(LootKind, u16)>) -> bool {
+    let g = Throwables {
+        frags: p.grenades,
+        smokes: p.smokes,
+    };
+    if p.inv.room(wt, g, b) > 0 && p.inv.stash(b) {
+        return false;
+    }
+    if let Some(k) = loot_of(b) {
+        out.push((k, 1));
+    }
+    true
+}
 
 impl Game {
     /// Picks up battle royale supplies with the use key (returns false if `ent` is not
@@ -244,13 +268,45 @@ impl Game {
         if self.mode != Mode::Br {
             return;
         }
+        {
+            let Some(p) = self.players[id as usize].as_mut() else {
+                return;
+            };
+            if !p.alive || p.in_plane || p.item_budget < 1.0 {
+                return;
+            }
+            p.item_budget -= 1.0;
+        }
+        // something lying near by: in reach (as for the use key), by the usual rules or
+        // onto a gun or into the backpack
+        let mut lying: Option<Loot> = None;
+        if let ItemAction::TakeLoot { ent, onto } = action {
+            if onto == ONTO_ANY {
+                self.br_pick(id, ent);
+                return;
+            }
+            let Some(l) = self.br.loot.iter().find(|l| l.id == ent).copied() else {
+                return;
+            };
+            if !self.reaches(id, Kind::Loot, ent, l.pos) {
+                if self.p(id).is_some_and(|p| !p.is_bot()) {
+                    self.say(Dest::One(id), || S2C::Center {
+                        text: t("Задалеко — підійди ближче", "Too far — come closer").into(),
+                        secs: 1.4,
+                    });
+                }
+                return;
+            }
+            if !matches!(l.kind, LootKind::Sight(_) | LootKind::Mod(_)) {
+                // (anything else goes where the use key would put it)
+                self.br_pick(id, ent);
+                return;
+            }
+            lying = Some(l);
+        }
         let Some(p) = self.players[id as usize].as_mut() else {
             return;
         };
-        if !p.alive || p.in_plane || p.item_budget < 1.0 {
-            return;
-        }
-        p.item_budget -= 1.0;
         let wt = self.tuning.br.clone();
         let room = |p: &Player, b: Bag| {
             let g = Throwables {
@@ -265,6 +321,12 @@ impl Game {
         let at = p.body.pos + look_dir(p.yaw, 0.0) * 0.9;
         let mut out: Vec<(LootKind, u16)> = Vec::new();
         let mut gun: Option<WState> = None;
+        // a sight or attachment that went onto the ground for want of room, to be told
+        let mut fell: Option<Bag> = None;
+        // the thing taken from the ground (removed from it once done)
+        let mut taken: Option<u16> = None;
+        // what does not fit the gun it was put on
+        let mut misfit = false;
         match action {
             ItemAction::Drop(item, n) => match item {
                 Item::Ammo(t) => {
@@ -379,47 +441,84 @@ impl Game {
                 _ => {}
             },
             ItemAction::AttachSight { level, slot } => {
-                let (k, l) = (slot as usize, level as usize);
-                if k < 2
-                    && (1..=MAX_SIGHT as usize).contains(&l)
-                    && p.inv.spare_sights[l - 1] > 0
-                    && !p.is_empty(k)
-                    && sight_fits(level, p.weapons[k].id)
-                {
-                    // (the one taken off goes in the bag: it must fit there)
-                    // (taken out first: its cell is free for the one coming off)
-                    let old = p.inv.sights[k];
-                    p.inv.spare_sights[l - 1] -= 1;
-                    if old == 0 || room(p, Bag::Sight(old)) > 0 {
-                        p.inv.sights[k] = level;
-                        if old > 0 {
-                            p.inv.spare_sights[old as usize - 1] += 1;
-                        }
+                attach(
+                    p,
+                    &wt,
+                    slot as usize,
+                    Bag::Sight(level),
+                    true,
+                    &mut out,
+                    &mut fell,
+                    &mut misfit,
+                );
+            }
+            ItemAction::AttachMod { kind, slot } => {
+                attach(
+                    p,
+                    &wt,
+                    slot as usize,
+                    Bag::Mod(kind),
+                    true,
+                    &mut out,
+                    &mut fell,
+                    &mut misfit,
+                );
+            }
+            ItemAction::Detach { slot, port } => {
+                let k = slot as usize;
+                if let Some(b) = p.inv.on_port(k, port).filter(|_| k < 2) {
+                    if room(p, b) > 0 {
+                        p.inv.take_port(k, port);
+                        p.inv.stash(b);
                     } else {
-                        p.inv.spare_sights[l - 1] += 1;
                         refused = Some(NO_ROOM);
                     }
                 }
             }
-            ItemAction::AttachMod { kind, slot } => {
-                let k = slot as usize;
-                if k < 2
-                    && MODS.contains(&kind)
-                    && p.inv.spare_mods[kind as usize - 1] > 0
-                    && !p.is_empty(k)
-                    && mod_fits(kind, p.weapons[k].id)
-                {
-                    let place = mod_place(kind);
-                    let old = p.inv.mods[k][place];
-                    p.inv.spare_mods[kind as usize - 1] -= 1;
-                    if old == 0 || room(p, Bag::Mod(old)) > 0 {
-                        p.inv.mods[k][place] = kind;
-                        if old != 0 {
-                            p.inv.spare_mods[old as usize - 1] += 1;
-                        }
+            ItemAction::DropAttached { slot, port } => {
+                if slot < 2 {
+                    if let Some(l) = p.inv.take_port(slot as usize, port).and_then(loot_of) {
+                        out.push((l, 1));
+                    }
+                }
+            }
+            ItemAction::MoveAttached { from, port } => {
+                let (a, z) = (from as usize, 1 - (from as usize & 1));
+                if let Some(b) = p.inv.on_port(a, port).filter(|_| a < 2) {
+                    if !p.is_empty(z) && bag_fits(b, p.weapons[z].id) {
+                        p.inv.take_port(a, port);
+                        attach(p, &wt, z, b, false, &mut out, &mut fell, &mut misfit);
                     } else {
-                        p.inv.spare_mods[kind as usize - 1] += 1;
-                        refused = Some(NO_ROOM);
+                        misfit = true;
+                    }
+                }
+            }
+            ItemAction::TakeLoot { onto, .. } => {
+                if let Some(l) = lying {
+                    let b = match l.kind {
+                        LootKind::Sight(lv) => Bag::Sight(lv),
+                        LootKind::Mod(k) => Bag::Mod(k),
+                        _ => unreachable!("taken by br_pick above"),
+                    };
+                    if onto == ONTO_BACKPACK {
+                        if room(p, b) > 0 && p.inv.stash(b) {
+                            taken = Some(l.id);
+                        } else {
+                            refused = Some(NO_ROOM);
+                        }
+                    } else if onto < 2
+                        && attach(
+                            p,
+                            &wt,
+                            onto as usize,
+                            b,
+                            false,
+                            &mut out,
+                            &mut fell,
+                            &mut misfit,
+                        )
+                    {
+                        taken = Some(l.id);
                     }
                 }
             }
@@ -462,11 +561,27 @@ impl Game {
             }
         }
         p.br_refresh_reserve();
-        if let Some(why) = refused.filter(|_| !p.is_bot()) {
+        let human = !p.is_bot();
+        if misfit && refused.is_none() {
+            refused = Some(("Не підходить до цієї зброї", "Does not fit this gun"));
+        }
+        if let Some(why) = refused.filter(|_| human) {
             self.say(Dest::One(id), || S2C::Center {
                 text: pick(why).to_string(),
                 secs: 1.6,
             });
+        } else if let Some(b) = fell.filter(|_| human) {
+            let name = b.name();
+            self.say(Dest::One(id), || S2C::Center {
+                text: tr!(
+                    "Немає місця в рюкзаку — {name} на землі",
+                    "No room in the backpack — {name} is on the ground"
+                ),
+                secs: 2.0,
+            });
+        }
+        if let Some(e) = taken {
+            self.br.loot.retain(|l| l.id != e);
         }
         for (kind, n) in out {
             self.br_drop_loot(kind, n, at);
@@ -475,4 +590,39 @@ impl Game {
             self.drop_weapon(w, at);
         }
     }
+}
+
+/// Puts `b` on the gun in `slot` at its place, if it fits there: out of the backpack first
+/// when `spare` (its cell is then free for the one coming off). What was there goes in the
+/// backpack, or onto the ground when there is no room (`fell`). False if it does not fit.
+#[allow(clippy::too_many_arguments)]
+fn attach(
+    p: &mut Player,
+    wt: &BrTuning,
+    slot: usize,
+    b: Bag,
+    spare: bool,
+    out: &mut Vec<(LootKind, u16)>,
+    fell: &mut Option<Bag>,
+    misfit: &mut bool,
+) -> bool {
+    let Some(port) = port_of(b) else { return false };
+    if slot > 1 || p.is_empty(slot) || !bag_fits(b, p.weapons[slot].id) {
+        *misfit = true;
+        return false;
+    }
+    if spare && !p.inv.take_spare(b) {
+        return false;
+    }
+    if !spare && matches!(b, Bag::Sight(l) if l == 0 || l > MAX_SIGHT) {
+        return false;
+    }
+    let old = p.inv.take_port(slot, port);
+    p.inv.set_port(slot, b);
+    if let Some(o) = old {
+        if stash_or_drop(p, wt, o, out) {
+            *fell = Some(o);
+        }
+    }
+    true
 }
