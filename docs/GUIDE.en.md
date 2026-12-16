@@ -152,7 +152,16 @@ Modes:
   with `Shift` half of it. The right button on a cell: use (medkit, bandage, drink), put a sight
   or an attachment onto gun 1 / 2, drop 1 / half / all, "Drop N…" (pick how many, the mouse
   wheel too); on a gun: its sight or attachments off into the backpack, drop the gun; on the
-  vest, the helmet, the backpack: drop it. Things can be dropped during the warm-up too. When a vest breaks and you carry more than the cells hold, nothing falls
+  vest, the helmet, the backpack: drop it. **Double click** with the left button: on a backpack
+  cell, drops the whole stack; on an attachment on a gun, takes it off into the backpack; on a
+  thing in "The ground near by", picks it up. **Attachment cells:** under each gun there is a
+  cell for every place it has (sight, muzzle, magazine, grip; what the gun does not take is not
+  shown, an empty cell is an outline with the place's icon). Drag an attachment from the
+  backpack or the ground onto a cell (green where it can go, red where it cannot), from a cell
+  into the backpack (if there is room), onto "The ground near by", or onto the other gun's
+  cell. A taken cell is a swap: the old attachment goes into the backpack, or onto the ground
+  when there is no room, and you are told. The server checks fit, room and the reach to what
+  lies on the ground. Things can be dropped during the warm-up too. When a vest breaks and you carry more than the cells hold, nothing falls
   out, but nothing more can be picked up until you drop some. The backpack does not come off
   while what you carry would not fit without it. Bots carry by the same rules and drop rounds
   for guns they do not have when they are short of cells. The numbers are in `tune br` (to
@@ -1123,9 +1132,9 @@ Three ways, all with the same commands:
 | `bots passive on\|off` | bots walk about but never shoot or throw |
 | `zone next` | battle royale: the zone shrinks now, over 15 s (repeat it to get to the final quickly) |
 | `give car [jeep\|boat]` | battle royale: a jeep (or a boat, if there is water ahead) 6 m in front of the player, nose the same way: to try the lean on a hillside, a bridge, a crash |
-| `give loot <what> [how many]`, `give take …` | battle royale: put loot at your feet (`rifle`, `medkit`, `frag`, `backpack2`, `vest1`, `sight3`…) or pick it up at once by the usual rules |
+| `give loot <what> [how many]`, `give take …` | battle royale: put loot at your feet (`rifle`, `medkit`, `frag`, `backpack2`, `vest1`, `sight3`, `grip`…) or pick it up at once by the usual rules |
 | `plant here` | the bomb is planted on the site nearest you (Sabotage), to try defusing |
-| `give gun <gun>` / `give sight <0..4>` | a gun in your hand / a sight on it (battle royale) |
+| `give gun <gun>` / `give sight <0..4>` | a gun in your hand (in a battle royale: the free hand, if there is one) / a sight on it (battle royale) |
 | `land` | onto dry ground below you (straight out of the plane) |
 | `goto <x> <z>` | onto the ground at a point of the map (to try something out there) |
 | `bring mate [metres]`, `down mate` | `mate` is your first squadmate; negative metres: behind |

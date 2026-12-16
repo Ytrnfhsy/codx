@@ -349,7 +349,24 @@ pub enum ItemAction {
     AttachMod { kind: u8, slot: u8 },
     /// Take every attachment off the gun in `slot` into the backpack.
     DetachMods(u8),
+    /// What is at `port` (`inventory::PORT_*`) on the gun in `slot`: into the backpack
+    /// (refused when it has no room).
+    Detach { slot: u8, port: u8 },
+    /// … onto the ground.
+    DropAttached { slot: u8, port: u8 },
+    /// … onto the other gun at the same place, if it fits there (what was there goes in
+    /// the backpack, or onto the ground when it has no room).
+    MoveAttached { from: u8, port: u8 },
+    /// Something lying near by (`EntSnap::Loot`): `onto` a gun's hand slot (0, 1: a sight
+    /// or attachment onto it), `ONTO_BACKPACK`, or `ONTO_ANY` (picked up by the usual
+    /// rules, as with the use key).
+    TakeLoot { ent: u16, onto: u8 },
 }
+
+/// `ItemAction::TakeLoot::onto`: into the backpack.
+pub const ONTO_BACKPACK: u8 = 2;
+/// `ItemAction::TakeLoot::onto`: by the usual rules.
+pub const ONTO_ANY: u8 = 3;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct InputState {
