@@ -409,8 +409,21 @@ br` is refused; `mode br` on an ordinary map leads to the Island). Ordinary maps
 **The Canyon** (`canyon`) is the battle royale's second map, a 2×2 km desert: mesas, the Red
 Canyon with walls of 60–80° and three narrow slots, dry washes, dunes, a quarry, a reservoir
 behind a dam, a highway with a bridge over the canyon, a railway, 13 places (the plan and the map:
-[`docs/maps/canyon.md`](maps/canyon.md)). **A greybox for now**: the ground, the crossings and the
-ways up are real, the buildings grey blocks of their size. It is in no rotation by default: only
+[`docs/maps/canyon.md`](maps/canyon.md)). **The north and the middle are built** (step 2a):
+- Copper Gulch: a street of two- and three-storey houses with stairs, the saloon, the office,
+  the headframe. Two adits in the mesa's wall lead up onto its top.
+- The airfield: hangars, the control tower, fuel tanks, a crop duster.
+- Dry Spring station: the station house, the platform, the water tower, a depot over three
+  tracks, rows of wagons.
+- The observatory up on the great mesa. Besides the shelf road, a stair tower in a lift
+  shaft's frame by the southern face (with a bridge onto the top) and a ladder in a cleft in
+  the eastern face lead up.
+- The plane wreck and the homesteads.
+- Boulders, cacti and bushes in the valleys, blocks of rock along the canyon's rims.
+
+Loot lies on the buildings' floors. The south (the dam, the motel, the quarry, the dwellings,
+the fort, the oasis, the dig, the solar plant) is still grey blocks: that is step 2b. It is in
+no rotation by default: only
 when asked for, `"rotation": [ { "map": "canyon", "mode": "br" } ]`, `--map canyon` or the admin
 command `map canyon`.
 

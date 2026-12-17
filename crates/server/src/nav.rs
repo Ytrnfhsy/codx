@@ -980,8 +980,11 @@ mod tests {
             // (up on the great mesa: from the road's foot; down on the canyon's floor: from
             // a ford's; anywhere else from the nearest hub up on the plain)
             let on_floor = p.uk == "Скельні житла";
+            // (up on the great mesa: from the stair tower's foot, its nearest way up; the
+            // shelf road is checked on its own below)
             let hub = if ground.height(p.x, p.z) > 80.0 {
-                hubs[7]
+                let c = toon_shared::maps_canyon::mesa_climbs();
+                at((c.tower.0 + c.tower.2) / 2.0, c.tower.3 + 3.0)
             } else {
                 *hubs
                     .iter()
@@ -993,6 +996,31 @@ mod tests {
             };
             assert!(reaches(hub, to), "{}: no way there from {hub}", p.uk);
         }
+        // the ways up the mesas: Copper Gulch's adits up to the northern mesa's top, the
+        // stair tower and its bridge, the ladder up the cleft in the great mesa's east face
+        for (k, (mouth, out)) in toon_shared::maps_canyon::adit_ends(ground)
+            .into_iter()
+            .enumerate()
+        {
+            assert!(reaches(mouth, out), "adit {k}: {mouth} to {out}");
+            assert!(reaches(out, mouth), "adit {k}: {out} down to {mouth}");
+        }
+        // the shelf road up the great mesa's west face, foot to top
+        let road_top = at(420.0, -700.0);
+        assert!(
+            reaches(hubs[7], road_top),
+            "the mesa road: {} up to {road_top}",
+            hubs[7]
+        );
+        let c = toon_shared::maps_canyon::mesa_climbs();
+        let (x0, _, x1, z1, _) = c.tower;
+        let foot = at((x0 + x1) / 2.0, z1 + 3.0);
+        let top = at((x0 + x1) / 2.0, c.edge_z - 5.0);
+        assert!(reaches(foot, top), "the stair tower: {foot} up to {top}");
+        assert!(reaches(top, foot), "the stair tower: {top} down to {foot}");
+        let (back, mouth, zc, _, _) = c.cleft;
+        let (low, high) = (at(mouth - 2.0, zc), at(back - 6.0, zc));
+        assert!(reaches(low, high), "the cleft's ladder: {low} up to {high}");
     }
 
     #[test]

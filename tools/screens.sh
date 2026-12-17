@@ -66,6 +66,18 @@ shot canyon_floor 12 $CS --spec-at -300,20.8,125 --look-at -100,19,165
 shot canyon_wall_near 12 $CS --spec-at -380,21.6,80 --look-at -380,32,40
 shot canyon_wall_far 12 $CS --spec-at -330,38.3,54 --look-at -330,22,170
 shot canyon_map 10 $C --auto --br-jump --open-map
+# (step 2a) the places built for real: Copper Gulch, its adits, the airfield, the station,
+# the plane wreck, the observatory, the stair tower with its bridge, the cleft's ladder,
+# a homestead (docs/maps/canyon-2a keeps them)
+shot canyon_town 12 $CS --spec-at 10,58,-590 --look-at -130,46,-655
+shot canyon_adits 12 $CS --spec-at -125,66,-630 --look-at -125,46,-700
+shot canyon_airfield 12 $CS --spec-at -590,62,-370 --look-at -720,46,-450
+shot canyon_station 12 $CS --spec-at 250,58,-130 --look-at 280,35,-200
+shot canyon_wreck 12 $CS --spec-at 175,45,60 --look-at 130,32,20
+shot canyon_observatory 12 $CS --spec-at 720,118,-570 --look-at 640,98,-650
+shot canyon_tower 12 $CS --spec-at 760,82,-395 --look-at 690,82,-445
+shot canyon_cleft 12 $CS --spec-at 950,58,-575 --look-at 880,66,-580
+shot canyon_homestead 12 $CS --spec-at -440,52,-100 --look-at -470,43,-130
 # Sun shadows in every frame, not only in the one that redraws the shadow map: four
 # frames in a row, long after it was drawn, each against the same frame with no shadows.
 # (A texture the shadow map was bound as could be swapped for white before the frame was
