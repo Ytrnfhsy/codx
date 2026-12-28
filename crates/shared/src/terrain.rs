@@ -49,6 +49,10 @@ pub mod paint {
     pub const SAND: u8 = 6;
     pub const FOREST: u8 = 7;
     pub const MEADOW: u8 = 8;
+    /// Cracked clay (the canyon's flats).
+    pub const CLAY: u8 = 9;
+    /// Gravel and scree (the canyon's rock, its feet and its dry beds).
+    pub const GRAVEL: u8 = 10;
 }
 
 /// Steepest ground you can walk up (rise over run): about 45°.

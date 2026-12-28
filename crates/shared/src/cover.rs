@@ -172,9 +172,9 @@ pub fn cover_points(map: &Map, rules: &CoverRules) -> Vec<Vec2> {
                 if t.slope(x, z) > rules.steep {
                     out.push(vec2(x, z));
                 }
-                x += 8.0;
+                x += 4.0;
             }
-            z += 8.0;
+            z += 4.0;
         }
     }
     out

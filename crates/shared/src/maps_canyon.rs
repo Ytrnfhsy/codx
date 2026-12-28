@@ -139,6 +139,77 @@ const ROADS: [&[(f32, f32)]; 6] = [
     ],
 ];
 
+/// Dirt tracks between the places of the north valley (painted, on the ground as it is).
+const TRACKS: [&[(f32, f32)]; 3] = [
+    // Copper Gulch's east end to the station's north edge
+    &[
+        (-30.0, -630.0),
+        (50.0, -560.0),
+        (130.0, -450.0),
+        (200.0, -330.0),
+        (255.0, -240.0),
+    ],
+    // from the west end of the town down the wash to the old road
+    &[(-200.0, -650.0), (-300.0, -560.0), (-390.0, -470.0)],
+    // across the valley between the two tracks, past the buttes
+    &[(50.0, -520.0), (-60.0, -420.0), (-170.0, -330.0)],
+];
+
+/// How far a point is from everything in the north valley that the relief must leave as
+/// it is: the highway, the railway, the roads and tracks, the places' pads and their
+/// blend, the mesas (m, negative inside).
+fn infra(p: Vec2) -> f32 {
+    let mut d = (line(p, &HIGHWAY).0 - 16.0).min(line(p, &RAIL).0 - 14.0);
+    for r in ROADS {
+        d = d.min(line(p, r).0 - 8.0);
+    }
+    for t in TRACKS {
+        d = d.min(line(p, t).0 - 6.0);
+    }
+    // (the shelf road up the great mesa)
+    d = d.min(
+        line(
+            p,
+            &[
+                (372.0, -420.0),
+                (372.0, -500.0),
+                (382.0, -640.0),
+                (420.0, -700.0),
+            ],
+        )
+        .0 - 14.0,
+    );
+    for pl in &PLACES {
+        let (lo, hi) = (pl.min(), pl.max());
+        let out = vec2(
+            (lo.x - p.x).max(p.x - hi.x).max(0.0),
+            (lo.y - p.y).max(p.y - hi.y).max(0.0),
+        );
+        d = d.min(out.length() - 28.0);
+    }
+    for &((cx, cz), (rx, rz), _, pw) in &MESAS {
+        let e = ((((p.x - cx) / rx).abs()).powf(pw) + (((p.y - cz) / rz).abs()).powf(pw))
+            .powf(1.0 / pw);
+        d = d.min((e - 1.5) * rx.min(rz));
+    }
+    d
+}
+
+/// The north valley's relief, planned once.
+fn relief() -> &'static crate::maps_canyon_relief::Relief {
+    static R: std::sync::OnceLock<crate::maps_canyon_relief::Relief> = std::sync::OnceLock::new();
+    R.get_or_init(|| {
+        let v = NORTH_VALLEY;
+        crate::maps_canyon_relief::plan([v[0] + 10.0, v[1], v[2] - 10.0, v[3] - 10.0], &infra)
+    })
+}
+
+/// Whether a point is in the north valley.
+fn in_valley(x: f32, z: f32) -> bool {
+    let v = NORTH_VALLEY;
+    x > v[0] - 60.0 && x < v[2] + 60.0 && z > v[1] - 60.0 && z < v[3] + 60.0
+}
+
 /// How much loot a place holds (its rank on the map).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tier {
@@ -494,6 +565,10 @@ fn natural(x: f32, z: f32, slot_ends: &[(f32, f32); 3]) -> f32 {
         let d = d + 2.5 * (fbm(SEED + 13, x / 30.0, z / 30.0, 2) - 0.5) * 2.0;
         let fl = y0 + (y1 - y0) * a2;
         h = h.min(fl + (h - fl) * smoothstep(5.0, 10.0, d));
+    }
+    // the north valley's hills, buttes, ridges and gullies
+    if in_valley(x, z) {
+        h += relief().height(p);
     }
     h
 }
@@ -868,6 +943,17 @@ fn heightmap() -> Heightmap {
             }
             if ways[0].at(q).0 < 4.2 && !in_canyon(q) {
                 c = paint::PAVED;
+            }
+            // the north valley: dirt tracks, gravel at the rock's feet, clay in the flats
+            if in_valley(p.x, p.z) {
+                if TRACKS.iter().any(|t| line(q, t).0 < 2.4)
+                    && c != paint::PAVED
+                    && c != paint::ROAD
+                {
+                    c = paint::DIRT;
+                } else if c == paint::AUTO {
+                    c = relief().ground(q);
+                }
             }
             m.paint[j * m.w + i] = c;
         }
@@ -1877,5 +1963,21 @@ mod tests {
             out.push('\n');
         }
         std::fs::write(std::env::var("DUMP").unwrap_or("heights.txt".into()), out).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod relief_tests {
+    use super::*;
+
+    /// The north valley got its relief: some of each kind, none on a road or a pad.
+    #[test]
+    fn the_valley_has_relief_clear_of_the_roads() {
+        let r = relief();
+        assert!(r.spots.len() >= 55, "{} features", r.spots.len());
+        for (c, _) in &r.spots {
+            assert!(infra(*c) > 0.0, "a feature on the infrastructure at {c:?}");
+        }
+        eprintln!("relief features: {}", r.spots.len());
     }
 }
