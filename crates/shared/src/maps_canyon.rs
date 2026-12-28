@@ -1068,6 +1068,52 @@ fn loot_round(b: &MapBuilder, m: &Heightmap, p: &Place, rng: &mut Rng, n: usize)
     out
 }
 
+/// The valley between Copper Gulch and Dry Spring station (x0, z0, x1, z1): the first part
+/// of the map given real cover (the rest of step 2a follows it).
+pub const NORTH_VALLEY: [f32; 4] = [-420.0, -590.0, 420.0, -240.0];
+
+/// Parts of the map that stay open on purpose (x0, z0, x1, z1): the airfield's runway and
+/// the heart of the dunes. The cover metric (`toon_shared::cover`) and its tests leave
+/// them out: a runway is a place to run a gauntlet, and the dunes hide by their shape.
+pub const OPEN_ZONES: [(&str, [f32; 4]); 2] = [
+    ("runway", [-932.0, -487.0, -388.0, -373.0]),
+    ("dunes", [-936.0, 490.0, -264.0, 910.0]),
+];
+
+/// Whether a point lies in one of the open zones.
+pub fn in_open_zone(p: Vec2) -> bool {
+    OPEN_ZONES
+        .iter()
+        .any(|(_, r)| p.x > r[0] && p.x < r[2] && p.y > r[1] && p.y < r[3])
+}
+
+/// The cover along the straight routes from every place to its two nearest neighbours.
+pub fn route_stats(grid: &crate::cover::CoverGrid) -> Vec<(String, crate::cover::Route)> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for (a, pa) in PLACES.iter().enumerate() {
+        let from = vec2(pa.x, pa.z);
+        let mut by_distance: Vec<(f32, usize)> = PLACES
+            .iter()
+            .enumerate()
+            .filter(|(b, _)| *b != a)
+            .map(|(b, pb)| (from.distance(vec2(pb.x, pb.z)), b))
+            .collect();
+        by_distance.sort_by(|x, y| x.0.total_cmp(&y.0));
+        for &(_, b) in by_distance.iter().take(2) {
+            if !seen.insert((a.min(b), a.max(b))) {
+                continue;
+            }
+            let pb = &PLACES[b];
+            out.push((
+                format!("{} - {}", pa.en, pb.en),
+                grid.route(from, vec2(pb.x, pb.z), 20.0),
+            ));
+        }
+    }
+    out
+}
+
 /// The main line's z at `x` (the railway is a straight run through the station).
 fn rail_z(x: f32) -> f32 {
     for w in RAIL.windows(2) {
@@ -1717,6 +1763,22 @@ mod tests {
             assert!(!inside, "{l} in a block");
         }
         assert!(map.car_spots.len() >= 10, "{}", map.car_spots.len());
+    }
+
+    /// The cover metric works on the map, and what it leaves out is the open zones.
+    #[test]
+    fn the_cover_metric_knows_the_open_zones() {
+        use crate::cover::{cover_grid, CoverRules};
+        let map = map();
+        let grid = cover_grid(&map, &CoverRules::default(), 20.0);
+        let (land, _) = grid.count(0.0, |_| true);
+        assert!(land > 8000, "{land} cells of land");
+        // the runway and the dunes are open on purpose: the test regions skip them
+        assert!(in_open_zone(vec2(-660.0, -418.0)) && in_open_zone(vec2(-600.0, 700.0)));
+        assert!(!in_open_zone(vec2(-120.0, -640.0)));
+        let (with, _) = grid.count(0.0, in_open_zone);
+        assert!(with > 300, "the open zones hold {with} cells");
+        assert!(route_stats(&grid).len() >= 20);
     }
 
     /// Every ladder leads somewhere: something to stand on at its top, just behind it (a
