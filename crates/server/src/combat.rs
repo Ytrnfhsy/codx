@@ -1618,7 +1618,7 @@ impl Game {
             .filter_map(|(i, v)| {
                 let (c, r) = v.sphere();
                 let d = (c.distance(pos) - r).max(0.0);
-                (d < radius).then(|| (i, max_dmg * (1.0 - d / radius)))
+                (d < radius).then_some((i, max_dmg * (1.0 - d / radius)))
             })
             .collect();
         for (i, dmg) in hits {
@@ -1632,7 +1632,7 @@ impl Game {
             .filter_map(|(i, c)| {
                 let (cc, r) = c.sphere();
                 let d = (cc.distance(pos) - r).max(0.0);
-                (d < radius).then(|| (i, max_dmg * 1.5 * (1.0 - d / radius)))
+                (d < radius).then_some((i, max_dmg * 1.5 * (1.0 - d / radius)))
             })
             .collect();
         for (i, dmg) in hits {
