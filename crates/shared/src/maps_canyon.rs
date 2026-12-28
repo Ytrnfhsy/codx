@@ -159,6 +159,12 @@ const TRACKS: [&[(f32, f32)]; 3] = [
 /// it is: the highway, the railway, the roads and tracks, the places' pads and their
 /// blend, the mesas (m, negative inside).
 fn infra(p: Vec2) -> f32 {
+    infra_with(p, 28.0)
+}
+
+/// `infra` with the margin round the places' pads set (the cover layer comes closer to
+/// them than the relief does).
+fn infra_with(p: Vec2, pad_margin: f32) -> f32 {
     let mut d = (line(p, &HIGHWAY).0 - 16.0).min(line(p, &RAIL).0 - 14.0);
     for r in ROADS {
         d = d.min(line(p, r).0 - 8.0);
@@ -185,7 +191,7 @@ fn infra(p: Vec2) -> f32 {
             (lo.x - p.x).max(p.x - hi.x).max(0.0),
             (lo.y - p.y).max(p.y - hi.y).max(0.0),
         );
-        d = d.min(out.length() - 28.0);
+        d = d.min(out.length() - pad_margin);
     }
     for &((cx, cz), (rx, rz), _, pw) in &MESAS {
         let e = ((((p.x - cx) / rx).abs()).powf(pw) + (((p.y - cz) / rz).abs()).powf(pw))
@@ -1461,6 +1467,21 @@ pub fn canyon() -> Map {
     }
     build_places(&mut b, &m, &mut rng);
     scatter(&mut b, &m, &mut rng);
+    // something to hide behind in the north valley
+    let v = NORTH_VALLEY;
+    let relief_ground = |p: Vec2| relief().ground(p);
+    let near_pads = |p: Vec2| infra_with(p, 10.0);
+    crate::maps_canyon_cover::lay(
+        &mut b,
+        &crate::maps_canyon_cover::Site {
+            m: &m,
+            area: [v[0], v[1], v[2], v[3]],
+            infra: &near_pads,
+            ground: &relief_ground,
+            poles: &TRACKS[..1],
+        },
+        &mut rng,
+    );
     // the highway's bridge and the footbridge
     let (n, s) = rims(&m, 0.0);
     deck(&mut b, &m, 0.0, n, s, 5.0, false);
@@ -1849,6 +1870,47 @@ mod tests {
             assert!(!inside, "{l} in a block");
         }
         assert!(map.car_spots.len() >= 10, "{}", map.car_spots.len());
+    }
+
+    /// The north valley has something to hide behind everywhere but the open zones, and the
+    /// way from Copper Gulch to the station has no long open stretch; the map stays within
+    /// its budget of boxes.
+    #[test]
+    fn the_north_valley_has_cover_and_the_map_its_budget() {
+        use crate::cover::{cover_grid, CoverRules};
+        let map = map();
+        eprintln!("{} boxes", map.boxes.len());
+        assert!(map.boxes.len() <= 20_000, "{} boxes", map.boxes.len());
+        let grid = cover_grid(&map, &CoverRules::default(), 20.0);
+        let v = NORTH_VALLEY;
+        let region =
+            |p: Vec2| p.x > v[0] && p.x < v[2] && p.y > v[1] && p.y < v[3] && !in_open_zone(p);
+        let (n, _) = grid.count(0.0, region);
+        assert!(n > 500, "{n} cells");
+        let (far20, far40) = (
+            grid.share_beyond(20.0, region),
+            grid.share_beyond(40.0, region),
+        );
+        eprintln!(
+            "valley: {far20:.3} beyond 20 m, {far40:.3} beyond 40 m, worst {}",
+            grid.worst(region)
+        );
+        assert!(
+            far20 < 0.25,
+            "{far20} of the valley is farther than 20 m from cover"
+        );
+        assert!(
+            far40 < 0.05,
+            "{far40} of the valley is farther than 40 m from cover"
+        );
+        assert!(grid.worst(region) < 70.0);
+        let routes = route_stats(&grid);
+        let (_, r) = routes
+            .iter()
+            .find(|(n, _)| n == "Copper Gulch - Dry Spring Station")
+            .expect("the route");
+        eprintln!("gulch-station: {r:?}");
+        assert!(r.median < 18.0 && r.longest_open <= 45.0, "{r:?}");
     }
 
     /// The cover metric works on the map, and what it leaves out is the open zones.
