@@ -9,6 +9,7 @@ pub mod delta;
 pub mod destruct;
 pub mod interact;
 pub mod inventory;
+pub mod kit;
 pub mod lang;
 pub mod map;
 pub mod maps;
