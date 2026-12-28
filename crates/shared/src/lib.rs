@@ -15,6 +15,7 @@ pub mod map;
 pub mod maps;
 pub mod maps_canyon;
 pub mod maps_canyon_sites;
+pub mod maps_canyon_town;
 pub mod maps_cargo;
 pub mod maps_depot;
 pub mod maps_dress;

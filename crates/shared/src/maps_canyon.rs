@@ -1131,7 +1131,7 @@ fn build_places(b: &mut MapBuilder, m: &Heightmap, rng: &mut Rng) {
         let l = Lot::centered(p.x, p.z, p.w, p.d);
         let y = m.height(p.x, p.z);
         b.lift(y, |b| match p.kind {
-            Kind::MiningTown => s::mining_town(b, l, rng, &ADITS),
+            Kind::MiningTown => crate::maps_canyon_town::mining_town(b, l, rng, &ADITS),
             Kind::Airfield => s::airfield(b, l, rng),
             Kind::Station => s::station(b, l, rng, rail_z(p.x)),
             Kind::Wreck => s::plane_wreck(b, l, rng),
