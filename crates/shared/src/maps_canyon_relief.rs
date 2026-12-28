@@ -120,7 +120,7 @@ impl Relief {
             return paint::GRAVEL;
         }
         let clay = fbm(SEED + 9, p.x / 70.0, p.y / 70.0, 2);
-        if clay > 0.57 {
+        if clay > 0.62 {
             return paint::CLAY;
         }
         paint::AUTO
