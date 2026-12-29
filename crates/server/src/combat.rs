@@ -712,6 +712,7 @@ impl Game {
                         .flatten()
                         .any(|o| o.id != victim && o.squad == v.squad && o.alive && !o.downed)
             });
+        let boosted = self.arcade_damage(victim, attacker, amount, cause, headshot);
         let Some(v) = self.pm(victim) else { return };
         if !v.alive {
             return;
@@ -723,7 +724,7 @@ impl Game {
         if friends && !ff {
             return;
         }
-        let mut amount = amount;
+        let mut amount = boosted;
         // battle royale: the vest takes part of a body hit, the helmet part of a head
         // hit, while they last
         if solo && !v.downed && !matches!(cause, Cause::Zone | Cause::Fall | Cause::World) {
@@ -934,7 +935,7 @@ impl Game {
                 let b = self.br_box_of(victim);
                 self.br.boxes[b].guns.extend(guns);
             }
-        } else if self.state != MatchState::PostMatch && !warmup {
+        } else if self.state != MatchState::PostMatch && !warmup && self.mode != Mode::Gun {
             self.drop_weapon(dropped, vpos);
             // battle royale: everything they carried is up for grabs
             if self.mode.solo() {
@@ -954,6 +955,7 @@ impl Game {
         }
 
         let solo = self.mode.solo();
+        let streaks_on = !solo && self.mode != Mode::Gun;
         let mut killer_name = String::new();
         let mut killer_team = Team::Spectator;
         let counts = self.state == MatchState::Playing;
@@ -989,8 +991,9 @@ impl Game {
                                 ("Вбивство", "Kill")
                             },
                         ));
-                        // no killstreaks in the battle royale
-                        if !solo {
+                        // no killstreaks in the battle royale, for a siege's attackers or
+                        // where only the ladder's guns count
+                        if streaks_on && k.arcade.foe.is_none() {
                             reward = Killstreak::for_streak(k.streak, &streaks);
                         }
                         if let Some(r) = reward {
@@ -1102,6 +1105,7 @@ impl Game {
         if self.mode == Mode::Br {
             self.br_on_death(victim);
         }
+        self.arcade_kill(victim, attacker, cause);
     }
 
     /// What the awards at the match's end count (bots too).
@@ -1221,7 +1225,10 @@ impl Game {
         if p.weapon().mag >= p.mag_cap(def.mag) || p.weapon().reserve == 0 {
             return;
         }
-        p.reload_end = Some(time + def.reload_time as f64 - 0.05);
+        p.reload_end = Some(
+            time + (def.reload_time * toon_shared::arcade::reload_mult(&p.arcade.deck)) as f64
+                - 0.05,
+        );
     }
 
     pub fn switch_weapon(&mut self, id: u8, slot: u8) {
@@ -1587,6 +1594,35 @@ impl Game {
             big,
         });
         self.break_things(pos, radius, big);
+        self.hurt_around(pos, radius, max_dmg, owner, cause, big);
+    }
+
+    /// A blast that hurts and breaks nothing.
+    pub(crate) fn blow_up(
+        &mut self,
+        pos: Vec3,
+        radius: f32,
+        max_dmg: f32,
+        owner: Option<u8>,
+        cause: Cause,
+    ) {
+        self.broadcast(S2C::Explosion {
+            pos: pos.to_array(),
+            radius,
+            big: false,
+        });
+        self.hurt_around(pos, radius, max_dmg, owner, cause, false);
+    }
+
+    fn hurt_around(
+        &mut self,
+        pos: Vec3,
+        radius: f32,
+        max_dmg: f32,
+        owner: Option<u8>,
+        cause: Cause,
+        big: bool,
+    ) {
         let victims: Vec<(u8, f32)> = self
             .players
             .iter()

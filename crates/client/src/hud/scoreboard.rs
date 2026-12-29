@@ -41,7 +41,7 @@ impl GameClient {
             self.tcol(Team::Axis)
         };
         let limit = match self.mode {
-            Mode::Tdm | Mode::Br => self.gs.score_limit,
+            Mode::Tdm | Mode::Br | Mode::Siege | Mode::Gun | Mode::Dom => self.gs.score_limit,
             Mode::Sab => self.gs.rounds_to_win as i32,
         };
         let bw = size;

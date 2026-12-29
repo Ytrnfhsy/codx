@@ -609,6 +609,8 @@ impl GameClient {
                 parts,
                 data,
             } => self.clips.add(clip, part, parts, data),
+            // (shown on the screen by the next change)
+            S2C::Mode(_) => {}
             S2C::MatchEnd { winner, text } => {
                 self.match_end = Some((text, winner, now));
                 self.queue_final_killcam(now);

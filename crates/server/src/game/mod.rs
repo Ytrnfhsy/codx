@@ -221,6 +221,8 @@ pub struct Game {
     pub intel: Vec<(Vec3, f64, Team)>,
     pub sab: Sab,
     pub br: crate::br::BrState,
+    pub siege: crate::siege::Siege,
+    pub dom: crate::dom::Dom,
     pub rotation_idx: usize,
     pub outbox: Vec<(Dest, S2C, bool)>,
     /// This tick's shots (their effects for the clients), and the last tick's: each goes
@@ -344,6 +346,8 @@ impl Game {
             intel: Vec::new(),
             sab,
             br: Default::default(),
+            siege: Default::default(),
+            dom: Default::default(),
             rotation_idx: 0,
             outbox: Vec::new(),
             shots: Vec::new(),
@@ -371,6 +375,7 @@ impl Game {
             path_budget: 0,
             cfg_path: None,
         };
+        g.arcade_reset();
         g.logf(format!("Карта: {} ({})", g.map.name, g.mode.name()));
         g
     }
@@ -487,10 +492,16 @@ impl Game {
     }
     pub fn settings(&self) -> GameSettings {
         GameSettings {
-            score_limit: self.cfg.tdm.score_limit,
+            score_limit: match self.mode {
+                Mode::Gun => toon_shared::arcade::LADDER_STEPS as i32,
+                Mode::Dom => self.cfg.dom.score_limit,
+                _ => self.cfg.tdm.score_limit,
+            },
             time_limit: match self.mode {
-                Mode::Tdm | Mode::Br => self.cfg.tdm.time_limit,
+                Mode::Tdm | Mode::Br | Mode::Siege => self.cfg.tdm.time_limit,
                 Mode::Sab => self.cfg.sab.time_limit,
+                Mode::Gun => self.cfg.gun.time_limit,
+                Mode::Dom => self.cfg.dom.time_limit,
             },
             rounds_to_win: self.cfg.sab.rounds_to_win,
             friendly_fire: self.cfg.friendly_fire,
@@ -500,7 +511,7 @@ impl Game {
             bot_skill: self.cfg.bot_skill,
             reconnect: match self.mode {
                 Mode::Br => self.cfg.reconnect.br,
-                Mode::Tdm | Mode::Sab => self.cfg.reconnect.team,
+                _ => self.cfg.reconnect.team,
             },
         }
     }

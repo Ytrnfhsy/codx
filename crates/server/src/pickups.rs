@@ -68,6 +68,10 @@ impl Game {
 
     /// Swaps the player's current weapon for a dropped one.
     pub fn pick_up(&mut self, id: u8, ent: u16) {
+        // (the ladder says which gun)
+        if self.mode == toon_shared::Mode::Gun {
+            return;
+        }
         // battle royale supplies are picked up with the same key
         if self.mode == toon_shared::Mode::Br && self.br_pick(id, ent) {
             return;

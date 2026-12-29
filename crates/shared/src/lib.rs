@@ -1,6 +1,7 @@
 //! Code shared by the dedicated server and the game client:
 //! gameplay constants, weapons, maps, movement physics, raycasts and the network protocol.
 
+pub mod arcade;
 pub mod ballistics;
 pub mod cars;
 pub mod consts;
@@ -90,14 +91,32 @@ pub enum Mode {
     /// Battle royale — «Королівська битва»: everyone for themselves, one life, a
     /// shrinking zone; the last one standing wins.
     Br,
+    /// Siege — «Облога»: the squad against waves of bots.
+    Siege,
+    /// Gun Game — «Гонка озброєнь»: a new gun for every kill.
+    Gun,
+    /// Domination — «Захоплення точок»: three points to hold.
+    Dom,
 }
 
 impl Mode {
+    pub const ALL: [Mode; 6] = [
+        Mode::Tdm,
+        Mode::Sab,
+        Mode::Br,
+        Mode::Siege,
+        Mode::Gun,
+        Mode::Dom,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Mode::Tdm => t("Командний бій", "Team Deathmatch"),
             Mode::Sab => t("Саботаж", "Sabotage"),
             Mode::Br => t("Королівська битва", "Battle Royale"),
+            Mode::Siege => t("Облога", "Siege"),
+            Mode::Gun => t("Гонка озброєнь", "Gun Game"),
+            Mode::Dom => t("Захоплення точок", "Domination"),
         }
     }
     pub fn short(self) -> &'static str {
@@ -105,6 +124,9 @@ impl Mode {
             Mode::Tdm => "tdm",
             Mode::Sab => "sab",
             Mode::Br => "br",
+            Mode::Siege => "siege",
+            Mode::Gun => "gun",
+            Mode::Dom => "dom",
         }
     }
     /// Everyone fights everyone (no teams).
@@ -128,6 +150,9 @@ impl Mode {
             "tdm" | "war" | "teamdeathmatch" => Some(Mode::Tdm),
             "sab" | "sabotage" => Some(Mode::Sab),
             "br" | "royale" | "battleroyale" => Some(Mode::Br),
+            "siege" | "waves" | "coop" => Some(Mode::Siege),
+            "gun" | "gungame" => Some(Mode::Gun),
+            "dom" | "domination" => Some(Mode::Dom),
             _ => None,
         }
     }

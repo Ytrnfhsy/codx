@@ -172,7 +172,7 @@ impl Game {
     ) -> Result<u8, String> {
         self.entry_checks(addr, password, version, game)?;
         let ip = addr.ip().to_canonical().to_string();
-        if self.humans() + self.held_seats(tag) >= self.max_players() {
+        if self.humans() + self.held_seats(tag) >= self.seats() {
             return Err(t("Сервер заповнений", "The server is full").into());
         }
         // make room by removing a bot if needed
@@ -237,7 +237,7 @@ impl Game {
         let hold = match self.mode {
             Mode::Br if self.br.running && p.alive => self.cfg.reconnect.br,
             Mode::Br => 0.0,
-            Mode::Tdm | Mode::Sab => self.cfg.reconnect.team,
+            _ => self.cfg.reconnect.team,
         };
         if p.is_bot() || p.ident.is_empty() || hold <= 0.0 || p.away_until.is_some() {
             self.remove_player(id, Some("втрачено з'єднання"));
