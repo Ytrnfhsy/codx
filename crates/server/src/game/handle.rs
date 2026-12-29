@@ -317,7 +317,7 @@ impl Game {
                 && p.rcon_fails < player::RCON_TRIES
                 && seq > p.rcon_seq
                 && cmd.len() <= 512
-                && proof == rcon_proof(&self.cfg.rcon_password, p.nonce, seq, cmd)
+                && rcon_proved(&self.cfg.rcon_password, p.nonce, seq, cmd, proof)
         };
         if ok {
             if let Some(p) = self.pm(id) {
