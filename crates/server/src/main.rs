@@ -188,6 +188,8 @@ fn main() {
     }
     if cfg.rcon_password.is_empty() {
         println!("⚠  rcon_password порожній — веб-адмінка і /rcon вимкнені (консоль працює).");
+    } else if cfg.rcon_password.chars().count() < 16 {
+        println!("⚠  rcon_password коротший за 16 символів: перехопивши одну команду /rcon, його можна підібрати. Візьміть довший.");
     }
 
     let handle = match toon_server::start(cfg.clone(), Some(cfg_path.clone())) {

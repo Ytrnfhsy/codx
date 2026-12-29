@@ -877,7 +877,7 @@ An example: [`server.example.json`](../server.example.json). The main fields:
 | `bind`, `port` | address and port (UDP game + TCP web) |
 | `max_players` | most players (up to 32) |
 | `password` | password to join (empty: an open server) |
-| `rcon_password` | the admin password (empty: the web admin and `/rcon` are off) |
+| `rcon_password` | the admin password, 16 characters or more (empty: the web admin and `/rcon` are off) |
 | `rotation` | a list of `{ "map": "wreck|site|depot|market|cargo|island|canyon", "mode": "tdm|sab|br" }` |
 | `tdm.score_limit`, `tdm.time_limit` | the kill limit and the time (min) for team deathmatch |
 | `br.max_players`, `br.bots` | the battle royale: most players and how many places to fill with bots |
@@ -1106,8 +1106,10 @@ Three ways, all with the same commands:
 3. **From the game**: in the chat, `/rcon login <password>`, then `/rcon <command>`; or on one
    line, `/rcon login test; bots passive on; give gun awm`: the login first, the other commands
    once logged in (so a password cannot hold a `;`). The password
-   is not sent over the network: each command is signed with it (SHA-256 with the connection's
+   is not sent over the network: each command is signed with it (HMAC-SHA256 with the connection's
    one-time number and a counter), so an intercepted command can be neither replayed nor changed.
+   A short password can still be guessed from an intercepted command: use 16 characters or more
+   (the server warns at start when it is shorter).
 
 | Command | What it does |
 |---|---|
