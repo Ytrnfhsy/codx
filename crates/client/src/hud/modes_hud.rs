@@ -77,7 +77,8 @@ impl GameClient {
                 } else {
                     tr!("Далі хвиля {}", "Next: wave {}", s.wave)
                 };
-                ui.shadowed(&title, x + 4.0, y + 18.0, 20, ACCENT);
+                let size = if s.fighting { 20 } else { 15 };
+                ui.shadowed(&title, x + 4.0, y + 18.0, size, ACCENT);
                 let time = fmt_time(self.time_left);
                 let tw = ui.width(&time, 16, true);
                 ui.shadowed(&time, x + bw - tw - 4.0, y + 18.0, 16, TEXT);
@@ -109,6 +110,8 @@ impl GameClient {
             return;
         }
         let cx = screen_width() / 2.0;
+        // (the FPS counter is above)
+        let top = 32.0;
         match &self.mode_info {
             Some(ModeInfo::Siege(s)) if s.fighting => {
                 let mut text = tr!("Ворогів: {}", "Enemies: {}", s.left);
@@ -116,11 +119,11 @@ impl GameClient {
                     text = format!("{} · {text}", s.twist.name());
                 }
                 let tw = ui.width(&text, 20, true);
-                soft_rect(cx - tw / 2.0 - 14.0, 12.0, tw + 28.0, 30.0, DARK);
-                ui.centered(&text, cx, 34.0, 20, TEXT);
+                soft_rect(cx - tw / 2.0 - 14.0, top + 6.0, tw + 28.0, 30.0, DARK);
+                ui.centered(&text, cx, top + 28.0, 20, TEXT);
                 if let Some(b) = s.boss {
                     let bw = (screen_width() * 0.34).clamp(260.0, 520.0);
-                    let (x, y) = (cx - bw / 2.0, 66.0);
+                    let (x, y) = (cx - bw / 2.0, top + 60.0);
                     ui.centered(arcade::Foe::Boss.name(), cx, y - 5.0, 16, ACCENT);
                     soft_rect(x - 3.0, y - 1.0, bw + 6.0, 16.0, DARK);
                     draw_rectangle(x, y + 2.0, bw * b as f32 / 100.0, 10.0, BAD);
@@ -151,24 +154,30 @@ impl GameClient {
                     .iter()
                     .map(|(s, z)| ui.width(s, *z, true))
                     .fold(240.0, f32::max);
-                soft_rect(cx - bw / 2.0 - 14.0, 10.0, bw + 28.0, 78.0, DARK);
-                ui.centered(&text, cx, 31.0, 20, ACCENT);
+                soft_rect(cx - bw / 2.0 - 14.0, top + 6.0, bw + 28.0, 78.0, DARK);
+                ui.centered(&text, cx, top + 27.0, 20, ACCENT);
                 let k = g.level as f32 / LADDER_STEPS as f32;
                 draw_rectangle(
                     cx - bw / 2.0,
-                    37.0,
+                    top + 33.0,
                     bw,
                     4.0,
                     Color::new(1.0, 1.0, 1.0, 0.15),
                 );
-                draw_rectangle(cx - bw / 2.0, 37.0, bw * k, 4.0, ACCENT);
-                ui.centered(&next, cx, 58.0, 15, TEXT);
-                ui.centered(&lead, cx, 78.0, 14, MUTED);
+                draw_rectangle(cx - bw / 2.0, top + 33.0, bw * k, 4.0, ACCENT);
+                ui.centered(&next, cx, top + 54.0, 15, TEXT);
+                ui.centered(&lead, cx, top + 74.0, 14, MUTED);
             }
             Some(ModeInfo::Dom(points)) => {
-                soft_rect(cx - 96.0, 8.0, 192.0, 52.0, DARK);
+                soft_rect(cx - 96.0, top + 6.0, 192.0, 52.0, DARK);
                 for (k, p) in points.iter().enumerate() {
-                    self.draw_point(ui, p, k, vec2(cx + (k as f32 - 1.0) * 58.0, 34.0), 19.0);
+                    self.draw_point(
+                        ui,
+                        p,
+                        k,
+                        vec2(cx + (k as f32 - 1.0) * 58.0, top + 32.0),
+                        19.0,
+                    );
                 }
             }
             _ => {}
@@ -216,7 +225,7 @@ impl GameClient {
                 } else {
                     t("Захоплення…", "Taking the point…")
                 };
-                ui.centered(text, screen_width() / 2.0, 84.0, 18, ACCENT);
+                ui.centered(text, screen_width() / 2.0, 116.0, 18, ACCENT);
                 continue;
             }
             let Some(sp) = view.project(pos + vec3(0.0, 2.6, 0.0)) else {

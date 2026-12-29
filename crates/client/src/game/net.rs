@@ -255,9 +255,9 @@ impl GameClient {
             }
             S2C::TeamSet(t) => {
                 self.team = t;
-                if t.is_playing() && self.mode == Mode::Br && !self.has_class {
-                    // no classes in the battle royale (you find your weapons): pick who you
-                    // are instead
+                if t.is_playing() && matches!(self.mode, Mode::Br | Mode::Gun) && !self.has_class {
+                    // no classes in the battle royale (you find your weapons) and in the gun
+                    // game (the ladder gives them)
                     self.choose_class(DEFAULT_CLASSES[0].1);
                     // (the lobby has the character chooser)
                     self.overlay = Overlay::None;
@@ -731,7 +731,7 @@ impl GameClient {
 
     pub fn join_team(&mut self, t: Option<Team>) {
         self.net.send(C2S::JoinTeam(t));
-        self.overlay = if t == Some(Team::Spectator) || self.mode == Mode::Br {
+        self.overlay = if t == Some(Team::Spectator) || matches!(self.mode, Mode::Br | Mode::Gun) {
             Overlay::None
         } else {
             Overlay::Class
