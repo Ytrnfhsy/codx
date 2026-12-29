@@ -13,6 +13,30 @@ Written in **Rust**: a native client on [macroquad](https://github.com/not-fl3/m
 
 Modes:
 
+* **Siege**: your squad (up to 8 people, filled up to 3 with bots) against waves of bots. Before
+  the first wave (15 s) and between waves (20 s) there is a break (shorter once everybody has picked):
+  everyone comes back, is healed and resupplied, and takes **one card of three** with `1`, `2` or
+  `3` (not picked: the first is taken). Cards last until the siege ends and add up: Iron health
+  (+25), Heavy calibre (+15% damage), Plating, Quick hands (reloads), Field medic, Grenadier,
+  Marauder; the rare Headhunter, Vampire, Adrenaline and Arsenal (a killstreak now); the epic
+  Detonator (a killed enemy blows up among its own) and Reinforcement (+1 respawn). The enemies
+  are bandits, quick runners, knights with a machine gun, elf snipers and goblin bombers (they
+  blow up when killed), each told by its character. Every **fifth wave has a boss** (+1 respawn
+  and a killstreak for everyone), and from the third on some waves are odd: a runner rush, a
+  swarm, fireworks, the iron guard, a golden one (score ×2). A death in a wave costs one **shared
+  respawn** (3 to begin with, +1 for each other person); with no people standing and none left it
+  is over. A wave lasts up to 4 minutes: after that the enemy falls back and the squad loses a
+  respawn. The last three enemies show on the minimap. At most 10 attackers are on the field at
+  once (+2 for each other person, 20 at the very most): a big wave is longer, not heavier on the
+  computer.
+* **Gun Game**: every kill gives the next gun of a ladder of 16; the last kill, the 17th, is with
+  the **knife**. A knife kill also takes its victim one step down. There are no grenades, no guns
+  to pick up and no killstreaks; a side's score is its best player's step.
+* **Domination**: points A, B and C (where Sabotage has its bases and its bomb). Stand on one with
+  no enemy there: 7 s for a neutral point, twice that for an enemy's (it becomes neutral first);
+  two take it half as fast again, three twice as fast. Each point you hold gives 1 point every
+  5 s; 120 points win, or being ahead when the time (12 min) is up. The points show at the top of
+  the screen, in the world through walls, and on the minimap.
 * **Team deathmatch (TDM)**: two teams; the first to reach the kill limit (75 by default), or
   the one with more kills when time runs out, wins.
 * **Sabotage**: as in CoD4, one neutral bomb in the middle of the map. Either team picks it up
@@ -323,6 +347,18 @@ installs updates by itself (see [Updates](#updates)). Builds of a release tag ar
   server.
 * No friends around? Servers have **bots**: they fill the teams up to the set number of players
   and leave by themselves when people join.
+
+### Experience, medals and today's challenges
+
+On the right of the lobby are your rank, three **challenges of the day** (new every day, the same
+for everybody) and, on a screen taller than about 860 pixels, records and medals. Score in a match
+is experience; so are medals (First blood, Revenge, Longshot from 35 m, Blade, On the edge, Boss
+slayer…), a match played to its end (+100), a challenge (+250) and all three in a day (+500, more
+for days in a row). It changes and unlocks nothing in the game: no server knows of it, it is all in
+`progress.json` next to the settings.
+
+**"Play with bots now"** in the lobby starts the chosen mode at once on a server of your own: no
+side to pick, no "Ready" to wait for, another arena every time.
 
 ### Bots and difficulty
 
@@ -878,13 +914,16 @@ An example: [`server.example.json`](../server.example.json). The main fields:
 | `max_players` | most players (up to 32) |
 | `password` | password to join (empty: an open server) |
 | `rcon_password` | the admin password, 16 characters or more (empty: the web admin and `/rcon` are off) |
-| `rotation` | a list of `{ "map": "wreck|site|depot|market|cargo|island|canyon", "mode": "tdm|sab|br" }` |
+| `rotation` | a list of `{ "map": "wreck|site|depot|market|cargo|island|canyon", "mode": "tdm|sab|siege|gun|dom|br" }` |
 | `tdm.score_limit`, `tdm.time_limit` | the kill limit and the time (min) for team deathmatch |
 | `br.max_players`, `br.bots` | the battle royale: most players and how many places to fill with bots |
 | `br.squad` | players per squad: 1 (everyone on their own), 2 or 4 |
 | `br.bleed_time`, `br.revive_time`, `br.revive_hp` | the downed in squads: how many seconds they take to bleed out (40), how many seconds to hold `F` to pick them up (5), the health they get up with (30); also `set bleedtime/revivetime/revivehp` and the admin panel |
 | `br.weather` | the round's weather: `random` or `clear`, `evening`, `overcast`, `rain`, `fog`, `night` |
 | `sab.time_limit`, `sab.rounds_to_win`, `sab.bomb_timer`, `sab.plant_time`, `sab.defuse_time`, `sab.overtime_limit` | Sabotage settings |
+| `siege.squad`, `siege.foes`, `siege.lives`, `siege.break_time`, `siege.respawn_delay` | Siege: how many bots fill the squad up to (3), attackers at once with one person (10; 2–20), respawns to begin with (3), the break and the respawn (s) |
+| `gun.time_limit`, `gun.respawn_delay` | Gun Game: the time (min) and the respawn (s) |
+| `dom.score_limit`, `dom.time_limit`, `dom.respawn_delay` | Domination: the score limit (120), the time (min) and the respawn (s) |
 | `friendly_fire`, `auto_balance` | friendly fire, team auto-balance |
 | `bots`, `bot_skill` | fill with bots up to N players; difficulty 0..1 (0.1 easy, 0.4 normal, 0.7 hard, 1 veteran) |
 | `spawn_protection` | seconds of invulnerability after respawning (0 = off) |
@@ -1118,7 +1157,8 @@ Three ways, all with the same commands:
 | `kick <id\|name> [reason]` | kick a player |
 | `public on\|off` | show the server on the public list |
 | `ban <id\|name> [reason]` / `banip <ip> [reason]` / `unban <ip>` / `banlist` | bans by IP (kept in `data/bans.json`); `banip` also for those not playing right now |
-| `map <map> [mode]` / `mode <tdm\|sab>` / `nextmap` / `rotation` | maps and modes |
+| `map <map> [mode]` / `mode <tdm\|sab\|siege\|gun\|dom\|br>` / `nextmap` / `rotation` | maps and modes |
+| `wave <1..99>` | (Siege) straight to that wave |
 | `brsquad <1\|2\|4>` | squad size in the battle royale |
 | `restart` / `endround` | restart / end the match |
 | `team <id\|name> <allies\|axis\|spec>` / `kill <id\|name>` | control a player |
