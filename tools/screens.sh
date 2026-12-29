@@ -41,6 +41,8 @@ shot depot_above 12 --host --map depot --mode tdm --bots 0 --seed 7 --no-hud --t
 shot look_scoreboard 8 --host --map depot --mode tdm --bots 5 --seed 7 --auto --open-scoreboard
 shot esc_menu 8 --host --map depot --mode tdm --bots 0 --seed 7 --auto --open-menu
 shot br_inventory 8 --host --map island --mode br --bots 0 --seed 7 --auto --open-inventory
+# two guns with attachment cells under them, a backpack and what lies on the ground near by
+shot br_inventory_ports 12 --host --map island --mode br --bots 0 --seed 7 --auto --br-jump --open-inventory --rcon t --exec "bots passive on; land; give gun scarh; give take backpack2; give take vest2; give take sight3; give take compensator; give take extmag; give take sight4; give take grip; give take medkit 3; give take frag 2; give take suppressor; give loot sight1; give loot suppressor"
 # allies and scopes (players move in real time: look at these, screens-diff skips look_*)
 R="--rcon t"
 shot look_team_view 5 --host --map market --mode sab --bots 5 --seed 7 --auto
