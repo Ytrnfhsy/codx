@@ -214,6 +214,25 @@ impl GameClient {
                 }
             }
         }
+        for (k, p) in self.points().iter().enumerate() {
+            let at = to_map(Vec3::from_array(p.pos));
+            // (off the minimap: on its edge, in its direction)
+            let (off, r) = (at - c, size / 2.0 - 10.0);
+            let at = if off.length() > r {
+                c + off.normalize() * r
+            } else {
+                at
+            };
+            draw_circle(at.x, at.y, 10.0, Color::new(0.0, 0.0, 0.0, 0.6));
+            draw_circle(at.x, at.y, 8.0, self.owner_color(p.owner));
+            ui.bold(
+                modes_hud::point_letter(k),
+                at.x - 5.0,
+                at.y + 5.0,
+                13,
+                WHITE,
+            );
+        }
         // players
         let edge = size / 2.0 - 8.0;
         for (&rid, r) in &self.remotes {

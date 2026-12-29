@@ -262,6 +262,10 @@ impl GameClient {
                 (tr!("ПЕРЕМІГ: {names}", "THE WINNER: {names}"), TEXT)
             }
             _ if br => (t("ПЕРЕМОЖЦЯ НЕМАЄ", "NOBODY WON").to_string(), TEXT),
+            _ if self.mode == Mode::Siege => (
+                tr!("ОБЛОГА: ХВИЛЯ {}", "SIEGE: WAVE {}", self.scores[0].max(1)),
+                ACCENT,
+            ),
             Some(t) => (
                 tr!("{} ПЕРЕМОГЛИ", "{} WIN", t.name().to_uppercase()),
                 self.side(t),
@@ -314,6 +318,14 @@ impl GameClient {
                     if won { ACCENT } else { TEXT },
                 );
             }
+        } else if let Some(s) = self.siege() {
+            ui.bold(
+                &tr!("{} очок", "{} points", s.score),
+                sx,
+                y(110.0),
+                fs(40.0),
+                TEXT,
+            );
         } else {
             let a = format!("{}", self.scores[0]);
             ui.bold(&a, sx, y(110.0), fs(46.0), self.side(Team::Allies));
@@ -744,6 +756,24 @@ impl GameClient {
             let sw = ui.width(&s, fs(18.0), false);
             round_rect(x(44.0), y(1000.0), sw + 44.0 * k, 46.0 * k, 14.0 * k, CARD);
             ui.text(&s, x(66.0), y(1030.0), fs(18.0), TEXT);
+        }
+        // what the match gave us
+        if self.team.is_playing() {
+            use crate::progress;
+            let xp = progress::with(|p| p.xp);
+            let (rank, have, need) = progress::rank(xp);
+            let gained = xp.saturating_sub(self.progress.xp0);
+            let medals = crate::hud::modes_hud::medals_line(&self.progress.medals);
+            let mut line = tr!(
+                "+{gained} досвіду · ранг {rank}, {} ({have}/{need})",
+                "+{gained} XP · rank {rank}, {} ({have}/{need})",
+                progress::rank_name(rank)
+            );
+            if !medals.is_empty() {
+                line = format!("{line} · {medals}");
+            }
+            let line = ui.fit(&line, fs(17.0), true, 1790.0 * k);
+            ui.bold(&line, x(66.0), y(1071.0), fs(17.0), ACCENT);
         }
         // the buttons (and their keys: Enter is the chat's), then the other keys
         let mut act = None;

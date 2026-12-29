@@ -132,7 +132,7 @@ pub struct Settings {
     /// back while the server still keeps our place.
     #[serde(default)]
     pub last_match: Option<LastMatch>,
-    /// The mode picked in the main lobby ("br", "tdm", "sab").
+    /// The mode picked in the main lobby (`lobby::MODES`).
     pub play_mode: String,
     /// Friends, kept on this computer: their id on the public list and the name they had.
     #[serde(default)]
@@ -286,7 +286,7 @@ impl Settings {
     }
 }
 
-fn path() -> PathBuf {
+pub(crate) fn path() -> PathBuf {
     let base = if cfg!(windows) {
         std::env::var_os("APPDATA").map(PathBuf::from)
     } else {

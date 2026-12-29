@@ -640,6 +640,11 @@ pub struct GameClient {
     pub dmg_flash: f64,
     pub center: Option<(String, f64, Color)>,
     pub popups: Vec<(String, f64)>,
+    /// What the server last said of an arcade mode, and since when its cards are offered.
+    pub mode_info: Option<toon_shared::arcade::ModeInfo>,
+    pub offered_at: f64,
+    /// This match in the player's progress.
+    pub progress: crate::progress::MatchProgress,
     pub killfeed: Vec<KillLine>,
     pub chat: Vec<Line>,
     pub chat_input: Option<(String, bool)>,
@@ -1022,6 +1027,9 @@ impl GameClient {
             dmg_flash: -10.0,
             center: None,
             popups: Vec::new(),
+            mode_info: None,
+            offered_at: 0.0,
+            progress: crate::progress::MatchProgress::new(),
             killfeed: Vec::new(),
             chat: Vec::new(),
             chat_input: None,
@@ -1165,7 +1173,10 @@ impl GameClient {
         }
         // the battle royale: straight into the lobby (watching is a button there); come
         // with a squad, straight onto its team
-        if g.mode == Mode::Br || tag != 0 {
+        if g.mode == Mode::Br
+            || tag != 0
+            || crate::netclient::QUICK.swap(false, std::sync::atomic::Ordering::Relaxed)
+        {
             g.join_team(None);
         }
         // «Play» in the main lobby: ready for the match already
@@ -1259,6 +1270,8 @@ impl GameClient {
         self.alive = false;
         self.match_end = None;
         self.bomb = None;
+        self.mode_info = None;
+        self.progress = crate::progress::MatchProgress::new();
         self.ents.clear();
         self.lying.clear();
         self.airstrikes.clear();

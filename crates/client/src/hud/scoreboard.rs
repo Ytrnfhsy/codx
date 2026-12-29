@@ -24,6 +24,9 @@ impl GameClient {
         let size = (screen_height() * 0.26).clamp(150.0, 240.0);
         let y = 16.0 + size + 12.0;
         let x = 16.0;
+        if self.draw_mode_panel(ui, x, y, size) {
+            return;
+        }
         let my = self.team;
         let (mine, theirs) = if my == Team::Axis {
             (self.scores[1], self.scores[0])
@@ -71,13 +74,16 @@ impl GameClient {
             _ if self.overtime => t("Овертайм", "Overtime").to_string(),
             _ => fmt_time(self.time_left),
         };
-        ui.shadowed(
-            &format!("{}  ·  {}", t, self.mode.name()),
-            x + 2.0,
-            y + 58.0,
-            15,
-            TEXT,
+        // (a long name only as far as the panel goes)
+        let name = ui.fit(
+            self.mode.name(),
+            13,
+            true,
+            bw - ui.width(&t, 15, true) - 14.0,
         );
+        ui.shadowed(&t, x + 2.0, y + 58.0, 15, TEXT);
+        let nw = ui.width(&name, 13, true);
+        ui.shadowed(&name, x + bw - nw - 2.0, y + 57.0, 13, MUTED);
     }
 
     pub(super) fn draw_scoreboard(&self, ui: &Ui, top: f32) {
