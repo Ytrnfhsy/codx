@@ -49,7 +49,7 @@ pub fn info_json(g: &Game) -> serde_json::Value {
         "mode_id": g.mode.short(),
         "players": g.players.iter().flatten().filter(|p| !p.is_bot()).count(),
         "bots": g.players.iter().flatten().filter(|p| p.is_bot()).count(),
-        "max_players": g.max_players(),
+        "max_players": g.seats(),
         "password": !g.cfg.password.is_empty(),
         "state": format!("{:?}", g.state),
         "scores": g.scores,

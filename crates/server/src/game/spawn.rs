@@ -17,11 +17,17 @@ impl Game {
         }
         match self.state {
             MatchState::PostMatch | MatchState::RoundEnd => false,
-            MatchState::Playing => {
-                !(self.mode == Mode::Sab && self.overtime || self.mode == Mode::Br)
-            }
+            MatchState::Playing => match self.mode {
+                Mode::Br => false,
+                Mode::Sab => !self.overtime,
+                Mode::Siege => self.siege_can_spawn(p),
+                Mode::Tdm | Mode::Gun | Mode::Dom => true,
+            },
             // the battle royale warms up on the island; its countdown is for the plane
-            MatchState::PreRound => self.mode != Mode::Br,
+            // (and a siege's attackers wait for their wave)
+            MatchState::PreRound => {
+                self.mode != Mode::Br && !(self.mode == Mode::Siege && p.team == Team::Axis)
+            }
             MatchState::Warmup => true,
         }
     }
@@ -38,6 +44,9 @@ impl Game {
         match self.mode {
             Mode::Tdm | Mode::Br => self.cfg.tdm.respawn_delay,
             Mode::Sab => self.cfg.sab.respawn_delay,
+            Mode::Siege => self.cfg.siege.respawn_delay,
+            Mode::Gun => self.cfg.gun.respawn_delay,
+            Mode::Dom => self.cfg.dom.respawn_delay,
         }
     }
 
@@ -196,7 +205,7 @@ impl Game {
             if !base {
                 match self.mode {
                     // near the team, but not on top of it
-                    Mode::Tdm if min_friend < 60.0 => {
+                    Mode::Tdm | Mode::Gun | Mode::Dom if min_friend < 60.0 => {
                         score -= (min_friend - 15.0).max(0.0) * 0.3;
                     }
                     // Sabotage: stay on your own half of the map
@@ -219,6 +228,9 @@ impl Game {
     }
 
     pub fn spawn_player(&mut self, id: u8, side_only: bool) {
+        if self.mode == Mode::Siege && self.state == MatchState::Playing {
+            self.siege_enter(id);
+        }
         let (pos, yaw) = self.pick_spawn(id, side_only);
         let time = self.time;
         // protection counts from the moment fighting is possible
@@ -238,7 +250,7 @@ impl Game {
         }
         let l = p.loadout;
         p.alive = true;
-        p.hp = MAX_HEALTH;
+        p.hp = p.arcade.boost.max_hp;
         p.body = Body {
             pos,
             vel: Vec3::ZERO,
@@ -286,13 +298,19 @@ impl Game {
         p.shot_budget = 1.0;
         p.attackers.clear();
         p.life = p.life.wrapping_add(1);
-        p.protected_until = protected_until;
+        // (a siege's attackers come in ready to be shot at)
+        p.protected_until = if p.arcade.foe.is_some() {
+            0.0
+        } else {
+            protected_until
+        };
         p.history.clear();
         p.move_grace = 1.0;
         p.move_over = 0.0;
         p.last_damage = -100.0;
         p.progress = 0.0;
         let life = p.life;
+        let gun_game = self.mode == Mode::Gun;
         if let Some(b) = p.bot.as_mut() {
             b.on_spawn();
         }
@@ -305,5 +323,8 @@ impl Game {
                 loadout: l,
             },
         );
+        if gun_game {
+            self.gun_arm(id);
+        }
     }
 }

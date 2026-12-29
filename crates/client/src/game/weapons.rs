@@ -445,7 +445,13 @@ impl GameClient {
         if self.reload_until.is_some() || mag >= self.mag_cap() || res == 0 {
             return;
         }
-        let dur = def.reload_time as f64;
+        let quick = match &self.mode_info {
+            Some(toon_shared::arcade::ModeInfo::Siege(s)) => {
+                toon_shared::arcade::reload_mult(&s.deck)
+            }
+            _ => 1.0,
+        };
+        let dur = (def.reload_time * quick) as f64;
         self.reload_until = Some((self.now + dur, dur));
         self.reload_cue = 0;
         self.net.send(C2S::Reload);

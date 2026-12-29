@@ -121,19 +121,13 @@ impl GameClient {
         let (w, h) = (screen_width(), screen_height());
         match self.overlay {
             Overlay::None => None,
-            // the battle royale has no teams: you play (alone or in a squad) or you watch
-            Overlay::Team if self.mode == Mode::Br => {
+            // the battle royale and the siege have no sides to choose: you play (alone or in a squad) or you watch
+            Overlay::Team if matches!(self.mode, Mode::Br | Mode::Siege) => {
                 soft_rect(0.0, 0.0, w, h, Color::new(0.0, 0.0, 0.0, 0.45));
                 let pw = 520.0;
                 let (x, y) = ((w - pw) / 2.0, h * 0.2);
                 ui.panel(x, y, pw, 300.0);
-                ui.bold(
-                    t("Королівська битва", "Battle royale"),
-                    x + 24.0,
-                    y + 44.0,
-                    28,
-                    ACCENT,
-                );
+                ui.bold(self.mode.name(), x + 24.0, y + 44.0, 28, ACCENT);
                 ui.text(
                     &format!("{} · {}", self.server_name, self.map.id.name()),
                     x + 24.0,

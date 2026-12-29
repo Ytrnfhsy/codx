@@ -27,10 +27,20 @@ impl Game {
 
     /// Player limit of the mode being played (the battle royale has its own).
     pub fn max_players(&self) -> usize {
-        if self.mode == Mode::Br {
-            self.cfg.br.max_players
+        match self.mode {
+            Mode::Br => self.cfg.br.max_players,
+            // (the attackers do not take the squad's seats: `seats`)
+            Mode::Siege => MAX_PLAYERS_ARENA,
+            _ => self.cfg.max_players,
+        }
+    }
+
+    /// How many people the mode has room for.
+    pub fn seats(&self) -> usize {
+        if self.mode == Mode::Siege {
+            crate::siege::SEATS
         } else {
-            self.cfg.max_players
+            self.max_players()
         }
     }
 
@@ -56,6 +66,11 @@ impl Game {
         // battle royale: no sides, everybody goes on the same list
         if self.mode.solo() {
             return Team::Allies;
+        }
+        // a siege: people on one side, the bots come where they are needed
+        if self.mode == Mode::Siege {
+            let bot = self.p(id).is_some_and(|p| p.is_bot());
+            return if bot { Team::Axis } else { Team::Allies };
         }
         // with the squad they came with
         let tag = self.p(id).map_or(0, |p| p.party_tag);
@@ -136,6 +151,9 @@ impl Game {
 
     /// Bots fill the server up to `cfg.bots` players, keeping teams balanced.
     pub(super) fn manage_bots(&mut self) {
+        if self.mode == Mode::Siege {
+            return self.manage_siege_bots();
+        }
         let humans_playing = self
             .players
             .iter()

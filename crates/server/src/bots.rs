@@ -513,8 +513,12 @@ impl Game {
         let vel = me.body.vel;
         let hp = me.hp;
         let protected_me = me.protected_until > time;
-        let skill =
-            (self.cfg.bot_skill + bot.skill_offset * self.tuning.bots.spread).clamp(0.0, 1.0);
+        let base = if me.arcade.foe.is_some() {
+            self.siege_skill()
+        } else {
+            self.cfg.bot_skill
+        };
+        let skill = (base + bot.skill_offset * self.tuning.bots.spread).clamp(0.0, 1.0);
         let sk = SkillProfile::new(&self.tuning.bots, skill);
         let walk_speed = self.tuning.movement.walk_speed;
         // how far it looks: as far as its best loaded gun reaches (a sniper scans the hills)
@@ -1295,7 +1299,7 @@ impl Game {
             sprint,
             ads,
             want_stance: stance,
-            speed_mult: def.move_mult,
+            speed_mult: def.move_mult * self.p(id).map_or(1.0, |p| p.arcade.boost.pace),
             sprint_mult: def.sprint_mult,
             weight: def.weight,
         };
@@ -1453,6 +1457,18 @@ impl Game {
                     let mine = self.map.sites[team.index()];
                     return (Some(self.guard_point(bot, mine, 6.0)), false, false);
                 }
+            }
+        }
+        if self.mode == Mode::Dom && self.state == MatchState::Playing {
+            let (at, taking) = self.dom_goal(id, team, pos);
+            return (Some(self.guard_point(bot, at, 3.5)), false, taking);
+        }
+        if self.mode == Mode::Siege && self.state == MatchState::Playing {
+            if let Some((at, around)) = self.siege_goal(id, team, pos) {
+                if around > 0.0 {
+                    return (Some(self.guard_point(bot, at, around)), false, false);
+                }
+                return (Some(at), false, false);
             }
         }
         // anchors and snipers hold a spot with a view (they turn towards fire, they do

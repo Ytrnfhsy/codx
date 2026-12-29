@@ -156,8 +156,8 @@ impl GameClient {
             next.name(),
             left
         );
-        // (no killstreaks in the battle royale)
-        if self.mode != Mode::Br {
+        // (no killstreaks in the battle royale and the gun game)
+        if !matches!(self.mode, Mode::Br | Mode::Gun) {
             ui.shadowed(&streak_txt, x, y + 92.0, 13, MUTED);
         }
         if let Some(r) = self.me.rewards.last() {

@@ -57,7 +57,7 @@ pub const OLDEST_PROTOCOL: u64 = 59;
 /// panics inside a letter (a Cyrillic letter is two bytes), so it must fit in 60 bytes whole.
 pub const UPDATE_THE_GAME: &str = "Онови гру (кнопка «Оновити») / Update";
 
-pub const MODES: [&str; 3] = ["br", "tdm", "sab"];
+pub const MODES: [&str; 6] = ["br", "tdm", "sab", "siege", "gun", "dom"];
 
 struct Person {
     pid: String,

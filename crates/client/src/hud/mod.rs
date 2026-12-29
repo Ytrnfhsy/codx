@@ -8,6 +8,7 @@ mod crosshair;
 mod killfeed;
 mod markers;
 mod minimap;
+pub(crate) mod modes_hud;
 mod netsign;
 mod scope;
 mod squad_panel;
@@ -182,7 +183,7 @@ impl GameClient {
 
         // low health / damage flash
         if self.alive {
-            let k = (1.0 - self.me.hp / MAX_HEALTH).clamp(0.0, 1.0);
+            let k = (1.0 - self.me.hp / self.max_hp()).clamp(0.0, 1.0);
             let flash = (1.0 - (now - self.dmg_flash) as f32 / 0.35).clamp(0.0, 1.0) * 0.35;
             let a = (k * 0.6 + flash).min(0.85);
             if a > 0.01 {
@@ -245,6 +246,9 @@ impl GameClient {
         let markers = prof::scope("  hud: markers, pings");
         if self.mode == Mode::Sab {
             self.draw_sab_markers(ui, view);
+        }
+        if self.mode == Mode::Dom && !self.big_map {
+            self.draw_point_markers(ui, view);
         }
         if !self.big_map {
             self.draw_world_marker(ui, view);
@@ -356,6 +360,10 @@ impl GameClient {
             self.draw_minimap(ui);
         }
         self.draw_score_panel(ui);
+        self.draw_mode_top(ui);
+        self.draw_siege_health(ui);
+        self.draw_cards(ui);
+        self.draw_toasts(ui);
         {
             let _p = prof::scope("  hud: battle royale panels");
             self.draw_br_alerts(ui);
@@ -680,6 +688,12 @@ impl GameClient {
             }
             let text = if self.overtime && self.state == MatchState::Playing {
                 t("Чекай наступного раунду", "Wait for the next round").to_string()
+            } else if self.siege().is_some_and(|s| s.fighting && s.lives == 0) {
+                t(
+                    "Відроджень немає: повернешся після хвилі",
+                    "No respawns left: back after the wave",
+                )
+                .to_string()
             } else if self.me.respawn_in > 0.0 {
                 tr!(
                     "Відродження через {:.0}",

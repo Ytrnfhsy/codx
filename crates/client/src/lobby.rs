@@ -14,13 +14,35 @@ use toon_shared::lang::t;
 use toon_shared::tr;
 
 /// The modes, as the public list and the servers name them.
-pub const MODES: [&str; 3] = ["br", "tdm", "sab"];
+pub const MODES: [&str; 6] = ["br", "siege", "gun", "dom", "tdm", "sab"];
 
 pub fn mode_name(m: &str) -> &'static str {
+    toon_shared::Mode::parse(m)
+        .unwrap_or(toon_shared::Mode::Br)
+        .name()
+}
+
+/// What a mode is about, in a line.
+fn mode_about(m: &str) -> &'static str {
     match m {
-        "tdm" => t("Командний бій", "Team deathmatch"),
-        "sab" => t("Саботаж", "Sabotage"),
-        _ => t("Королівська битва", "Battle royale"),
+        "siege" => t(
+            "Загін проти хвиль ботів: картки, боси, рекорд",
+            "The squad against waves of bots: cards, bosses, a record",
+        ),
+        "gun" => t(
+            "Кожне вбивство — нова зброя, останнє — ножем",
+            "A new gun for every kill, the last one with the knife",
+        ),
+        "dom" => t(
+            "Три точки: тримай їх, щоб набирати очки",
+            "Three points: hold them to score",
+        ),
+        "tdm" => t("Команда на команду", "Side against side"),
+        "sab" => t(
+            "Донеси бомбу до бази ворога",
+            "Carry the bomb to the enemy's base",
+        ),
+        _ => t("Останній загін на острові", "The last squad on the island"),
     }
 }
 
@@ -133,14 +155,15 @@ pub fn main_lobby(ui: &mut Ui, st: &mut MenuState, s: &mut Settings) -> Option<M
     // the title
     ui.centered("TOON WARFARE", w / 2.0, 52.0, 40, ACCENT);
     // the modes
-    let tw = 230.0;
+    let (tw, th) = (230.0, 34.0);
     let x0 = w / 2.0 - tw * 1.5 - 8.0;
     for (k, m) in MODES.iter().enumerate() {
-        let x = x0 + k as f32 * (tw + 8.0);
+        let x = x0 + (k % 3) as f32 * (tw + 8.0);
+        let y = 66.0 + (k / 3) as f32 * (th + 6.0);
         let hit = if *m == mode {
-            ui.button(mode_name(m), x, 72.0, tw, 42.0)
+            ui.button(mode_name(m), x, y, tw, th)
         } else {
-            ui.button2(mode_name(m), x, 72.0, tw, 42.0)
+            ui.button2(mode_name(m), x, y, tw, th)
         };
         if hit && leading && st.searching.is_none() && view.doing == Doing::Idle {
             s.play_mode = m.to_string();
@@ -152,23 +175,22 @@ pub fn main_lobby(ui: &mut Ui, st: &mut MenuState, s: &mut Settings) -> Option<M
         }
     }
     // (an invitation shows there instead)
-    if in_squad && !leading && view.invites.is_empty() {
-        ui.centered(
+    if view.invites.is_empty() {
+        let line = if in_squad && !leading {
             t(
                 "Режим обирає лідер загону",
                 "The squad's leader picks the mode",
-            ),
-            w / 2.0,
-            132.0,
-            13,
-            MUTED,
-        );
+            )
+        } else {
+            mode_about(&mode)
+        };
+        ui.centered(line, w / 2.0, 160.0, 14, MUTED);
     }
 
     // our character: drag it round, the wheel brings it closer
     let side = (w * 0.27).clamp(260.0, 360.0);
     let m = ui.mouse;
-    let over = m.x > side + 30.0 && m.x < w - side - 30.0 && m.y > 140.0 && m.y < h - 150.0;
+    let over = m.x > side + 30.0 && m.x < w - side - 30.0 && m.y > 166.0 && m.y < h - 150.0;
     if is_mouse_button_down(MouseButton::Left) {
         if let Some(last) = st.drag {
             st.turn += (m.x - last.x) * 0.012;
@@ -197,7 +219,7 @@ pub fn main_lobby(ui: &mut Ui, st: &mut MenuState, s: &mut Settings) -> Option<M
     for (k, (name, ready, lead, pid)) in names.iter().enumerate().take(4) {
         let (x, z) = crate::render::LOBBY_SPOTS[k];
         let p = crate::render::lobby_screen_pos(vec3(x, 2.25, z), st.zoom) - vec2(0.0, 46.0);
-        let p = vec2(p.x, p.y.max(150.0));
+        let p = vec2(p.x, p.y.max(172.0));
         let show = !pid.is_empty()
             && (hovered(ui, p.x - 90.0, p.y, 180.0, 46.0) || clash.contains(&name.to_lowercase()));
         let tag = if show { tag_of(pid) } else { String::new() };
@@ -340,6 +362,8 @@ pub fn main_lobby(ui: &mut Ui, st: &mut MenuState, s: &mut Settings) -> Option<M
         );
     }
 
+    profile_panel(ui, rx, py + 390.0, side, h - 46.0);
+
     // what came of what we did
     if let Some(p) = &st.party {
         if let Some(n) = p.take_notice() {
@@ -427,6 +451,7 @@ pub fn main_lobby(ui: &mut Ui, st: &mut MenuState, s: &mut Settings) -> Option<M
         .last_match
         .as_ref()
         .and_then(|m| Some((m.addr.clone(), m.left(crate::settings::unix_now())?)));
+    let returning = back.is_some();
     if let (Some((addr, left)), true) = (back, idle) {
         let label = tr!(
             "Повернутися в матч (ще {left} с)",
@@ -459,6 +484,14 @@ pub fn main_lobby(ui: &mut Ui, st: &mut MenuState, s: &mut Settings) -> Option<M
     } else {
         st.nothing_found.clone()
     };
+    // a game with bots at once, whatever the servers have
+    if nothing.is_none() && idle && !in_squad && !returning {
+        let label = t("Грати з ботами зараз", "Play with bots now");
+        if ui.button2(label, bx, by - 48.0, bw, 38.0) {
+            s.save();
+            action = Some(MenuAction::Quick(mode.clone()));
+        }
+    }
     if let (Some(m), true) = (nothing, leading) {
         let text = tr!(
             "Немає вільного сервера з режимом «{}»",
@@ -489,18 +522,112 @@ pub fn main_lobby(ui: &mut Ui, st: &mut MenuState, s: &mut Settings) -> Option<M
             32.0,
         ) {
             st.nothing_found = None;
-            s.host.mode = m.clone();
-            if m == "br" {
-                s.host.map = "island".into();
-            } else if toon_shared::map::MapId::parse(&s.host.map)
-                .is_some_and(toon_shared::map::MapId::is_br)
-            {
-                s.host.map = "depot".into();
-            }
-            action = Some(MenuAction::Host);
+            action = Some(MenuAction::Quick(m));
         }
     }
     action
+}
+
+/// Our rank, the day's challenges and, where there is room, records and medals.
+fn profile_panel(ui: &Ui, x: f32, y: f32, w: f32, bottom: f32) {
+    use crate::progress::{self, Medal};
+    let room = bottom - y;
+    if room < 122.0 {
+        return;
+    }
+    let p = progress::with(|p| p.clone());
+    let tall = room >= 262.0;
+    ui.panel(x, y, w, if tall { 256.0 } else { 122.0 });
+    let (rank, have, need) = progress::rank(p.xp);
+    let (lx, inner) = (x + 18.0, w - 36.0);
+    ui.bold(
+        &tr!(
+            "Ранг {rank} · {}",
+            "Rank {rank} · {}",
+            progress::rank_name(rank)
+        ),
+        lx,
+        y + 24.0,
+        17,
+        ACCENT,
+    );
+    let xp = format!("{have} / {need}");
+    let xw = ui.width(&xp, 12, false);
+    ui.text(&xp, lx + inner - xw, y + 24.0, 12, MUTED);
+    let bar = |yy: f32, h: f32, k: f32, c: Color| {
+        draw_rectangle(lx, yy, inner, h, Color::new(1.0, 1.0, 1.0, 0.12));
+        draw_rectangle(lx, yy, inner * k.clamp(0.0, 1.0), h, c);
+    };
+    bar(y + 31.0, 6.0, have as f32 / need.max(1) as f32, ACCENT);
+    let row = if p.days_row > 1 {
+        tr!(
+            "Завдання дня · {} дн. поспіль",
+            "Today · {} days in a row",
+            p.days_row
+        )
+    } else {
+        t("Завдання дня", "Today's challenges").to_string()
+    };
+    ui.text(&row, lx, y + 54.0, 13, MUTED);
+    for (k, c) in p.today.iter().enumerate() {
+        let yy = y + 72.0 + k as f32 * 19.0;
+        let col = if c.done() { GOOD } else { TEXT };
+        let count = format!("{}/{}", c.have, c.need);
+        let cw = ui.width(&count, 13, true);
+        ui.text(
+            &ui.fit(&c.goal.text(c.need), 13, false, inner - cw - 10.0),
+            lx,
+            yy,
+            13,
+            col,
+        );
+        ui.bold(&count, lx + inner - cw, yy, 13, col);
+        bar(yy + 4.0, 2.0, c.have as f32 / c.need.max(1) as f32, col);
+    }
+    if !tall {
+        return;
+    }
+    let lines = [
+        tr!(
+            "Знищено: {} · у голову: {} · перемог: {}",
+            "Kills: {} · headshots: {} · wins: {}",
+            p.kills,
+            p.headshots,
+            p.wins
+        ),
+        tr!(
+            "Рекорди: серія {} · постріл {:.0} м",
+            "Records: streak {} · shot {:.0} m",
+            p.streak,
+            p.longest
+        ),
+        tr!(
+            "Облога: хвиля {} · очки {}",
+            "Siege: wave {} · score {}",
+            p.wave,
+            p.siege_score
+        ),
+    ];
+    for (k, l) in lines.iter().enumerate() {
+        let l = ui.fit(l, 13, false, inner);
+        ui.text(&l, lx, y + 144.0 + k as f32 * 18.0, 13, MUTED);
+    }
+    // the medals, those not won yet dim; the one pointed at says its name
+    let step = inner / Medal::ALL.len() as f32;
+    for (k, m) in Medal::ALL.iter().enumerate() {
+        let n = p.medals.get(m).copied().unwrap_or(0);
+        let (cx, cy) = (lx + (k as f32 + 0.5) * step, y + 210.0);
+        let [r, g, b] = m.rgb();
+        let c = if n > 0 {
+            Color::from_rgba(r, g, b, 255)
+        } else {
+            Color::new(0.35, 0.37, 0.42, 1.0)
+        };
+        crate::hud::modes_hud::draw_medal(cx, cy, 9.0, c, 1.0);
+        if hovered(ui, cx - step / 2.0, cy - 14.0, step, 28.0) {
+            ui.text(&format!("{} ×{n}", m.name()), lx, y + 244.0, 13, c);
+        }
+    }
 }
 
 /// How long the leader's search waits for the others to be ready.

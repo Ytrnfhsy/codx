@@ -109,6 +109,8 @@ pub fn squad_msg() -> Option<C2S> {
         fill: true,
     })
 }
+/// A game on a server of our own, started from the main lobby: no side to choose.
+pub static QUICK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The main lobby found this server for us: we come ready to play.
 pub static MATCHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 

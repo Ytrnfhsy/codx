@@ -140,6 +140,73 @@ impl Default for SabConfig {
     }
 }
 
+/// Siege: the squad against waves of bots.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SiegeConfig {
+    /// Bots fill the squad up to this many (people beyond it are welcome).
+    pub squad: usize,
+    /// Attackers on the field at once with one person playing (two more for each other
+    /// one, 20 at most): fewer is lighter on a slow computer, the waves only last longer.
+    pub foes: usize,
+    /// Respawns the squad begins with (one more for each other person).
+    pub lives: u8,
+    /// Seconds between waves.
+    pub break_time: f32,
+    pub respawn_delay: f32,
+}
+
+impl Default for SiegeConfig {
+    fn default() -> Self {
+        SiegeConfig {
+            squad: 3,
+            foes: 10,
+            lives: 3,
+            break_time: 20.0,
+            respawn_delay: 5.0,
+        }
+    }
+}
+
+/// Gun Game.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GunConfig {
+    /// Minutes.
+    pub time_limit: f32,
+    pub respawn_delay: f32,
+}
+
+impl Default for GunConfig {
+    fn default() -> Self {
+        GunConfig {
+            time_limit: 12.0,
+            respawn_delay: 2.0,
+        }
+    }
+}
+
+/// Domination.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DomConfig {
+    /// Points needed to win (each point held gives one every five seconds).
+    pub score_limit: i32,
+    /// Minutes.
+    pub time_limit: f32,
+    pub respawn_delay: f32,
+}
+
+impl Default for DomConfig {
+    fn default() -> Self {
+        DomConfig {
+            score_limit: 120,
+            time_limit: 12.0,
+            respawn_delay: 4.0,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ServerConfig {
@@ -156,6 +223,9 @@ pub struct ServerConfig {
     pub rotation: Vec<RotationEntry>,
     pub tdm: TdmConfig,
     pub sab: SabConfig,
+    pub siege: SiegeConfig,
+    pub gun: GunConfig,
+    pub dom: DomConfig,
     /// The battle royale has its own player limit and bots (it wants many more).
     pub br: BrConfig,
     /// A dropped player's place, kept for their return.
@@ -263,6 +333,9 @@ impl Default for ServerConfig {
             ],
             tdm: TdmConfig::default(),
             sab: SabConfig::default(),
+            siege: SiegeConfig::default(),
+            gun: GunConfig::default(),
+            dom: DomConfig::default(),
             br: BrConfig::default(),
             reconnect: ReconnectConfig::default(),
             friendly_fire: false,
@@ -363,6 +436,20 @@ impl ServerConfig {
         }
         self.tdm.score_limit = self.tdm.score_limit.max(1);
         self.tdm.time_limit = self.tdm.time_limit.max(0.5);
+        self.siege.squad = self.siege.squad.min(crate::siege::SEATS);
+        self.siege.foes = self.siege.foes.clamp(2, 20);
+        self.siege.lives = self.siege.lives.min(crate::siege::MAX_LIVES);
+        self.dom.score_limit = self.dom.score_limit.max(1);
+        for (v, lo, hi) in [
+            (&mut self.siege.break_time, 5.0, 120.0),
+            (&mut self.siege.respawn_delay, 0.0, 60.0),
+            (&mut self.gun.time_limit, 0.5, 600.0),
+            (&mut self.gun.respawn_delay, 0.0, 60.0),
+            (&mut self.dom.time_limit, 0.5, 600.0),
+            (&mut self.dom.respawn_delay, 0.0, 60.0),
+        ] {
+            *v = if v.is_finite() { v.clamp(lo, hi) } else { lo };
+        }
         self.sab.time_limit = self.sab.time_limit.max(0.5);
         self.sab.rounds_to_win = self.sab.rounds_to_win.max(1);
         self.sab.bomb_timer = self.sab.bomb_timer.max(5.0);

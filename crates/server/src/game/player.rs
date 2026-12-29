@@ -189,6 +189,8 @@ pub struct Player {
     /// What this match counts for the awards at its end.
     pub ms: MatchStats,
     pub multi_at: f64,
+    /// The arcade modes: cards, boosts, the ladder.
+    pub arcade: crate::arcade::Arcade,
 }
 
 impl Player {
@@ -287,6 +289,7 @@ impl Player {
         self.rcon_fails = fresh.rcon_fails;
         self.rcon_seq = fresh.rcon_seq;
         self.nonce = fresh.nonce;
+        self.arcade.told = None;
     }
 
     pub fn new(id: u8, name: String, addr: Option<SocketAddr>, now: f64) -> Player {
@@ -393,6 +396,7 @@ impl Player {
             rcon: false,
             // (no secure number: `/rcon` stays shut on this connection)
             rcon_fails: if nonce.is_none() { RCON_TRIES } else { 0 },
+            arcade: Default::default(),
             nonce: nonce.unwrap_or(0),
             rcon_seq: 0,
             ident: String::new(),

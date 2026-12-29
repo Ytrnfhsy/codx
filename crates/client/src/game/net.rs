@@ -1,6 +1,7 @@
 //! Messages from the server, chat and the connection itself.
 
 use super::*;
+use toon_shared::arcade::ModeInfo;
 
 impl GameClient {
     /// Seconds since the server last said anything.
@@ -254,9 +255,9 @@ impl GameClient {
             }
             S2C::TeamSet(t) => {
                 self.team = t;
-                if t.is_playing() && self.mode == Mode::Br && !self.has_class {
-                    // no classes in the battle royale (you find your weapons): pick who you
-                    // are instead
+                if t.is_playing() && matches!(self.mode, Mode::Br | Mode::Gun) && !self.has_class {
+                    // no classes in the battle royale (you find your weapons) and in the gun
+                    // game (the ladder gives them)
                     self.choose_class(DEFAULT_CLASSES[0].1);
                     // (the lobby has the character chooser)
                     self.overlay = Overlay::None;
@@ -334,6 +335,13 @@ impl GameClient {
                         );
                     }
                 }
+                self.count_kill(
+                    (killer, victim),
+                    (&killer_name, &victim_name),
+                    (cause, headshot, dist as f32),
+                    killer_team != victim_team || self.mode.solo(),
+                    now,
+                );
                 let blow = DeathBlow {
                     cause,
                     headshot,
@@ -499,6 +507,9 @@ impl GameClient {
             }
             S2C::ScorePopup { points, text } => {
                 self.popups.push((format!("+{points} {text}"), now));
+                if self.state == MatchState::Playing {
+                    self.progress.score(points, now);
+                }
             }
             S2C::Chat {
                 from,
@@ -609,7 +620,19 @@ impl GameClient {
                 parts,
                 data,
             } => self.clips.add(clip, part, parts, data),
+            S2C::Mode(info) => self.on_mode_info(info, now),
             S2C::MatchEnd { winner, text } => {
+                // (watching earns nothing; a battle royale's winners are told by place)
+                if self.team.is_playing() && self.has_class {
+                    let won = if self.mode == Mode::Br {
+                        self.scoreboard
+                            .iter()
+                            .any(|r| r.id == self.my_id && r.place == 1)
+                    } else {
+                        winner == Some(self.team)
+                    };
+                    self.progress.finish(won, now);
+                }
                 self.match_end = Some((text, winner, now));
                 self.queue_final_killcam(now);
             }
@@ -708,11 +731,100 @@ impl GameClient {
 
     pub fn join_team(&mut self, t: Option<Team>) {
         self.net.send(C2S::JoinTeam(t));
-        self.overlay = if t == Some(Team::Spectator) || self.mode == Mode::Br {
+        self.overlay = if t == Some(Team::Spectator) || matches!(self.mode, Mode::Br | Mode::Gun) {
             Overlay::None
         } else {
             Overlay::Class
         };
+    }
+
+    /// A kill in our progress: experience, medals, records.
+    fn count_kill(
+        &mut self,
+        (killer, victim): (Option<u8>, u8),
+        (killer_name, victim_name): (&str, &str),
+        (cause, headshot, dist): (Cause, bool, f32),
+        enemy: bool,
+        now: f64,
+    ) {
+        if self.state != MatchState::Playing {
+            return;
+        }
+        let me = Some(self.my_id);
+        let boss = self.mode == Mode::Siege
+            && crate::soldier::skin_of(victim) == toon_shared::arcade::Foe::Boss.skin();
+        self.progress.kill(&crate::progress::Kill {
+            mine: killer == me && Some(victim) != me && enemy,
+            me_by: (Some(victim) == me && killer.is_some() && killer != me).then_some(killer_name),
+            victim: victim_name,
+            first: self.scoreboard.iter().map(|r| r.kills as u32).sum::<u32>() <= 1,
+            headshot,
+            knife: cause == Cause::Knife,
+            gun: matches!(cause, Cause::Weapon(_)),
+            dist,
+            boss,
+            health: if self.alive {
+                self.me.hp / MAX_HEALTH
+            } else {
+                0.0
+            },
+            now,
+        });
+        if Some(victim) == me {
+            self.progress.died();
+        }
+    }
+
+    fn on_mode_info(&mut self, info: ModeInfo, now: f64) {
+        use crate::progress::Goal;
+        match (&info, &self.mode_info) {
+            (ModeInfo::Siege(s), was) => {
+                let had = matches!(was, Some(ModeInfo::Siege(w)) if !w.offer.is_empty());
+                if !had {
+                    self.offered_at = now;
+                }
+                if self.team.is_playing() && s.fighting {
+                    self.progress.siege(s.wave, s.score, now);
+                }
+            }
+            (ModeInfo::Gun(g), _) => self.progress.goal(Goal::Ladder, g.level as u32 + 1, now),
+            (ModeInfo::Dom(p), Some(ModeInfo::Dom(was))) => {
+                // (ours now, and we stood on it)
+                let me = self.body.pos;
+                let taken = p.iter().zip(was).filter(|(p, w)| {
+                    p.owner == Some(self.team)
+                        && w.owner != p.owner
+                        && Vec3::from_array(p.pos).distance(me)
+                            < toon_shared::arcade::POINT_RADIUS + 1.0
+                });
+                let n = taken.count() as u32;
+                if n > 0 && self.alive {
+                    self.progress.goal(Goal::Points, n, now);
+                }
+            }
+            _ => {}
+        }
+        self.mode_info = Some(info);
+    }
+
+    /// Keys 1 to 3 while the siege offers cards: the key was one of them (and takes a
+    /// card, unless the offer has only just come up: it was meant for a gun then).
+    pub(super) fn pick_card(&mut self) -> bool {
+        use macroquad::prelude::{is_key_pressed, KeyCode};
+        let Some(ModeInfo::Siege(s)) = &self.mode_info else {
+            return false;
+        };
+        if s.offer.is_empty() || self.overlay != Overlay::None || !self.keys_free() {
+            return false;
+        }
+        let keys = [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3];
+        let Some(k) = keys.iter().position(|k| is_key_pressed(*k)) else {
+            return false;
+        };
+        if self.now - self.offered_at > 0.5 {
+            self.net.send(C2S::PickCard(k as u8));
+        }
+        true
     }
 
     /// The profile's section on the network: what the bad one (`--net-*`) lost, by kind,

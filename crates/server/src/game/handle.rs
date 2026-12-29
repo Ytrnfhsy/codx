@@ -206,6 +206,7 @@ impl Game {
                     }
                 }
             }
+            C2S::PickCard(k) => self.pick_card(id, k),
             C2S::Disconnect => {}
             C2S::Lang(l) => {
                 if let Some(p) = self.pm(id) {
@@ -219,10 +220,16 @@ impl Game {
         let target = match choice {
             None => self.auto_team(id),
             // battle royale: any side means "play"
-            Some(t) if t.is_playing() && self.mode.solo() => self.auto_team(id),
+            Some(t) if t.is_playing() && (self.mode.solo() || self.mode == Mode::Siege) => {
+                self.auto_team(id)
+            }
             Some(t) => t,
         };
-        if target.is_playing() && self.cfg.auto_balance && choice.is_some() {
+        if target.is_playing()
+            && self.cfg.auto_balance
+            && choice.is_some()
+            && self.mode != Mode::Siege
+        {
             let other = target.enemy();
             let count = |t: Team| {
                 self.players

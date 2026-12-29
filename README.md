@@ -1,7 +1,7 @@
 # 🎯 Toon Warfare
 
-A multiplayer first-person shooter with **cartoon** graphics: team deathmatch, Sabotage and a
-**battle royale** on a 2×2 km island. It has 22 guns from pistols to an RPG and a bow,
+A multiplayer first-person shooter with **cartoon** graphics: a co-operative **siege**, gun
+game, domination, team deathmatch, Sabotage and a **battle royale** on a 2×2 km island. It has 22 guns from pistols to an RPG and a bow,
 killstreaks, a world that breaks apart under explosions, and bots that see and hear the way
 a player does. Written in **Rust**, it runs even on weak PCs (OpenGL 2) and comes with a
 dedicated server.
@@ -13,6 +13,11 @@ dedicated server.
 
 ## Modes
 
+* **Siege**: your squad against waves of bots. Pick one card of three after every wave, beat a
+  boss every fifth, and see how far you get. It takes one person and one click ("Play with bots
+  now").
+* **Gun Game**: a new gun for every kill, and the last one with the knife.
+* **Domination**: three points to take and hold.
 * **Team deathmatch**: two teams; the first to the kill limit wins.
 * **Sabotage**: one bomb. Carry it to the enemy's site and blow it up, or defuse theirs. When
   time runs out, a ten-second countdown and a siren start the overtime with no respawns.

@@ -221,6 +221,8 @@ pub enum C2S {
         size: u8,
         fill: bool,
     },
+    /// (Siege) the card taken, by its place in the offer.
+    PickCard(u8),
 }
 
 impl C2S {
@@ -1131,6 +1133,8 @@ pub enum S2C {
     Bye(Farewell),
     /// A snapshot told against one the client has (`delta::SnapDelta`).
     SnapDelta(Box<crate::delta::SnapDelta>),
+    /// What our screen shows of an arcade mode, whenever it changes (`arcade`).
+    Mode(crate::arcade::ModeInfo),
 }
 
 impl S2C {
@@ -1176,6 +1180,7 @@ impl S2C {
             S2C::Settings(..) => "Settings",
             S2C::Bye(..) => "Bye",
             S2C::SnapDelta(..) => "SnapDelta",
+            S2C::Mode(..) => "Mode",
         }
     }
 }

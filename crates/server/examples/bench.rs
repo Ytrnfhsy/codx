@@ -10,7 +10,9 @@
 //! Scenes:
 //! * `br64` — a battle royale on the Island with 64 players, 180 s from the plane to the
 //!   first fights;
-//! * `tdm12` — a team deathmatch on the Depot with 12 players, 120 s.
+//! * `tdm12` — a team deathmatch on the Depot with 12 players, 120 s;
+//! * `siege23` — the most a siege puts on a server: twenty attackers at once (and as many
+//!   again waiting) from the twelfth wave on, against a squad of three, 120 s.
 //!
 //! Every player is treated as a real one (`Game::everyone_watches`): what they may see, the
 //! loot near them, their snapshot and the messages for them are worked out every tick and
@@ -40,7 +42,7 @@ struct Scene {
     seed: u64,
 }
 
-const SCENES: [Scene; 3] = [
+const SCENES: [Scene; 4] = [
     Scene {
         name: "br64",
         map: MapId::Island,
@@ -64,6 +66,14 @@ const SCENES: [Scene; 3] = [
         players: 12,
         secs: 120.0,
         seed: 0x7d312,
+    },
+    Scene {
+        name: "siege23",
+        map: MapId::Depot,
+        mode: Mode::Siege,
+        players: 23,
+        secs: 120.0,
+        seed: 0x51e6e,
     },
 ];
 
@@ -116,6 +126,8 @@ fn run(s: &Scene, threads: usize, whole: bool, plain: bool) {
     if s.mode == Mode::Br {
         cfg.br.bots = s.players - 1;
         cfg.br.max_players = s.players;
+    } else if s.mode == Mode::Siege {
+        cfg.siege.foes = s.players - cfg.siege.squad;
     } else {
         cfg.bots = s.players - 1;
         cfg.max_players = s.players;
@@ -148,6 +160,15 @@ fn run(s: &Scene, threads: usize, whole: bool, plain: bool) {
     let ticks = (s.secs / TICK_DT) as usize;
     let started = Instant::now();
     for t in 0..ticks {
+        if s.mode == Mode::Siege {
+            // (straight into the hard waves, and nobody loses)
+            if g.siege.wave > 0 {
+                g.siege.wave = g.siege.wave.max(12);
+            }
+            if let Some(p) = g.pm(me) {
+                p.hp = p.hp.max(100.0);
+            }
+        }
         g.tick(TICK_DT);
         let now = t as f64 * TICK_DT as f64;
         let ids: Vec<u8> = g.players.iter().flatten().map(|p| p.id).collect();

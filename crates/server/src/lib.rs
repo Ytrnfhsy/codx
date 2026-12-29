@@ -2,14 +2,17 @@
 //! ("Створити сервер" in the main menu).
 
 pub mod admin;
+pub mod arcade;
 pub mod bots;
 pub mod boxes;
 pub mod br;
 pub mod cars;
 pub mod combat;
 pub mod config;
+pub mod dom;
 pub mod doors;
 pub mod game;
+pub mod gungame;
 pub mod http;
 pub mod interact;
 pub mod master;
@@ -21,6 +24,7 @@ pub mod pickups;
 pub mod registry;
 pub mod sab;
 pub mod secure;
+pub mod siege;
 pub mod social;
 pub mod stats;
 pub mod update;

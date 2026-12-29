@@ -27,13 +27,24 @@ impl Game {
                 && self.seat_holds.is_empty()
                 && self.ready_deadline.is_some_and(|t| self.time >= t);
         }
+        // (one person in a siege waits for nobody)
+        let alone = self.mode == Mode::Siege && self.people() == 1;
         self.can_start(playing, humans)
             && (!self.cfg.ready_check
+                || alone
                 || self.unready() == 0
                 || self.ready_deadline.is_some_and(|t| self.time >= t))
     }
 
     fn can_start(&self, playing: usize, humans: bool) -> bool {
+        // a siege: as soon as somebody of the squad has a class (the attackers come later)
+        if self.mode == Mode::Siege {
+            return self
+                .players
+                .iter()
+                .flatten()
+                .any(|p| !p.is_bot() && p.team.is_playing() && p.has_loadout);
+        }
         playing >= self.cfg.min_players
             && (self.mode.solo()
                 || self.team_count(Team::Allies) > 0 && self.team_count(Team::Axis) > 0)
@@ -159,6 +170,7 @@ impl Game {
         self.scores = [0, 0];
         self.round = 0;
         self.match_started = true;
+        self.arcade_reset();
         for p in self.players.iter_mut().flatten() {
             p.br_longest = 0.0;
             p.ms = MatchStats {
@@ -212,8 +224,8 @@ impl Game {
         let (mode, map, round) = (self.mode, self.map.id, self.round);
         self.center_all(
             || match mode {
-                Mode::Tdm | Mode::Br => format!("{} — {}", mode.name(), map.name()),
                 Mode::Sab => tr!("{} — раунд {round}", "{} — round {round}", mode.name()),
+                _ => format!("{} — {}", mode.name(), map.name()),
             },
             pre as f32,
         );
@@ -265,8 +277,13 @@ impl Game {
             winner,
             text: text(),
         });
-        // the match goes into everybody's records (the battle royale records its own, as
-        // each player is out)
+        self.record_match(winner);
+        self.send_summary();
+    }
+
+    /// The match goes into everybody's records (the battle royale records its own, as each
+    /// player is out).
+    pub(crate) fn record_match(&mut self, winner: Option<Team>) {
         if self.mode != Mode::Br {
             let rows: Vec<(String, String, bool, u32, u32, f32)> = self
                 .players
@@ -294,7 +311,6 @@ impl Game {
                 self.announce(news);
             }
         }
-        self.send_summary();
     }
 
     /// Leaderboard news in everybody's chat.
@@ -392,6 +408,7 @@ impl Game {
         self.blasts.clear();
         self.reset_bomb();
         self.br = Default::default();
+        self.arcade_reset();
         self.intel.clear();
         self.pings.clear();
         for p in self.players.iter_mut().flatten() {
@@ -442,6 +459,8 @@ impl Game {
             .iter()
             .flatten()
             .filter(|p| p.team.is_playing() && !(hide_bots && p.is_bot()))
+            // (a siege is about those who held out, not about the waves)
+            .filter(|p| self.mode != Mode::Siege || p.team == Team::Allies)
             .collect();
         let br = self.mode == Mode::Br;
         let places = if br {
@@ -631,13 +650,16 @@ impl Game {
                     let limit = match self.mode {
                         Mode::Tdm => self.cfg.tdm.time_limit,
                         Mode::Sab => self.cfg.sab.time_limit,
-                        // the zone decides when it ends
-                        Mode::Br => 1.0e6,
+                        // the zone decides when it ends, or the waves
+                        Mode::Br | Mode::Siege => 1.0e6,
+                        Mode::Gun => self.cfg.gun.time_limit,
+                        Mode::Dom => self.cfg.dom.time_limit,
                     };
                     self.round_end = self.time + limit as f64 * 60.0;
+                    self.arcade_start();
                     if self.mode == Mode::Br {
                         self.br_start();
-                    } else {
+                    } else if self.mode != Mode::Siege {
                         self.center_all(|| t("В БІЙ!", "FIGHT!").into(), 1.5);
                     }
                 }
@@ -649,8 +671,8 @@ impl Game {
                 }
                 if self.time >= self.round_end && !self.overtime {
                     match self.mode {
-                        Mode::Br => {}
-                        Mode::Tdm => {
+                        Mode::Br | Mode::Siege => {}
+                        Mode::Tdm | Mode::Gun | Mode::Dom => {
                             let w = if self.scores[0] > self.scores[1] {
                                 Some(Team::Allies)
                             } else if self.scores[1] > self.scores[0] {
@@ -680,6 +702,7 @@ impl Game {
                 if self.mode == Mode::Br {
                     self.update_br(dt);
                 }
+                self.update_arcade(dt);
             }
             MatchState::RoundEnd => {
                 if self.time >= self.state_end {

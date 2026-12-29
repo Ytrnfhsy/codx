@@ -26,6 +26,7 @@ mod netclient;
 mod party;
 mod pilot;
 mod profile;
+mod progress;
 mod ragdoll;
 mod render;
 mod ruins;
@@ -528,6 +529,11 @@ async fn load(args: Args) -> App {
         settings = settings.with_overrides(&args.set);
         settings.read_only = true;
     }
+    // (measurements and screenshots do not count as playing)
+    progress::READ_ONLY.store(
+        settings.read_only || automated,
+        std::sync::atomic::Ordering::Relaxed,
+    );
     let audio = audio::Audio::load(settings.volume, !args.no_sound).await;
     let backdrop = {
         let map = toon_shared::maps::build(MapId::Market);
@@ -568,7 +574,13 @@ async fn load(args: Args) -> App {
 }
 
 /// Starts a server on this computer (with bots) for the menu's «Host» or --host.
-fn host(settings: &Settings, args: &Args) -> Result<toon_server::ServerHandle, String> {
+/// A server of our own. `quick`: straight from the main lobby, with this mode — no
+/// waiting for anybody, one arena after another.
+fn host(
+    settings: &Settings,
+    args: &Args,
+    quick: Option<&str>,
+) -> Result<toon_server::ServerHandle, String> {
     let hs = &settings.host;
     let mut cfg = toon_server::config::ServerConfig::default();
     cfg.name = hs.name.clone();
@@ -589,10 +601,25 @@ fn host(settings: &Settings, args: &Args) -> Result<toon_server::ServerHandle, S
         cfg.tdm.score_limit = n.max(1);
     }
     // (the island and the battle royale only go together)
-    let entry = toon_server::config::RotationEntry {
+    let mut entry = toon_server::config::RotationEntry {
         map: args.map.clone().unwrap_or(hs.map.clone()),
-        mode: args.mode.clone().unwrap_or(hs.mode.clone()),
+        mode: match quick {
+            Some(m) => m.to_string(),
+            None => args.mode.clone().unwrap_or(hs.mode.clone()),
+        },
     };
+    let arenas: Vec<MapId> = MapId::ALL.into_iter().filter(|m| !m.is_br()).collect();
+    if quick.is_some() {
+        cfg.ready_check = false;
+        cfg.bots = cfg.bots.max(8);
+        cfg.max_players = cfg.max_players.max(cfg.bots + 2);
+        // (another arena each time)
+        let k = settings::unix_now() as usize % arenas.len();
+        entry.map = arenas[k].short().into();
+        if entry.mode == "br" {
+            entry.map = MapId::Island.short().into();
+        }
+    }
     let (map, mode) = entry.resolve();
     let (map, mode) = (map.short().to_string(), mode.short().to_string());
     // --bots: for the mode we start with
@@ -608,18 +635,34 @@ fn host(settings: &Settings, args: &Args) -> Result<toon_server::ServerHandle, S
     if Mode::parse(&mode) == Some(Mode::Br) {
         // a battle royale server plays round after round of it
         cfg.rotation = vec![toon_server::config::RotationEntry { map, mode }];
+    } else if quick.is_some() || !matches!(mode.as_str(), "tdm" | "sab") {
+        // the same mode over all the arenas, from this one on
+        let first = arenas.iter().position(|m| m.short() == map).unwrap_or(0);
+        cfg.rotation = (0..arenas.len())
+            .map(|k| toon_server::config::RotationEntry {
+                map: arenas[(first + k) % arenas.len()].short().into(),
+                mode: mode.clone(),
+            })
+            .collect();
     } else {
         cfg.rotation.retain(|r| !(r.map == map && r.mode == mode));
         cfg.rotation
             .insert(0, toon_server::config::RotationEntry { map, mode });
     }
-    toon_server::start(cfg, None)
+    if quick.is_none() {
+        return toon_server::start(cfg, None);
+    }
+    // (our usual port taken, by another server on this computer say: any free one)
+    toon_server::start(cfg.clone(), None).or_else(|_| {
+        cfg.port = 0;
+        toon_server::start(cfg, None)
+    })
 }
 
 /// Where the game starts: hosting (--host), connecting (--connect) or the menu.
 fn first_screen(app: &mut App) -> Screen {
     if app.args.host {
-        match host(&app.settings, &app.args) {
+        match host(&app.settings, &app.args, None) {
             Ok(h) => {
                 let port = h.port;
                 app.server = Some(h);
@@ -813,6 +856,7 @@ async fn menu_frame(app: &mut App, input: &FrameInput) -> Flow {
                 // (by hand: on our own)
                 netclient::PARTY_TAG.store(0, std::sync::atomic::Ordering::Relaxed);
                 netclient::MATCHED.store(false, std::sync::atomic::Ordering::Relaxed);
+                netclient::QUICK.store(false, std::sync::atomic::Ordering::Relaxed);
                 match NetClient::connect(&address, &settings.name, &settings.password) {
                     Ok(net) => {
                         next = Some(Screen::Connecting {
@@ -824,14 +868,20 @@ async fn menu_frame(app: &mut App, input: &FrameInput) -> Flow {
                     Err(e) => menu.error = Some(e),
                 }
             }
-            Some(MenuAction::Host) => {
+            Some(start @ (MenuAction::Host | MenuAction::Quick(_))) => {
+                let quick = match &start {
+                    MenuAction::Quick(m) => Some(m.as_str()),
+                    _ => None,
+                };
+                netclient::QUICK.store(quick.is_some(), std::sync::atomic::Ordering::Relaxed);
+                menu.error = None;
                 settings.save();
                 netclient::PARTY_TAG.store(0, std::sync::atomic::Ordering::Relaxed);
                 netclient::MATCHED.store(false, std::sync::atomic::Ordering::Relaxed);
                 if let Some(mut s) = server.take() {
                     s.shutdown();
                 }
-                match host(settings, args) {
+                match host(settings, args, quick) {
                     Ok(h) => {
                         let port = h.port;
                         // back from the game, the main page shows the server's status

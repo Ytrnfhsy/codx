@@ -714,7 +714,10 @@ impl GameClient {
             }
         }
         let (slot_before, was_holstered) = (self.slot, self.holstered);
-        let gun_key = if pressed(Action::Primary) {
+        // (while the siege's cards are up, 1 to 3 pick one)
+        let gun_key = if self.pick_card() {
+            None
+        } else if pressed(Action::Primary) {
             Some(0)
         } else if pressed(Action::Secondary) {
             Some(1)
@@ -1265,6 +1268,11 @@ impl GameClient {
     fn update_effects(&mut self, dt: f32, audio: Option<&Audio>) {
         let now = self.now;
         self.overtime_cues(audio);
+        if self.progress.tidy(self.now) {
+            if let Some(a) = audio {
+                a.play(Sfx::Streak, 0.35);
+            }
+        }
         self.fx.update(dt);
         for (at, d, flesh) in std::mem::take(&mut self.fx.landed) {
             if flesh {

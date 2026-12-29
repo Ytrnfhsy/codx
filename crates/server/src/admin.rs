@@ -894,7 +894,7 @@ pub fn exec_as(g: &mut Game, caller: Option<u8>, line: &str) -> String {
         }
         "map" => {
             let Some(m) = args.next().and_then(MapId::parse) else {
-                return "Використання: map <wreck|site|depot|market|cargo|island|canyon> [tdm|sab|br]"
+                return "Використання: map <wreck|site|depot|market|cargo|island|canyon> [tdm|sab|siege|gun|dom|br]"
                     .into();
             };
             // (the battle royale's maps are for it only, and the other way round: a map
@@ -917,7 +917,7 @@ pub fn exec_as(g: &mut Game, caller: Option<u8>, line: &str) -> String {
         }
         "mode" => {
             let Some(mode) = args.next().and_then(Mode::parse) else {
-                return "Використання: mode <tdm|sab|br>".into();
+                return "Використання: mode <tdm|sab|siege|gun|dom|br>".into();
             };
             let m = match (g.map.id, mode) {
                 // (on a battle royale map already: stays there)
@@ -925,7 +925,7 @@ pub fn exec_as(g: &mut Game, caller: Option<u8>, line: &str) -> String {
                 (_, Mode::Br) => MapId::Island,
                 (m, _) if m.is_br() => {
                     return format!(
-                        "На карті {} — лише королівська битва: map <карта> <tdm|sab>",
+                        "На карті {} — лише королівська битва: map <карта> <tdm|sab|siege|gun|dom>",
                         m.short()
                     );
                 }
@@ -958,6 +958,16 @@ pub fn exec_as(g: &mut Game, caller: Option<u8>, line: &str) -> String {
             let (m, mode) = (g.map.id, g.mode);
             g.change_map(m, mode);
             "Матч перезапущено".into()
+        }
+        "wave" => {
+            let Some(n) = args.next().and_then(|v| v.parse::<u16>().ok()) else {
+                return "Використання: wave <1..99> — наступна хвиля облоги".into();
+            };
+            if g.mode != Mode::Siege || g.state != toon_shared::protocol::MatchState::Playing {
+                return "Лише під час облоги (mode siege)".into();
+            }
+            g.siege_jump(n.clamp(1, 99));
+            format!("Далі хвиля {}", g.siege.wave)
         }
         "endround" | "endmatch" => {
             let w = if g.scores[0] > g.scores[1] {

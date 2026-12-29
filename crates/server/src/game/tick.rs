@@ -89,8 +89,13 @@ impl Game {
                 }
             }
             // no healing by itself in the battle royale (medkits do that)
-            if time - p.last_damage > REGEN_DELAY as f64 && p.hp < MAX_HEALTH && !br_round {
-                p.hp = (p.hp + REGEN_RATE * dt).min(MAX_HEALTH);
+            let (most, soon) = (p.arcade.boost.max_hp, p.arcade.regen_delay());
+            if time - p.last_damage > soon as f64
+                && p.hp < most
+                && !br_round
+                && p.arcade.foe.is_none()
+            {
+                p.hp = (p.hp + REGEN_RATE * dt).min(most);
             }
             if p.body.pos.y < FALL_OUT_Y {
                 fell.push(p.id);
@@ -145,6 +150,7 @@ impl Game {
 
         // (the battle royale's moments are replayed from what the server saw)
         self.br_clip_record();
+        self.tell_arcade();
 
         if self.time >= self.next_housekeeping {
             let _p = prof::scope("housekeeping (bots, scoreboard)");

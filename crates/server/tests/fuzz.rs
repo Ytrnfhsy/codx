@@ -327,6 +327,8 @@ fn run(map: MapId, mode: Mode, seed: u64) {
                 let t0 = std::time::Instant::now();
                 let msg = if mode == Mode::Br && rng.chance(0.5) {
                     random_br_msg(&mut rng, &g)
+                } else if mode == Mode::Siege && rng.chance(0.1) {
+                    C2S::PickCard(rng.below(5) as u8)
                 } else {
                     random_msg(&mut rng, life, &mut seq)
                 };
@@ -428,6 +430,13 @@ fn hostile_messages_do_not_break_the_server() {
 
 /// Garbage datagrams and reliable ids from the far future must not crash the network
 /// layer or make it hold on to memory forever.
+#[test]
+fn hostile_messages_do_not_break_the_arcade_modes() {
+    run(MapId::Depot, Mode::Siege, 5);
+    run(MapId::Cargo, Mode::Gun, 6);
+    run(MapId::Market, Mode::Dom, 7);
+}
+
 #[test]
 fn garbage_datagrams() {
     let mut rng = Rng::new(9);

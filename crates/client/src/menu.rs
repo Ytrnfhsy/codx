@@ -30,6 +30,8 @@ pub enum MenuAction {
         address: String,
     },
     Host,
+    /// A game of this mode with bots, on a server of our own, now.
+    Quick(String),
     StopServer,
     Quit,
 }
@@ -730,8 +732,8 @@ pub fn draw_menu(
                 true,
                 32,
             );
-            let modes = ["tdm", "sab", "br"];
-            let mi = modes.iter().position(|m| *m == hs.mode).unwrap_or(0);
+            let modes = ["siege", "gun", "dom", "tdm", "sab", "br"];
+            let mi = modes.iter().position(|m| *m == hs.mode).unwrap_or(3);
             let mode_name = toon_shared::Mode::parse(modes[mi]).unwrap().name();
             let d = ui.stepper(
                 t("Режим", "Mode"),

@@ -1,0 +1,360 @@
+//! The arcade modes played on the server: a siege from its first card to its end, the gun
+//! ladder climbed, the points of Domination taken and scored.
+
+use toon_server::config::ServerConfig;
+use toon_server::game::{Dest, Game};
+use toon_shared::arcade::{Card, Foe, ModeInfo, LADDER, LADDER_STEPS};
+use toon_shared::consts::{PROTOCOL_VERSION, TICK_DT};
+use toon_shared::map::MapId;
+use toon_shared::protocol::{MatchState, C2S, S2C};
+use toon_shared::rng::Rng;
+use toon_shared::weapons::{Cause, WeaponId, DEFAULT_CLASSES};
+use toon_shared::{Mode, Team, Vec3};
+
+fn game(map: MapId, mode: Mode, bots: usize) -> (Game, u8) {
+    let mut cfg = ServerConfig {
+        ready_check: false,
+        bots,
+        data_dir: std::env::temp_dir()
+            .join(format!("tw-arcade-{}-{}", std::process::id(), mode.short()))
+            .to_string_lossy()
+            .into(),
+        ..Default::default()
+    };
+    cfg.geoip = false;
+    let mut g = Game::new(cfg);
+    g.rng = Rng::new(77);
+    g.change_map(map, mode);
+    let me = g
+        .connect(
+            "127.0.0.1:7200".parse().unwrap(),
+            "Гравець",
+            "",
+            PROTOCOL_VERSION,
+        )
+        .unwrap();
+    g.handle(me, C2S::JoinTeam(None));
+    g.handle(me, C2S::SetLoadout(DEFAULT_CLASSES[0].1));
+    (g, me)
+}
+
+fn run(g: &mut Game, secs: f32) {
+    for _ in 0..(secs / TICK_DT) as usize {
+        g.tick(TICK_DT);
+        g.outbox.clear();
+    }
+}
+
+fn until(g: &mut Game, secs: f32, what: impl Fn(&Game) -> bool) -> bool {
+    for _ in 0..(secs / TICK_DT) as usize {
+        g.tick(TICK_DT);
+        g.outbox.clear();
+        if what(g) {
+            return true;
+        }
+    }
+    false
+}
+
+fn foes(g: &Game) -> Vec<u8> {
+    g.players
+        .iter()
+        .flatten()
+        .filter(|p| p.alive && p.team == Team::Axis)
+        .map(|p| p.id)
+        .collect()
+}
+
+/// Beats the wave by hand: every attacker is killed by `me` as it comes in.
+fn beat_wave(g: &mut Game, me: u8) {
+    assert!(until(g, 40.0, |g| g.siege.fighting), "no wave came");
+    let wave = g.siege.wave;
+    for _ in 0..3000 {
+        if !g.siege.fighting {
+            break;
+        }
+        if let Some(p) = g.pm(me) {
+            p.hp = p.arcade.boost.max_hp;
+        }
+        for f in foes(g) {
+            g.kill(f, Some(me), Cause::Weapon(WeaponId::Uar15), false);
+        }
+        g.tick(TICK_DT);
+        g.outbox.clear();
+    }
+    assert!(!g.siege.fighting, "wave {wave} never ended");
+    assert_eq!(g.siege.wave, wave + 1);
+}
+
+#[test]
+fn a_siege_goes_wave_by_wave_with_cards_between() {
+    let (mut g, me) = game(MapId::Depot, Mode::Siege, 0);
+    assert!(until(&mut g, 20.0, |g| g.siege.wave == 1), "never began");
+    assert_eq!(g.p(me).unwrap().team, Team::Allies);
+    assert_eq!(g.p(me).unwrap().arcade.offer.len(), 3);
+    assert!(foes(&g).is_empty(), "attackers in the break");
+    // a card out of the offer's range does nothing; one of it is taken once
+    g.handle(me, C2S::PickCard(9));
+    assert_eq!(g.p(me).unwrap().arcade.offer.len(), 3);
+    g.pm(me).unwrap().arcade.offer = vec![Card::Vitality, Card::Firepower, Card::Plating];
+    g.handle(me, C2S::PickCard(0));
+    g.handle(me, C2S::PickCard(1));
+    let p = g.p(me).unwrap();
+    assert_eq!(p.arcade.deck, vec![(Card::Vitality, 1)]);
+    assert_eq!((p.arcade.boost.max_hp, p.hp), (125.0, 125.0));
+
+    for w in 1..=5u16 {
+        beat_wave(&mut g, me);
+        // everybody of the squad is back on their feet, with a new offer
+        run(&mut g, 1.0);
+        assert!(g.p(me).unwrap().alive);
+        assert_eq!(g.p(me).unwrap().arcade.offer.len(), 3, "after wave {w}");
+    }
+    // the fifth had a boss: a respawn more and a killstreak
+    assert_eq!(g.siege.lives, g.cfg.siege.lives + 1);
+    assert!(!g.p(me).unwrap().rewards.is_empty());
+    assert!(g.siege.score > 0 && g.siege.killed > 30);
+    // nobody is left over from the waves
+    assert!(foes(&g).is_empty());
+}
+
+#[test]
+fn the_field_never_holds_more_attackers_than_allowed() {
+    let (mut g, me) = game(MapId::Market, Mode::Siege, 0);
+    assert!(until(&mut g, 60.0, |g| g.siege.fighting));
+    g.siege.wave = 12;
+    g.siege.queue = vec![Foe::Runner; 40];
+    let mut most = 0;
+    for _ in 0..(20.0 / TICK_DT) as usize {
+        if let Some(p) = g.pm(me) {
+            p.hp = 1.0e6;
+        }
+        g.tick(TICK_DT);
+        g.outbox.clear();
+        most = most.max(foes(&g).len());
+    }
+    assert!((8..=g.cfg.siege.foes).contains(&most), "{most} at once");
+}
+
+#[test]
+fn deaths_cost_respawns_and_the_last_one_ends_it() {
+    let (mut g, me) = game(MapId::Depot, Mode::Siege, 0);
+    assert!(until(&mut g, 60.0, |g| g.siege.fighting));
+    let lives = g.siege.lives;
+    for k in 0..lives {
+        assert!(
+            until(&mut g, 30.0, |g| g.p(me).unwrap().alive),
+            "no return {k}"
+        );
+        assert_eq!(g.siege.lives, lives - k);
+        g.kill(me, None, Cause::World, false);
+    }
+    assert!(until(&mut g, 30.0, |g| g.p(me).unwrap().alive));
+    assert_eq!(g.siege.lives, 0);
+    g.kill(me, None, Cause::World, false);
+    g.tick(TICK_DT);
+    assert_eq!(g.state, MatchState::PostMatch, "the siege goes on");
+    // and a new one begins from the first wave
+    g.outbox.clear();
+    g.cfg.rotation = vec![toon_server::config::RotationEntry {
+        map: "depot".into(),
+        mode: "siege".into(),
+    }];
+    assert!(until(&mut g, 90.0, |g| g.siege.fighting));
+    assert_eq!(g.siege.wave, 1);
+    assert!(g.p(me).unwrap().arcade.deck.iter().map(|c| c.1).sum::<u8>() <= 1);
+}
+
+/// Left alone, bots play a siege to its end (the squad's one person stands still).
+#[test]
+fn a_siege_left_to_itself_ends() {
+    let (mut g, _) = game(MapId::Cargo, Mode::Siege, 0);
+    g.cfg.bot_skill = 0.7;
+    assert!(
+        until(&mut g, 1500.0, |g| g.state == MatchState::PostMatch),
+        "wave {} after 25 minutes",
+        g.siege.wave
+    );
+    assert!(g.siege.wave >= 1);
+}
+
+#[test]
+fn people_always_defend_and_are_told_the_siege() {
+    let (mut g, me) = game(MapId::Depot, Mode::Siege, 0);
+    g.handle(me, C2S::JoinTeam(Some(Team::Axis)));
+    assert_eq!(g.p(me).unwrap().team, Team::Allies);
+    let mut told = None;
+    let mut times = 0;
+    for _ in 0..(10.0 / TICK_DT) as usize {
+        g.tick(TICK_DT);
+        for (to, m, _) in g.outbox.drain(..) {
+            if let (Dest::One(to), S2C::Mode(i)) = (to, m) {
+                assert_eq!(to, me);
+                told = Some(i);
+                times += 1;
+            }
+        }
+    }
+    let Some(ModeInfo::Siege(i)) = told else {
+        panic!("told nothing")
+    };
+    assert_eq!((i.wave, i.offer.len()), (1, 3));
+    assert!(times < 5, "told {times} times with nothing new");
+}
+
+#[test]
+fn the_ladder_is_climbed_and_the_knife_wins() {
+    let (mut g, me) = game(MapId::Depot, Mode::Gun, 6);
+    assert!(until(&mut g, 30.0, |g| g.state == MatchState::Playing));
+    let victim = |g: &Game| {
+        g.players
+            .iter()
+            .flatten()
+            .find(|p| p.alive && p.team == g.p(me).unwrap().team.enemy())
+            .map(|p| p.id)
+    };
+    for (k, gun) in LADDER.iter().enumerate() {
+        assert!(until(&mut g, 20.0, |g| g.p(me).unwrap().alive
+            && victim(g).is_some()));
+        let p = g.p(me).unwrap();
+        assert_eq!((p.arcade.level as usize, p.weapons[0].id), (k, *gun));
+        let v = victim(&g).unwrap();
+        g.kill(v, Some(me), Cause::Weapon(*gun), false);
+        assert_eq!(g.p(me).unwrap().arcade.level as usize, k + 1);
+    }
+    assert!(until(&mut g, 20.0, |g| victim(g).is_some()));
+    // on the last step a shot does nothing, the knife ends it
+    let v = victim(&g).unwrap();
+    g.kill(v, Some(me), Cause::Weapon(WeaponId::Fort17), false);
+    assert_eq!(g.state, MatchState::Playing);
+    assert!(until(&mut g, 20.0, |g| victim(g).is_some()));
+    let v = victim(&g).unwrap();
+    let before = g.p(v).unwrap().arcade.level;
+    g.kill(v, Some(me), Cause::Knife, false);
+    assert_eq!(g.p(v).unwrap().arcade.level, before.saturating_sub(1));
+    assert_eq!(g.state, MatchState::PostMatch);
+    let mine = g.p(me).unwrap().team.index();
+    assert_eq!(g.scores[mine], LADDER_STEPS as i32);
+}
+
+#[test]
+fn a_point_is_taken_held_and_scores() {
+    let (mut g, me) = game(MapId::Depot, Mode::Dom, 0);
+    g.cfg.min_players = 1;
+    g.cfg.bots = 2;
+    g.bots_passive = true;
+    assert!(until(&mut g, 30.0, |g| g.state == MatchState::Playing));
+    let team = g.p(me).unwrap().team;
+    // (the bots away: only we play for the points)
+    let stand = |g: &mut Game, at: Vec3, secs: f32| {
+        for _ in 0..(secs / TICK_DT) as usize {
+            for p in g.players.iter_mut().flatten() {
+                p.body.pos = if p.id == me {
+                    at
+                } else {
+                    at + Vec3::new(0.0, 60.0, 0.0)
+                };
+                p.move_grace = 100.0;
+            }
+            g.tick(TICK_DT);
+            g.outbox.clear();
+        }
+    };
+    let b = g.dom.points[1].pos;
+    if !g.p(me).unwrap().alive {
+        assert!(until(&mut g, 10.0, |g| g.p(me).unwrap().alive));
+    }
+    stand(&mut g, b, 3.0);
+    assert_eq!(g.dom.points[1].owner, None);
+    assert_eq!(g.dom.points[1].taker, Some(team));
+    stand(&mut g, b, 6.0);
+    assert_eq!(g.dom.points[1].owner, Some(team));
+    let was = g.scores[team.index()];
+    stand(&mut g, b, 16.0);
+    let got = g.scores[team.index()] - was;
+    assert!((3..=4).contains(&got), "{got} in 16 s");
+    // the limit ends it
+    g.scores[team.index()] = g.cfg.dom.score_limit - 1;
+    stand(&mut g, b, 6.0);
+    assert_eq!(g.state, MatchState::PostMatch);
+}
+
+/// Every arena has three points apart from each other that bots do take.
+#[test]
+fn bots_fight_over_the_points_of_every_arena() {
+    for map in MapId::ALL.into_iter().filter(|m| !m.is_br()) {
+        let (mut g, _) = game(map, Mode::Dom, 10);
+        for a in 0..3 {
+            for b in a + 1..3 {
+                let d = g.dom.points[a].pos.distance(g.dom.points[b].pos);
+                assert!(d > 14.0, "{map:?}: points {a} and {b} are {d:.0} m apart");
+            }
+        }
+        assert!(
+            until(&mut g, 150.0, |g| g
+                .dom
+                .points
+                .iter()
+                .all(|p| p.owner.is_some())),
+            "{map:?}: owners {:?}",
+            g.dom.points.each_ref().map(|p| p.owner)
+        );
+    }
+}
+
+/// Bots climb the ladder on their own (no step where they cannot kill).
+#[test]
+fn bots_finish_a_gun_game() {
+    let (mut g, _) = game(MapId::Wreck, Mode::Gun, 12);
+    g.cfg.bot_skill = 0.8;
+    until(&mut g, 700.0, |g| g.state == MatchState::PostMatch);
+    let best = g.scores[0].max(g.scores[1]);
+    assert!(best >= 8, "the best got to step {best}");
+}
+
+/// How sieges go for somebody who stands in cover's way of nobody and takes down whoever
+/// they see, one each `pace` seconds, with cards picked blindly: the waves reached and how
+/// long they take (a look at the balance, not a check).
+#[test]
+#[ignore]
+fn siege_balance() {
+    for map in [MapId::Depot, MapId::Market, MapId::Cargo, MapId::Wreck] {
+        for pace in [4.0, 2.5, 1.5f32] {
+            let (mut g, me) = game(map, Mode::Siege, 0);
+            let (mut was, mut since, mut ready) = (0, 0.0, 0.0);
+            let mut times = Vec::new();
+            for k in 0..(2400.0 / TICK_DT) as usize {
+                g.tick(TICK_DT);
+                g.outbox.clear();
+                let now = k as f32 * TICK_DT;
+                if g.state == MatchState::PostMatch {
+                    break;
+                }
+                g.handle(me, C2S::PickCard(0));
+                let p = g.p(me).unwrap();
+                if !p.alive {
+                    ready = now + pace;
+                } else if now > ready {
+                    let eye = p.eye();
+                    let hits = 1.0 / p.arcade.boost.dealt;
+                    let seen = foes(&g)
+                        .into_iter()
+                        .find(|f| g.world.line_of_sight(eye, g.p(*f).unwrap().chest()));
+                    if let Some(f) = seen {
+                        // (as long as its health asks for)
+                        ready = now + pace * hits * g.p(f).unwrap().hp / 100.0;
+                        g.kill(f, Some(me), Cause::Weapon(WeaponId::Uar15), false);
+                    }
+                }
+                if g.siege.fighting && was != g.siege.wave {
+                    was = g.siege.wave;
+                    since = now;
+                } else if !g.siege.fighting && was != 0 && since > 0.0 {
+                    times.push((now - since) as u32);
+                    since = 0.0;
+                }
+            }
+            println!("{map:?} {pace} s a kill: wave {} {times:?}", g.siege.wave);
+        }
+    }
+}
