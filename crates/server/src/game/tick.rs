@@ -152,7 +152,7 @@ impl Game {
             self.manage_bots();
             let rows = self.scoreboard();
             self.outbox.push((Dest::All, S2C::Scoreboard(rows), false));
-            let ms = (self.time * 1000.0) as u32;
+            let ms = self.clock_ms();
             let humans: Vec<(u8, f32)> = self
                 .players
                 .iter()

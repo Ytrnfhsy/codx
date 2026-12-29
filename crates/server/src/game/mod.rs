@@ -462,6 +462,14 @@ impl Game {
                 )
         })
     }
+    /// The clock in milliseconds as a ping carries it: it wraps round every 49.7 days
+    /// (2^32 ms), and the round trip is told with a wrapping subtraction. (Cast straight
+    /// to u32 it would stop at u32::MAX on a server up that long, and every ping after
+    /// would come back as 0 ms.)
+    pub fn clock_ms(&self) -> u32 {
+        (self.time * 1000.0) as u64 as u32
+    }
+
     pub fn p(&self, id: u8) -> Option<&Player> {
         self.players.get(id as usize).and_then(|p| p.as_ref())
     }

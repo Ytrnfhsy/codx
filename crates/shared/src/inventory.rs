@@ -286,6 +286,54 @@ pub fn mod_fits(kind: u8, w: WeaponId) -> bool {
     }
 }
 
+/// The places for attachments on a gun as the inventory shows them, a cell each: the
+/// sight, then the three of `mod_place` (`PORT_MUZZLE` is `1 + mod_place(...)`).
+pub const PORT_SIGHT: u8 = 0;
+pub const PORT_MUZZLE: u8 = 1;
+pub const PORT_MAG: u8 = 2;
+pub const PORT_GRIP: u8 = 3;
+pub const PORTS: [u8; 4] = [PORT_SIGHT, PORT_MUZZLE, PORT_MAG, PORT_GRIP];
+
+pub fn port_name(port: u8) -> &'static str {
+    match port {
+        PORT_SIGHT => t("Приціл", "Sight"),
+        PORT_MUZZLE => t("Дуло", "Muzzle"),
+        PORT_MAG => t("Магазин", "Magazine"),
+        _ => t("Руків'я", "Grip"),
+    }
+}
+
+/// The place a spare sight or attachment goes to (None for anything else).
+pub fn port_of(b: Bag) -> Option<u8> {
+    match b {
+        Bag::Sight(_) => Some(PORT_SIGHT),
+        Bag::Mod(k) if MODS.contains(&k) => Some(1 + mod_place(k) as u8),
+        _ => None,
+    }
+}
+
+/// A sight or attachment goes on this gun.
+pub fn bag_fits(b: Bag, w: WeaponId) -> bool {
+    match b {
+        Bag::Sight(l) => l > 0 && sight_fits(l, w),
+        Bag::Mod(k) => mod_fits(k, w),
+        _ => false,
+    }
+}
+
+/// The places this gun has (a cell each under it); the ones it has not are not shown.
+pub fn ports(w: WeaponId) -> Vec<u8> {
+    PORTS
+        .into_iter()
+        .filter(|p| match *p {
+            PORT_SIGHT => (1..=MAX_SIGHT).any(|l| sight_fits(l, w)),
+            PORT_MUZZLE => mod_fits(MOD_SUPPRESSOR, w) || mod_fits(MOD_COMPENSATOR, w),
+            PORT_MAG => mod_fits(MOD_EXTMAG, w),
+            _ => mod_fits(MOD_GRIP, w),
+        })
+        .collect()
+}
+
 /// A magazine's size with or without the extended one.
 pub fn mag_size(base: u16, extended: bool) -> u16 {
     if extended {
@@ -491,6 +539,57 @@ impl Inventory {
     pub fn has_mod(&self, slot: usize, kind: u8) -> bool {
         self.mods[slot & 1][mod_place(kind)] == kind
     }
+    /// What is on the gun in `slot` at `port` (None: nothing).
+    pub fn on_port(&self, slot: usize, port: u8) -> Option<Bag> {
+        let slot = slot & 1;
+        match port {
+            PORT_SIGHT => (self.sights[slot] > 0).then(|| Bag::Sight(self.sights[slot])),
+            1..=3 => {
+                let m = self.mods[slot][port as usize - 1];
+                (m != 0).then_some(Bag::Mod(m))
+            }
+            _ => None,
+        }
+    }
+    /// Takes what is at `port` off the gun in `slot` (and returns it).
+    pub fn take_port(&mut self, slot: usize, port: u8) -> Option<Bag> {
+        let b = self.on_port(slot, port)?;
+        match port {
+            PORT_SIGHT => self.sights[slot & 1] = 0,
+            _ => self.mods[slot & 1][port as usize - 1] = 0,
+        }
+        Some(b)
+    }
+    /// Puts a sight or attachment on the gun in `slot` at its place (what was there is
+    /// overwritten: take it first).
+    pub fn set_port(&mut self, slot: usize, b: Bag) {
+        match b {
+            Bag::Sight(l) => self.sights[slot & 1] = l,
+            Bag::Mod(k) if MODS.contains(&k) => self.mods[slot & 1][mod_place(k)] = k,
+            _ => {}
+        }
+    }
+    /// One spare of this sight or attachment out of the backpack (false: there is none).
+    pub fn take_spare(&mut self, b: Bag) -> bool {
+        let n = match b {
+            Bag::Sight(l) if (1..=MAX_SIGHT).contains(&l) => &mut self.spare_sights[l as usize - 1],
+            Bag::Mod(k) if MODS.contains(&k) => &mut self.spare_mods[k as usize - 1],
+            _ => return false,
+        };
+        if *n == 0 {
+            return false;
+        }
+        *n -= 1;
+        true
+    }
+    /// A sight or attachment into the backpack (its room checked by the caller: `room`).
+    pub fn stash(&mut self, b: Bag) -> bool {
+        match b {
+            Bag::Sight(l) => self.stash_sight(l),
+            Bag::Mod(k) => self.stash_mod(k),
+            _ => false,
+        }
+    }
     /// Puts a sight in the backpack (its room checked by the caller: `room`).
     pub fn stash_sight(&mut self, level: u8) -> bool {
         if level == 0 || level > MAX_SIGHT {
@@ -677,6 +776,39 @@ mod tests {
         let mut inv = Inventory::default();
         assert!(inv.stash_sight(2) && inv.stash_mod(MOD_GRIP) && !inv.stash_mod(9));
         assert_eq!(mod_place(MOD_COMPENSATOR), mod_place(MOD_SUPPRESSOR));
+    }
+
+    #[test]
+    fn a_gun_shows_the_places_it_has() {
+        assert_eq!(
+            ports(WeaponId::Uar15),
+            vec![PORT_SIGHT, PORT_MUZZLE, PORT_MAG, PORT_GRIP]
+        );
+        // a pistol: a red dot, a suppressor, a bigger magazine, no grip
+        assert_eq!(
+            ports(WeaponId::Glock18),
+            vec![PORT_SIGHT, PORT_MUZZLE, PORT_MAG]
+        );
+        // a sniper rifle has its own optic; a shotgun takes no muzzle, magazine or grip
+        assert!(!ports(WeaponId::Awm).contains(&PORT_SIGHT));
+        assert_eq!(ports(WeaponId::Ksg), vec![PORT_SIGHT]);
+        assert!(ports(WeaponId::Bow).is_empty());
+        assert_eq!(port_of(Bag::Mod(MOD_COMPENSATOR)), Some(PORT_MUZZLE));
+        assert_eq!(port_of(Bag::Mod(MOD_EXTMAG)), Some(PORT_MAG));
+        assert_eq!(port_of(Bag::Sight(2)), Some(PORT_SIGHT));
+        assert_eq!(port_of(Bag::Medkit), None);
+        // on, off, into the backpack
+        let mut inv = Inventory::default();
+        inv.set_port(1, Bag::Mod(MOD_GRIP));
+        inv.set_port(1, Bag::Sight(3));
+        assert_eq!(inv.on_port(1, PORT_GRIP), Some(Bag::Mod(MOD_GRIP)));
+        assert_eq!(inv.on_port(0, PORT_GRIP), None);
+        assert_eq!(inv.take_port(1, PORT_SIGHT), Some(Bag::Sight(3)));
+        assert_eq!(inv.sights[1], 0);
+        assert!(inv.stash(Bag::Sight(3)) && inv.take_spare(Bag::Sight(3)));
+        assert!(!inv.take_spare(Bag::Sight(3)));
+        assert!(bag_fits(Bag::Sight(1), WeaponId::Glock18));
+        assert!(!bag_fits(Bag::Mod(MOD_GRIP), WeaponId::Glock18));
     }
 
     #[test]

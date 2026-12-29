@@ -85,9 +85,9 @@ pub const HELP: &str = "Команди:
   bring <id|ім'я|mate> [метри] — поставити гравця (mate — свого напарника) за N м (типово 3) перед тим, хто ввів команду (мінус — позаду)
   bots passive on|off        — боти ходять, але не стріляють і не кидають гранат
   plant here                 — бомбу закладено на найближчій точці (Саботаж)
-  give gun <зброя> [here|<id|ім'я>] — зброю в руки, з набоями
+  give gun <зброя> [here|<id|ім'я>] — зброю в руки, з набоями (королівська битва: у вільну руку, якщо є)
   give sight <0..4> [here|<id|ім'я>] — приціл на зброю в руках (королівська битва)
-  give loot <що> [скільки] [here|<id|ім'я>] — покласти лут під ноги (rifle, medkit, frag, backpack2, vest1, sight3…)
+  give loot <що> [скільки] [here|<id|ім'я>] — покласти лут під ноги (rifle, medkit, frag, backpack2, vest1, sight3, grip…)
   give take <що> [скільки] [here|<id|ім'я>] — те саме й одразу підібрати за звичайними правилами
   give car [jeep|boat] [here|<id|ім'я>] — джип (або човен на воді) за 6 м перед гравцем, носом туди ж (королівська битва)
   land [here|<id|ім'я>]      — на землю під собою (королівська битва: одразу з літака)
@@ -381,6 +381,10 @@ fn testing(g: &mut Game, caller: Option<u8>, line: &str) -> Option<String> {
             let Some(p) = g.pm(id) else {
                 return Some("Гравця не знайдено".into());
             };
+            // (battle royale: into the free hand if there is one, as a gun picked up)
+            if br && !p.is_empty(p.slot as usize & 1) && p.is_empty(1 - (p.slot as usize & 1)) {
+                p.slot = 1 - (p.slot & 1);
+            }
             let slot = p.slot as usize & 1;
             *p.weapon_mut() = crate::game::WState {
                 id: w,
@@ -488,7 +492,7 @@ fn testing(g: &mut Game, caller: Option<u8>, line: &str) -> Option<String> {
             if g.mode != Mode::Br {
                 return Some("Лут є лише в королівській битві".into());
             }
-            let usage = "Використання: give loot <pistol|smg|rifle|shotgun|sniper|lmg|rocket|bolt|medkit|bandages|drink|frag|smoke|molotov|flash|backpack1..3|vest1..3|helmet1..3|sight1..4> [скільки] [here|<id|ім'я>]";
+            let usage = "Використання: give loot <pistol|smg|rifle|shotgun|sniper|lmg|rocket|bolt|medkit|bandages|drink|frag|smoke|molotov|flash|backpack1..3|vest1..3|helmet1..3|sight1..4|suppressor|compensator|extmag|grip> [скільки] [here|<id|ім'я>]";
             let Some(what) = rest.get(1).map(|w| w.to_lowercase()) else {
                 return Some(usage.into());
             };
@@ -509,6 +513,10 @@ fn testing(g: &mut Game, caller: Option<u8>, line: &str) -> Option<String> {
                 "smoke" => LootKind::Smoke,
                 "molotov" => LootKind::Molotov,
                 "flash" => LootKind::Flash,
+                "suppressor" => LootKind::Mod(toon_shared::inventory::MOD_SUPPRESSOR),
+                "compensator" => LootKind::Mod(toon_shared::inventory::MOD_COMPENSATOR),
+                "extmag" => LootKind::Mod(toon_shared::inventory::MOD_EXTMAG),
+                "grip" => LootKind::Mod(toon_shared::inventory::MOD_GRIP),
                 _ if level("backpack").is_some_and(|l| l <= 3) => {
                     LootKind::Backpack(level("backpack").unwrap())
                 }

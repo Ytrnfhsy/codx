@@ -1,0 +1,6 @@
+# The toolchain CI builds with (.github/workflows/build.yml names the same version).
+# rustup installs it on first use, with the components the pre-commit hook and CI need.
+# Bump both together, and fix what the new clippy finds in the same change.
+[toolchain]
+channel = "1.101.0"
+components = ["rustfmt", "clippy"]

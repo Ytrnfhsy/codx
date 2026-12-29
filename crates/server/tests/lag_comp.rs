@@ -48,6 +48,11 @@ struct Duel {
 /// Plays it out on a server that rewinds `cap` seconds at most. `back`: a cheat aims this
 /// much further in the past than it shows, and says so in the shot.
 fn duel(net: Net, interp: f64, back: f64, seed: u64, cap: f32) -> Duel {
+    duel_after(net, interp, back, seed, cap, 0.0)
+}
+
+/// The same on a server whose clock reads `uptime` seconds when the map comes up.
+fn duel_after(net: Net, interp: f64, back: f64, seed: u64, cap: f32, uptime: f64) -> Duel {
     let cfg = ServerConfig {
         ready_check: false,
         max_rewind: cap,
@@ -59,6 +64,7 @@ fn duel(net: Net, interp: f64, back: f64, seed: u64, cap: f32) -> Duel {
         ..Default::default()
     };
     let mut g = Game::new(cfg);
+    g.time += uptime;
     g.change_map(MapId::Island, Mode::Tdm);
     let join = |g: &mut Game, port: u16, team: Team| {
         let id = g
@@ -352,6 +358,30 @@ fn hits_count_the_same_on_a_bad_network() {
         let d = duel(net(0.15, 0.05, 0.05), 0.16, 0.0, seed, CAP);
         println!("150 ± 50 ms, 5% lost, max_rewind 0.4 (seed {seed}): {d:?}");
         assert!(d.hits as usize + d.beyond >= SHOTS, "seed {seed}: {d:?}");
+    }
+}
+
+/// A dedicated server stays up for months: past 49.7 days its clock in milliseconds no
+/// longer fits in the ping's 32 bits. The ping it measures (and the rewind built on it)
+/// must stay right across that, and after.
+#[test]
+fn hits_count_the_same_on_a_server_up_for_months() {
+    let bad = Net {
+        ping: 0.15,
+        jitter: 0.05,
+        loss: 0.0,
+    };
+    let wrap = (1u64 << 32) as f64 / 1000.0;
+    for (name, uptime) in [
+        ("40 days", 40.0 * 86400.0),
+        // (the duel itself runs across the wrap)
+        ("49.7 days", wrap - 10.0),
+        ("60 days", 60.0 * 86400.0),
+        ("a year", 365.0 * 86400.0),
+    ] {
+        let d = duel_after(bad, 0.16, 0.0, 3, CAP, uptime);
+        println!("150 ± 50 ms, up {name}: {d:?}");
+        assert_eq!((d.fired, d.hits), (SHOTS, SHOTS as u32), "up {name}");
     }
 }
 
