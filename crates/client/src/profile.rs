@@ -36,10 +36,13 @@ impl ProfileRun {
 
     /// Once a frame, after it is shown: true once the measuring is over and the report
     /// written.
+    /// `waiting`: nothing worth measuring yet (a match not begun, a siege between waves);
+    /// it only holds the start back.
     /// `net`: the report's section on the network, if a game is on.
     pub fn frame(
         &mut self,
         in_game: bool,
+        waiting: bool,
         present_ms: f64,
         frame_ms: f64,
         s: &Settings,
@@ -50,7 +53,7 @@ impl ProfileRun {
         prof::time("present (swap, GPU, vsync)", present_ms);
         prof::time("frame", frame_ms);
         prof::frame_end();
-        if in_game != self.game {
+        if in_game != self.game || (waiting && self.started.is_none()) {
             self.on_screen_since = None;
             return false;
         }

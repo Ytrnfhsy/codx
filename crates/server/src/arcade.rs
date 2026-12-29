@@ -62,7 +62,14 @@ impl Game {
         for p in self.players.iter_mut().flatten() {
             p.arcade = Default::default();
         }
+        // (a wave asked for before the siege began stays asked for: siege_start takes it)
+        let from = if self.mode == Mode::Siege {
+            self.siege.from
+        } else {
+            0
+        };
         self.siege = Default::default();
+        self.siege.from = from;
         self.dom = Default::default();
         if self.mode == Mode::Dom {
             self.dom_reset();

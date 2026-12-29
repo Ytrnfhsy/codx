@@ -44,6 +44,8 @@ pub struct Siege {
     pub score: u32,
     pub killed: u32,
     next_spawn: f64,
+    /// (Admin) the wave the next siege begins from, asked for before it began (0: the first).
+    pub from: u16,
     /// Blasts of cards and bombers waiting to go off: when, where, whose, how strong
     /// (they hurt, but break nothing: every one of them would cost each client a rebuild).
     pub bursts: Vec<(f64, Vec3, u8, f32)>,
@@ -260,12 +262,13 @@ impl Game {
 
     pub(crate) fn siege_start(&mut self) {
         let people = self.people() as u8;
+        let from = self.siege.from;
         self.siege = Siege {
-            wave: 1,
+            wave: from.max(1),
             lives: (self.cfg.siege.lives + people.saturating_sub(1)).min(MAX_LIVES),
             ..Default::default()
         };
-        self.round_end = self.time + FIRST_BREAK;
+        self.round_end = self.time + if from > 0 { 1.0 } else { FIRST_BREAK };
         self.deal_cards();
         self.center_all(
             || t("ОБЛОГА! Обери першу картку", "SIEGE! Pick your first card").into(),

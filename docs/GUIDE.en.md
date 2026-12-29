@@ -1171,7 +1171,7 @@ Three ways, all with the same commands:
 | `public on\|off` | show the server on the public list |
 | `ban <id\|name> [reason]` / `banip <ip> [reason]` / `unban <ip>` / `banlist` | bans by IP (kept in `data/bans.json`); `banip` also for those not playing right now |
 | `map <map> [mode]` / `mode <tdm\|sab\|siege\|gun\|dom\|br>` / `nextmap` / `rotation` | maps and modes |
-| `wave <1..99>` | (Siege) straight to that wave |
+| `wave <1..99>` | (Siege) straight to that wave; before the siege begins, begin from it |
 | `brsquad <1\|2\|4>` | squad size in the battle royale |
 | `restart` / `endround` | restart / end the match |
 | `team <id\|name> <allies\|axis\|spec>` / `kill <id\|name>` | control a player |
@@ -1197,7 +1197,7 @@ Three ways, all with the same commands:
 Several commands at once, with `;`: `/rcon bots passive on; land; give gun scarh; give sight 3`;
 the login can come first on the same line: `/rcon login test; bots passive on; give gun awm`.
 | `boom <x> <y> <z> [radius]` or `boom <player> [distance] [radius]` | an explosion at a point or in front of a player, to try how things break |
-| `set <key> <value>` | `scorelimit`, `timelimit`, `sabtime`, `rounds`, `bombtimer`, `planttime`, `defusetime`, `ff`, `autobalance`, `maxplayers`, `brmaxplayers`, `password`, `name`, `motd`, `botskill`, `spawnprotect`, `postmatch`, `bleedtime`, `revivetime`, `revivehp` |
+| `set <key> <value>` | `scorelimit`, `timelimit`, `siegelives`, `sabtime`, `rounds`, `bombtimer`, `planttime`, `defusetime`, `ff`, `autobalance`, `maxplayers`, `brmaxplayers`, `password`, `name`, `motd`, `botskill`, `spawnprotect`, `postmatch`, `bleedtime`, `revivetime`, `revivehp` |
 | `save` | save the current settings into the config |
 
 **Trying the interactions by hand** (supply crates, reviving, the bomb) on your own host:

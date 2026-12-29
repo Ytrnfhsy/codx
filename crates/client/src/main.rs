@@ -461,7 +461,12 @@ async fn amain(args: Args) {
                 Screen::Game(g) => Some(g.net_report()),
                 _ => None,
             };
-            if p.frame(in_game, present, frame, settings, net) {
+            // (a siege: its wave is what weighs, not the break before it)
+            let waiting = match &screen {
+                Screen::Game(g) => g.mode == Mode::Siege && !g.siege().is_some_and(|s| s.fighting),
+                _ => false,
+            };
+            if p.frame(in_game, waiting, present, frame, settings, net) {
                 if let Screen::Game(g) = &mut screen {
                     g.disconnect();
                 }

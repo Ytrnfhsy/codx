@@ -1099,7 +1099,7 @@ sudo -u toon /opt/toon/master/toon-server --version
 | `public on\|off` | показувати сервер у загальному каталозі |
 | `ban <id\|ім'я> [причина]` / `banip <ip> [причина]` / `unban <ip>` / `banlist` | бани за IP (зберігаються у `data/bans.json`); `banip` — і тих, кого зараз немає в грі |
 | `map <карта> [режим]` / `mode <tdm\|sab\|siege\|gun\|dom\|br>` / `nextmap` / `rotation` | карти і режими |
-| `wave <1..99>` | (Облога) одразу до цієї хвилі |
+| `wave <1..99>` | (Облога) одразу до цієї хвилі; до початку облоги — почати з неї |
 | `brsquad <1\|2\|4>` | розмір загонів у королівській битві |
 | `restart` / `endround` | перезапустити / завершити матч |
 | `team <id\|ім'я> <allies\|axis\|spec>` / `kill <id\|ім'я>` | керування гравцем |
@@ -1125,7 +1125,7 @@ sudo -u toon /opt/toon/master/toon-server --version
 Кілька команд — через `;`: `/rcon bots passive on; land; give gun scarh; give sight 3`; вхід
 може йти першим у тому ж рядку: `/rcon login test; bots passive on; give gun awm`.
 | `boom <x> <y> <z> [радіус]` або `boom <гравець> [відстань] [радіус]` | вибух у точці чи перед гравцем — перевірити, як ламаються речі |
-| `set <ключ> <значення>` | `scorelimit`, `timelimit`, `sabtime`, `rounds`, `bombtimer`, `planttime`, `defusetime`, `ff`, `autobalance`, `maxplayers`, `password`, `name`, `motd`, `botskill`, `postmatch` |
+| `set <ключ> <значення>` | `scorelimit`, `timelimit`, `siegelives`, `sabtime`, `rounds`, `bombtimer`, `planttime`, `defusetime`, `ff`, `autobalance`, `maxplayers`, `password`, `name`, `motd`, `botskill`, `postmatch` |
 | `save` | зберегти поточні налаштування в конфіг |
 
 **Перевірити взаємодії руками** (скидання, підйом пораненого, бомба) на своєму хості:
