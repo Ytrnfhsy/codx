@@ -603,8 +603,9 @@ And a few **easter eggs** are hidden on the Island. We will not say where: go an
   from the moment the pin comes out: a throw's cook can be no longer than it saw (+0.15 s for the
   network), and a grenade held past its fuse it sets off in the hand itself.
 * **Put the weapon away** (`Q`): empty hands, a sprint 10 % quicker (`tune
-  movement.holster_sprint`), but no shooting, aiming or reloading. Draw it with `Q` again (the
-  gun that was in hand) or `1`/`2` (that gun); it comes up in 0.4 s (`tune
+  movement.holster_sprint`), but no shooting, aiming or reloading. The left mouse button
+  stabs with the knife, like `V`. Draw it with `Q` again or the mouse wheel (the gun that was in
+  hand), or with `1`/`2` (that gun); it comes up in 0.4 s (`tune
   movement.draw_time`). The server takes no shots while it is put away nor for 0.25 s after it
   is drawn; its movement check allows the quicker sprint. The weapon panel shows a badge
   "Weapon put away · Q".

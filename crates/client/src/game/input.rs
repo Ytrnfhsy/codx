@@ -768,9 +768,12 @@ impl GameClient {
             if let Some(a) = audio {
                 a.play(Sfx::Click, 0.35);
             }
-        } else if wheel_does == WheelUse::Switch && !self.holstered && self.nade_hand.is_none() {
-            let s = 1 - self.slot;
-            self.switch_to(s);
+        } else if wheel_does == WheelUse::Switch && self.nade_hand.is_none() {
+            match holster_wheel(was_holstered, self.holstered, self.slot) {
+                HolsterDo::Draw(s) => self.draw_weapon(s),
+                HolsterDo::Switch(s) => self.switch_to(s),
+                _ => {}
+            }
         }
         if self.slot != slot_before || self.holstered != was_holstered {
             if let Some(a) = audio {
@@ -951,10 +954,13 @@ impl GameClient {
                 }
             }
         }
-        // (empty-handed in the battle royale the knife is the weapon: the trigger
-        // stabs with it too)
+        // (with the weapon put away, or empty-handed in the battle royale, the knife is the
+        // weapon: the trigger stabs with it too, but not with the click that threw a grenade)
         let stab = pressed(Action::Knife)
-            || self.hand_empty() && self.nade_hand.is_none() && pressed(Action::Fire);
+            || (self.hand_empty() || self.holstered)
+                && self.nade_hand.is_none()
+                && now >= self.throw_until
+                && pressed(Action::Fire);
         if !shielded && stab && now >= self.melee_ready && self.lunge.is_none() {
             self.melee_ready = now + MELEE_COOLDOWN as f64;
             self.melee_until = now + 0.45;
@@ -1431,6 +1437,16 @@ pub fn holster_keys(holstered: bool, slot: u8, holster: bool, gun: Option<u8>) -
     }
 }
 
+/// The mouse wheel, not aiming: the other gun, or with the weapon put away the gun that was
+/// in hand. In the frame the holster's key was pressed it does nothing.
+pub fn holster_wheel(was_holstered: bool, holstered: bool, slot: u8) -> HolsterDo {
+    match (was_holstered, holstered) {
+        (true, true) => HolsterDo::Draw(slot),
+        (false, false) => HolsterDo::Switch(1 - slot),
+        _ => HolsterDo::Nothing,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1473,6 +1489,11 @@ mod tests {
         assert_eq!(holster_keys(true, 1, false, Some(0)), Draw(0));
         assert_eq!(holster_keys(true, 1, false, Some(1)), Draw(1));
         assert_eq!(holster_keys(true, 0, false, None), Nothing);
+        // the wheel: the other gun, or the one put away
+        assert_eq!(holster_wheel(false, false, 0), Switch(1));
+        assert_eq!(holster_wheel(true, true, 1), Draw(1));
+        assert_eq!(holster_wheel(false, true, 0), Nothing);
+        assert_eq!(holster_wheel(true, false, 0), Nothing);
     }
 
     #[test]
