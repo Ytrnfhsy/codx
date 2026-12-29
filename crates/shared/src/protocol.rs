@@ -1193,16 +1193,39 @@ pub enum Farewell {
     Shutdown,
 }
 
+/// The HMAC-SHA256 of an admin command under the password: over the connection's one-time
+/// number, the command's own number (both of a fixed length) and its text.
+fn rcon_mac(password: &str, nonce: u64, seq: u32, cmd: &str) -> hmac::Hmac<sha2::Sha256> {
+    use hmac::Mac;
+    let mut m = hmac::Hmac::<sha2::Sha256>::new_from_slice(password.as_bytes())
+        .expect("a key of any length");
+    m.update(&nonce.to_le_bytes());
+    m.update(&seq.to_le_bytes());
+    m.update(cmd.as_bytes());
+    m
+}
+
 /// What proves an admin command comes from somebody who knows the password.
 pub fn rcon_proof(password: &str, nonce: u64, seq: u32, cmd: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let mut h = Sha256::new();
-    h.update(nonce.to_le_bytes());
-    h.update(seq.to_le_bytes());
-    h.update((password.len() as u32).to_le_bytes());
-    h.update(password.as_bytes());
-    h.update(cmd.as_bytes());
-    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    use hmac::Mac;
+    let mac = rcon_mac(password, nonce, seq, cmd).finalize().into_bytes();
+    mac.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Whether `proof` is the command's `rcon_proof` (takes as long whatever is wrong with it).
+pub fn rcon_proved(password: &str, nonce: u64, seq: u32, cmd: &str, proof: &str) -> bool {
+    use hmac::Mac;
+    let digits: Option<Vec<u8>> = proof
+        .chars()
+        .map(|c| c.to_digit(16).map(|d| d as u8))
+        .collect();
+    let Some(digits) = digits.filter(|d| d.len() == 64) else {
+        return false;
+    };
+    let mac: Vec<u8> = digits.chunks(2).map(|d| d[0] << 4 | d[1]).collect();
+    rcon_mac(password, nonce, seq, cmd)
+        .verify_slice(&mac)
+        .is_ok()
 }
 
 /// What a player is best at in a match.
@@ -1292,4 +1315,40 @@ pub struct MatchSummary {
     pub next_mode: Mode,
     /// Seconds until the next match.
     pub secs: f32,
+}
+
+#[cfg(test)]
+mod rcon_tests {
+    use super::*;
+
+    /// The crate computes the standard's HMAC-SHA256 (RFC 4231, test case 2).
+    #[test]
+    fn hmac_is_the_standard_one() {
+        use hmac::Mac;
+        let mut m = hmac::Hmac::<sha2::Sha256>::new_from_slice(b"Jefe").unwrap();
+        m.update(b"what do ya want for nothing?");
+        let hex: String = m
+            .finalize()
+            .into_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(
+            hex,
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+    }
+
+    #[test]
+    fn a_proof_is_for_one_command_only() {
+        let p = rcon_proof("таємниця", 7, 1, "status");
+        assert!(rcon_proved("таємниця", 7, 1, "status", &p));
+        assert!(!rcon_proved("таємницю", 7, 1, "status", &p));
+        assert!(!rcon_proved("таємниця", 8, 1, "status", &p));
+        assert!(!rcon_proved("таємниця", 7, 2, "status", &p));
+        assert!(!rcon_proved("таємниця", 7, 1, "statu", &p));
+        for bad in ["", "таємниця", &p[1..], &p.replace(&p[..1], "x")] {
+            assert!(!rcon_proved("таємниця", 7, 1, "status", bad));
+        }
+    }
 }

@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Wrong `/rcon` proofs before a connection gets no more tries.
+pub(super) const RCON_TRIES: u32 = 5;
+
 pub struct Player {
     pub id: u8,
     pub name: String,
@@ -267,7 +270,7 @@ impl Player {
     /// to the connection starts again as for anyone coming in (input numbers, the clock,
     /// ping and interpolation, loss, administration); what the player has in the game
     /// stays.
-    pub fn new_connection(&mut self, addr: SocketAddr, nonce: u64) {
+    pub fn new_connection(&mut self, addr: SocketAddr) {
         let fresh = Player::new(self.id, String::new(), Some(addr), 0.0);
         self.addr = Some(addr);
         self.last_seq = fresh.last_seq;
@@ -283,11 +286,12 @@ impl Player {
         self.rcon = fresh.rcon;
         self.rcon_fails = fresh.rcon_fails;
         self.rcon_seq = fresh.rcon_seq;
-        self.nonce = nonce;
+        self.nonce = fresh.nonce;
     }
 
     pub fn new(id: u8, name: String, addr: Option<SocketAddr>, now: f64) -> Player {
         let l = DEFAULT_CLASSES[0].1;
+        let nonce = crate::secure::number();
         Player {
             id,
             name,
@@ -387,8 +391,9 @@ impl Player {
             fix_n: 0,
             history: VecDeque::new(),
             rcon: false,
-            rcon_fails: 0,
-            nonce: random_u64(),
+            // (no secure number: `/rcon` stays shut on this connection)
+            rcon_fails: if nonce.is_none() { RCON_TRIES } else { 0 },
+            nonce: nonce.unwrap_or(0),
             rcon_seq: 0,
             ident: String::new(),
             away_until: None,

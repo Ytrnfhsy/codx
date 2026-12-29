@@ -310,7 +310,7 @@ impl Game {
         };
         p.away_until = None;
         p.lang = lang;
-        p.new_connection(addr, random_u64());
+        p.new_connection(addr);
         p.respawn_at = 0.0;
         let (name, team, alive) = (p.name.clone(), p.team, p.alive);
         let spawned = S2C::Spawned {

@@ -165,18 +165,10 @@ fn clean_code(s: &str) -> String {
         .collect()
 }
 
-/// A new squad's code: 6 letters.
-fn new_code() -> String {
-    let mut b = [0u8; 6];
-    if getrandom::getrandom(&mut b).is_err() {
-        let n = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(7, |d| d.as_nanos());
-        b.copy_from_slice(&n.to_le_bytes()[..6]);
-    }
-    b.iter()
-        .map(|x| CODE_LETTERS[*x as usize % CODE_LETTERS.len()] as char)
-        .collect()
+/// A new squad's code: 6 letters (none when the system has no secure randomness: the
+/// squad then lives without a code, by invites only).
+fn new_code() -> Option<String> {
+    crate::secure::letters(6, CODE_LETTERS)
 }
 
 /// Keeps the times within the last minute, and says whether there are `max` of them.
@@ -196,9 +188,9 @@ impl Parties {
         while self.parties.contains_key(&self.next) {
             self.next = self.next.wrapping_add(1).max(1);
         }
-        let mut code = new_code();
-        while self.parties.values().any(|p| p.code == code) {
-            code = new_code();
+        let mut code = new_code().unwrap_or_default();
+        while !code.is_empty() && self.parties.values().any(|p| p.code == code) {
+            code = new_code().unwrap_or_default();
         }
         self.parties.insert(
             self.next,
@@ -790,19 +782,6 @@ pub fn call_master(master: &str, body: &Value) -> Result<Value, String> {
         .into_string()
         .map_err(|e| e.to_string())?;
     serde_json::from_str(&text).map_err(|e| e.to_string())
-}
-
-/// A new secret token for a player (32 hex digits).
-pub fn new_token() -> String {
-    let mut b = [0u8; 16];
-    if getrandom::getrandom(&mut b).is_err() {
-        // (no system randomness: the clock is still better than nothing)
-        let n = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(1, |d| d.as_nanos());
-        b = n.to_le_bytes();
-    }
-    b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 #[cfg(test)]

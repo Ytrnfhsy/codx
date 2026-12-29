@@ -91,14 +91,6 @@ pub fn live_enemies(players: &[Option<Player>], team: Team) -> impl Iterator<Ite
         .filter(move |p| p.alive && p.team != team && p.team.is_playing())
 }
 
-/// A number nobody can guess (from the system's randomness behind `RandomState`).
-pub fn random_u64() -> u64 {
-    use std::hash::{BuildHasher, Hasher};
-    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-    h.write_u64(0x5eed);
-    h.finish()
-}
-
 /// An enemy stays in a player's snapshots this long after they could last see them (no
 /// popping in and out at a corner, and room for the time the check runs at).
 pub(crate) const SEEN_LINGER: f64 = 0.6;
