@@ -96,7 +96,7 @@ pub const HELP: &str = "Команди:
   tune [movement|weapons|<зброя>]           — показати параметри руху/зброї
   tune <шлях> <значення>     — змінити: tune movement.sprint_speed 8; tune negev.rpm 850
   tune reset [movement|<зброя>|all]         — повернути заводські значення
-  set <ключ> <значення>      — scorelimit, timelimit, sabtime, rounds, bombtimer, planttime,
+  set <ключ> <значення>      — scorelimit, timelimit, siegelives, sabtime, rounds, bombtimer, planttime,
                                defusetime, ff, autobalance, maxplayers, brmaxplayers (королівська
                                битва), password, name, motd,
                                botskill (0..1 або easy/normal/hard/veteran), spawnprotect (секунди),
@@ -963,11 +963,18 @@ pub fn exec_as(g: &mut Game, caller: Option<u8>, line: &str) -> String {
             let Some(n) = args.next().and_then(|v| v.parse::<u16>().ok()) else {
                 return "Використання: wave <1..99> — наступна хвиля облоги".into();
             };
-            if g.mode != Mode::Siege || g.state != toon_shared::protocol::MatchState::Playing {
+            let n = n.clamp(1, 99);
+            use toon_shared::protocol::MatchState;
+            if g.mode != Mode::Siege || g.state == MatchState::PostMatch {
                 return "Лише під час облоги (mode siege)".into();
             }
-            g.siege_jump(n.clamp(1, 99));
-            format!("Далі хвиля {}", g.siege.wave)
+            if g.state == MatchState::Playing {
+                g.siege_jump(n);
+            } else {
+                // (not begun yet: it begins from there)
+                g.siege.from = n;
+            }
+            format!("Далі хвиля {n}")
         }
         "endround" | "endmatch" => {
             let w = if g.scores[0] > g.scores[1] {
@@ -1210,6 +1217,10 @@ fn set_var(g: &mut Game, key: &str, v: &str) -> String {
         },
         "timelimit" => match num {
             Ok(n) if n >= 0.5 => g.cfg.tdm.time_limit = n,
+            _ => return bad(),
+        },
+        "siegelives" => match num {
+            Ok(n) if (0.0..=9.0).contains(&n) => g.cfg.siege.lives = n as u8,
             _ => return bad(),
         },
         "sabtime" => match num {

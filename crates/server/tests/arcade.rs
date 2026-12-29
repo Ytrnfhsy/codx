@@ -65,6 +65,18 @@ fn foes(g: &Game) -> Vec<u8> {
         .collect()
 }
 
+/// `wave` asked for before the siege begins: it begins from that wave, and the next one from
+/// the first again.
+#[test]
+fn a_siege_can_be_told_where_to_begin() {
+    let (mut g, _) = game(MapId::Depot, Mode::Siege, 0);
+    assert_ne!(g.state, MatchState::Playing);
+    toon_server::admin::exec(&mut g, "set siegelives 9");
+    toon_server::admin::exec(&mut g, "wave 12");
+    assert!(until(&mut g, 40.0, |g| g.siege.fighting), "never began");
+    assert_eq!((g.siege.wave, g.siege.lives, g.siege.from), (12, 9, 0));
+}
+
 /// Beats the wave by hand: every attacker is killed by `me` as it comes in.
 fn beat_wave(g: &mut Game, me: u8) {
     assert!(until(g, 40.0, |g| g.siege.fighting), "no wave came");
