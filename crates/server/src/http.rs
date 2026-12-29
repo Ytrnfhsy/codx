@@ -21,14 +21,6 @@ struct Ctx {
     fails: HashMap<String, (u32, Instant)>,
 }
 
-/// A session token: 128 bits from the operating system's secure random source (not the
-/// game's generator, whose state could be worked out from when the server started).
-fn new_token() -> Option<String> {
-    let mut b = [0u8; 16];
-    getrandom::getrandom(&mut b).ok()?;
-    Some(b.iter().map(|x| format!("{x:02x}")).collect())
-}
-
 fn header(k: &str, v: &str) -> Header {
     Header::from_bytes(k.as_bytes(), v.as_bytes()).unwrap()
 }
@@ -174,7 +166,7 @@ fn handle(ctx: &mut Ctx, mut req: Request) {
             let ok = ask(ctx, |tx| AdminMsg::CheckRcon(pass, tx)).unwrap_or(false);
             if ok {
                 ctx.fails.remove(&ip);
-                let Some(token) = new_token() else {
+                let Some(token) = crate::secure::token() else {
                     return json_resp(req, 500, json!({"error": "Немає джерела випадкових чисел"}));
                 };
                 ctx.tokens.insert(token.clone(), now);

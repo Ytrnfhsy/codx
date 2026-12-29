@@ -20,6 +20,7 @@ pub mod party;
 pub mod pickups;
 pub mod registry;
 pub mod sab;
+pub mod secure;
 pub mod social;
 pub mod stats;
 pub mod update;

@@ -313,11 +313,12 @@ impl Settings {
         // (a new installation gets only the secret; an old one keeps its number to move
         // its records over)
         if parse_secret(&s.player_secret).is_none() {
-            s.player_secret = toon_server::party::new_token();
+            // (no secure randomness: no secret this time, and the next start tries again)
+            s.player_secret = toon_server::secure::token().unwrap_or_default();
             s.save();
         }
         if s.party_token.len() < 16 {
-            s.party_token = toon_server::party::new_token();
+            s.party_token = toon_server::secure::token().unwrap_or_default();
             s.save();
         }
         crate::netclient::PLAYER_KEY.store(s.player_key, std::sync::atomic::Ordering::Relaxed);
@@ -629,8 +630,8 @@ mod secret_tests {
     /// hex digits, read back the same; two are never alike; nothing else passes for one.
     #[test]
     fn a_new_secret_is_128_random_bits() {
-        let a = toon_server::party::new_token();
-        let b = toon_server::party::new_token();
+        let a = toon_server::secure::token().unwrap();
+        let b = toon_server::secure::token().unwrap();
         assert_eq!(a.len(), 32);
         assert_ne!(a, b);
         let bytes = parse_secret(&a).unwrap();

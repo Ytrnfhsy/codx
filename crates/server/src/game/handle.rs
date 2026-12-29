@@ -314,7 +314,7 @@ impl Game {
             let Some(p) = self.p(id) else { return };
             // (each command counts up: one overheard cannot be sent again)
             !self.cfg.rcon_password.is_empty()
-                && p.rcon_fails < 5
+                && p.rcon_fails < player::RCON_TRIES
                 && seq > p.rcon_seq
                 && cmd.len() <= 512
                 && proof == rcon_proof(&self.cfg.rcon_password, p.nonce, seq, cmd)
