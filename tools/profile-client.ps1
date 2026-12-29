@@ -22,4 +22,7 @@ Scene "scope8x" ($game + @("--map", "site", "--mode", "tdm", "--bots", "9", "--g
 Scene "canyon-plateau" ($game + @("--map", "canyon", "--mode", "br", "--bots", "31", "--team", "spec", "--spec-at", "386,100.8,-498", "--look-at", "100,34,-200"))
 Scene "canyon-valley" ($game + @("--map", "canyon", "--mode", "br", "--bots", "31", "--team", "spec", "--spec-at", "130,33.8,60", "--look-at", "-200,34,-300"))
 Scene "canyon-floor" ($game + @("--map", "canyon", "--mode", "br", "--bots", "31", "--team", "spec", "--spec-at", "-300,20.8,125", "--look-at", "-100,19,165"))
+# (step 2a) down Copper Gulch's main street, over the station's wagons and depot
+Scene "canyon-town" ($game + @("--map", "canyon", "--mode", "br", "--bots", "31", "--team", "spec", "--spec-at", "-200,47,-640", "--look-at", "-60,47,-640"))
+Scene "canyon-station" ($game + @("--map", "canyon", "--mode", "br", "--bots", "31", "--team", "spec", "--spec-at", "250,58,-130", "--look-at", "280,35,-200"))
 Write-Host "Reports: $Out\"

@@ -375,6 +375,17 @@ fn desert_color(m: &Heightmap, i: usize, j: usize) -> [u8; 3] {
         paint::DIRT => [198.0, 166.0, 120.0],
         paint::PAVED => [128.0, 124.0, 120.0],
         paint::SAND => [236.0, 212.0, 162.0],
+        // cracked clay: paler, with the darker mottling of its plates
+        paint::CLAY => {
+            let plate = fbm(93, p.x / 3.2, p.z / 3.2, 2);
+            let k = 0.9 + 0.22 * plate;
+            [226.0 * k, 184.0 * k, 142.0 * k]
+        }
+        paint::GRAVEL => {
+            // warm stony ground, speckled
+            let k = 0.9 + 0.2 * fbm(95, p.x / 2.4, p.z / 2.4, 2);
+            [182.0 * k, 152.0 * k, 118.0 * k]
+        }
         _ => [224.0, 192.0, 140.0],
     };
     let mix = |c: &mut [f32; 3], to: [f32; 3], k: f32| {

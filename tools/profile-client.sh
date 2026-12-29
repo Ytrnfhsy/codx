@@ -38,4 +38,13 @@ scene canyon-valley $GAME --map canyon --mode br --bots 31 --team spec \
     --spec-at 130,33.8,60 --look-at -200,34,-300
 scene canyon-floor $GAME --map canyon --mode br --bots 31 --team spec \
     --spec-at -300,20.8,125 --look-at -100,19,165
+# (step 2a) down Copper Gulch's main street, over the station's wagons and depot
+scene canyon-town $GAME --map canyon --mode br --bots 31 --team spec \
+    --spec-at -200,47,-640 --look-at -60,47,-640
+scene canyon-station $GAME --map canyon --mode br --bots 31 --team spec \
+    --spec-at 250,58,-130 --look-at 280,35,-200
+# (the sample: Copper Gulch rebuilt with the style kit, the north valley with relief and
+# cover) along the valley between the town and the station
+scene canyon-north $GAME --map canyon --mode br --bots 31 --team spec \
+    --spec-at -100,43.2,-480 --look-at 100,40,-420
 echo "Reports: $OUT/"
