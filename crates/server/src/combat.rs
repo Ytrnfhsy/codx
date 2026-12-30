@@ -224,7 +224,9 @@ impl Game {
                 continue;
             }
             let (pos, yaw, stance) = p.rewound(when.0 + along as f64 * when.1);
-            if let Some((dist, zone)) = ray_player(o, d, pos, yaw, (p.build(), stance), best) {
+            if let Some((dist, zone)) =
+                ray_player(o, d, pos, yaw, (p.build(self.mode), stance), best)
+            {
                 if dist < best {
                     best = dist;
                     hit = Hit::Player(p.id, dist, zone);
@@ -592,8 +594,11 @@ impl Game {
             }
             match hit {
                 Hit::Player(v, _, zone) => {
-                    let head = match self.players[v as usize].as_ref().map(|p| p.build()) {
-                        Some(Build::Zombie) => toon_shared::arcade::ZOMBIE_HEAD,
+                    let head = match self.players[v as usize]
+                        .as_ref()
+                        .map(|p| p.build(self.mode))
+                    {
+                        Some(Build::Big) => toon_shared::arcade::BIG_HEAD,
                         _ => def.head_mult,
                     };
                     let dmg = base * zone.mult(head);
@@ -1128,7 +1133,7 @@ impl Game {
             return;
         }
         let Some(p) = self.pm(a) else { return };
-        let build = p.build();
+        let claws = p.arcade.foe == Some(toon_shared::arcade::Foe::Zombie);
         let m = &mut p.ms;
         m.headshots += headshot as u16;
         m.best_streak = m.best_streak.max(p.streak);
@@ -1146,7 +1151,7 @@ impl Game {
         }
         match cause {
             // (a zombie has claws, not a knife)
-            Cause::Knife => m.knife_kills += (build == Build::Soldier) as u16,
+            Cause::Knife => m.knife_kills += !claws as u16,
             Cause::Grenade
             | Cause::Fire
             | Cause::Airstrike

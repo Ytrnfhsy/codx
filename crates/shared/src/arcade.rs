@@ -198,8 +198,8 @@ pub const CLAW_START: f32 = 2.0;
 pub const CLAW_REACH: f32 = 2.3;
 /// It comes no closer than this (m): its big head must not fill its victim's whole view.
 pub const CLAW_STOP: f32 = 1.8;
-/// Its head is easy to hit: this instead of the gun's own multiplier.
-pub const ZOMBIE_HEAD: f32 = 1.5;
+/// Big heads (`ray::Build::Big`) are easy to hit: this instead of the gun's own multiplier.
+pub const BIG_HEAD: f32 = 1.5;
 
 impl Foe {
     pub fn name(self) -> &'static str {

@@ -561,8 +561,8 @@ impl GameClient {
                 );
                 ui.text(
                     t(
-                        "Так тебе бачитимуть у королівській битві",
-                        "How others see you in the battle royale",
+                        "Так тебе бачитимуть у королівській битві й облозі",
+                        "How others see you in the battle royale and the siege",
                     ),
                     x + 24.0,
                     y + 70.0,

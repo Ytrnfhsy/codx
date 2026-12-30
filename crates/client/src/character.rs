@@ -52,7 +52,7 @@ pub struct Clip {
     pub name: String,
     pub dur: f32,
     frames: usize,
-    keys: Vec<Xf>,
+    pub keys: Vec<Xf>,
 }
 
 /// A spot on the body: skinned once per frame, shared by the vertices of every material
@@ -880,8 +880,9 @@ mod tests {
         let r = rig();
         assert_eq!(r.clips.len(), clip::NAMES.len());
         // the two soldiers and every battle royale character
-        assert_eq!(r.models.len(), 2 + toon_shared::skins::count() as usize - 1);
-        for k in 1..toon_shared::skins::count() {
+        let pack = (1..toon_shared::skins::count()).filter(|k| !toon_shared::skins::own_body(*k));
+        assert_eq!(r.models.len(), 2 + pack.clone().count());
+        for k in pack {
             let name = toon_shared::skins::model(k).unwrap();
             assert!(r.models.iter().any(|m| m.name == name), "{name} missing");
         }

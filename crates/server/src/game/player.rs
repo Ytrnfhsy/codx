@@ -194,12 +194,23 @@ pub struct Player {
 }
 
 impl Player {
-    /// Which hitboxes they have.
-    pub fn build(&self) -> toon_shared::ray::Build {
-        match self.arcade.foe {
-            Some(toon_shared::arcade::Foe::Zombie) => toon_shared::ray::Build::Zombie,
-            _ => toon_shared::ray::Build::Soldier,
+    /// The character they are seen as (`skins`): their own where nobody is told apart by
+    /// a uniform; in a siege the people's, and what kind of attacker each is.
+    pub fn look(&self, mode: Mode) -> u8 {
+        match mode {
+            Mode::Siege => match self.arcade.foe {
+                Some(f) => f.skin(),
+                None if self.team == Team::Allies && !self.is_bot() => self.skin,
+                None => 0,
+            },
+            m if m.solo() => self.skin,
+            _ => 0,
         }
+    }
+
+    /// Which hitboxes they have: those of the character everybody sees.
+    pub fn build(&self, mode: Mode) -> toon_shared::ray::Build {
+        toon_shared::ray::Build::of(self.look(mode))
     }
 
     /// How many rounds the gun in hand holds (an extended magazine holds more).

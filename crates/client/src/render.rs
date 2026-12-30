@@ -997,7 +997,8 @@ pub fn render_world(
         })
         .collect();
     // a siege ends only one way: the zombies still there celebrate
-    let won = (g.mode == toon_shared::Mode::Siege && kc.is_none())
+    let siege = g.mode == toon_shared::Mode::Siege;
+    let won = (siege && kc.is_none())
         .then_some(g.match_end.as_ref())
         .flatten()
         .map(|e| (now - e.2) as f32);
@@ -1017,7 +1018,7 @@ pub fn render_world(
         let has_bomb = a.flags & flags::HAS_BOMB != 0;
         let dist = a.pos.distance(view.pos);
         let far = dist * zoom > FAR_CROWD;
-        let outline = if far && !settings.outlines && soldier::is_zombie(a.id) {
+        let outline = if far && !settings.outlines && soldier::own_body(a.id) {
             0.0
         } else {
             soldier::outline_at(dist)
@@ -1042,6 +1043,7 @@ pub fn render_world(
             bare: a.bare,
             detail: if far { Detail::Far } else { Detail::Near },
             flinch: a.flinch,
+            sided: siege && a.team == Team::Allies,
         };
         // a squadmate seen through walls (battle royale only, where the player turned it
         // on): built once, into the frame and as a silhouette in their colour (not right
@@ -1063,14 +1065,19 @@ pub fn render_world(
                     (c.b * 255.0) as u8,
                     140,
                 ];
-                for ch in &shape.fill.chunks {
-                    m.fill.add_indexed(&ch.verts, &ch.idx);
+                for (t, skin) in &shape.skins {
+                    m.skin(*t).add_moved(skin, Vec3::ZERO);
+                }
+                m.fill.add_moved(&shape.fill, Vec3::ZERO);
+                let skins = shape.skins.iter().flat_map(|s| &s.1.chunks);
+                for ch in shape.fill.chunks.iter().chain(skins) {
                     let tinted: Vec<_> = ch
                         .verts
                         .iter()
                         .map(|v| {
                             let mut v = *v;
                             v.color = rgba;
+                            v.uv = Vec2::ZERO;
                             v
                         })
                         .collect();
@@ -1084,13 +1091,13 @@ pub fn render_world(
                 }
                 muzzle
             }
-            None if soldier::is_zombie(a.id) => match won {
-                Some(t) => {
+            None if soldier::own_body(a.id) => match won {
+                Some(t) if a.team == Team::Axis => {
                     let t = t + a.id as f32 * 0.7;
                     soldier::add_zombie(&mut m, &pose, Some((soldier::Act::Victory, t)))
                 }
-                None if far => g.crowd.add(&mut m, &pose, now),
-                None => soldier::add_soldier(&mut m, &pose),
+                _ if far => g.crowd.add(&mut m, &pose, now),
+                _ => soldier::add_soldier(&mut m, &pose),
             },
             None => soldier::add_soldier(&mut m, &pose),
         };
@@ -1779,6 +1786,7 @@ pub fn draw_model_gallery(mats: &Materials) {
             bare: false,
             detail: Detail::Near,
             flinch: 0.0,
+            sided: false,
         };
         soldier::add_soldier(&mut m, &pose);
     }
@@ -1884,6 +1892,7 @@ pub fn draw_soldier_preview(
             bare: false,
             detail: Detail::Fine,
             flinch: 0.0,
+            sided: false,
         },
     );
     mats.draw_toon(&m);
@@ -1994,6 +2003,7 @@ pub fn draw_lobby_scene(
                 bare: false,
                 detail: Detail::Fine,
                 flinch: 0.0,
+                sided: false,
             },
         );
     }
@@ -2047,6 +2057,7 @@ pub fn draw_lobby_scene(
                 bare: true,
                 detail: Detail::Fine,
                 flinch: 0.0,
+                sided: false,
             },
             act,
         );

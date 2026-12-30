@@ -255,7 +255,7 @@ impl Ragdoll {
         let ahead = toon_shared::look_dir(yaw, 0.0);
         let shot = matches!(blow.cause, Cause::Weapon(_) | Cause::Knife);
         let front = blow.from.is_none_or(|f| (f - pos).dot(ahead) > 0.0);
-        if soldier::is_zombie(id) && shot && front && room_behind(world, pos, -ahead) {
+        if soldier::own_body(id) && shot && front && room_behind(world, pos, -ahead) {
             self.fall = Some((pos, yaw));
         }
         self

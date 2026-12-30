@@ -55,15 +55,16 @@ impl HitZone {
 pub enum Build {
     #[default]
     Soldier,
-    /// A siege's zombie: always upright, its head nearly twice a soldier's from the front.
-    Zombie,
+    /// Characters with a body of their own (`skins::own_body`): the head nearly twice a
+    /// soldier's from the front.
+    Big,
 }
 
 impl Build {
     /// By the look a player is shown with (`skins`).
     pub fn of(skin: u8) -> Build {
-        if skin == crate::skins::ZOMBIE {
-            Build::Zombie
+        if crate::skins::own_body(skin) {
+            Build::Big
         } else {
             Build::Soldier
         }
@@ -73,20 +74,30 @@ impl Build {
 /// Local-space hitboxes (model faces -Z) for a stance. They follow the character models:
 /// a big round head on a small body.
 pub fn hitboxes(build: Build, stance: Stance) -> [(HitZone, Vec3, Vec3); 3] {
-    if build == Build::Zombie {
-        // (the head from where it is thrown back to where it hangs in a run)
+    if build == Build::Big {
+        // (measured on the model, client `soldier.rs`)
+        let (head, torso, legs) = match stance {
+            // (the head from where it is thrown back to where it hangs in a run)
+            Stance::Stand => (
+                [vec3(-0.44, 0.9, -0.58), vec3(0.44, 1.86, 0.34)],
+                [vec3(-0.28, 0.35, -0.22), vec3(0.28, 0.9, 0.22)],
+                [vec3(-0.28, 0.0, -0.2), vec3(0.28, 0.35, 0.2)],
+            ),
+            Stance::Crouch => (
+                [vec3(-0.46, 0.73, -0.69), vec3(0.46, 1.67, 0.24)],
+                [vec3(-0.28, 0.22, -0.28), vec3(0.28, 0.76, 0.22)],
+                [vec3(-0.28, 0.0, -0.22), vec3(0.28, 0.22, 0.2)],
+            ),
+            Stance::Prone => (
+                [vec3(-0.44, 0.1, -0.95), vec3(0.44, 1.12, -0.02)],
+                [vec3(-0.28, 0.0, -0.1), vec3(0.28, 0.48, 0.4)],
+                [vec3(-0.27, 0.0, 0.4), vec3(0.27, 0.32, 0.76)],
+            ),
+        };
         return [
-            (
-                HitZone::Head,
-                vec3(-0.44, 0.9, -0.58),
-                vec3(0.44, 1.86, 0.34),
-            ),
-            (
-                HitZone::Torso,
-                vec3(-0.28, 0.35, -0.22),
-                vec3(0.28, 0.9, 0.22),
-            ),
-            (HitZone::Legs, vec3(-0.28, 0.0, -0.2), vec3(0.28, 0.35, 0.2)),
+            (HitZone::Head, head[0], head[1]),
+            (HitZone::Torso, torso[0], torso[1]),
+            (HitZone::Legs, legs[0], legs[1]),
         ];
     }
     match stance {
@@ -315,10 +326,10 @@ mod smoke_tests {
             .map(|h| h.1)
         };
         assert_eq!(shot(Build::Soldier, 0.4, 1.3), None);
-        assert_eq!(shot(Build::Zombie, 0.4, 1.3), Some(HitZone::Head));
+        assert_eq!(shot(Build::Big, 0.4, 1.3), Some(HitZone::Head));
         assert_eq!(shot(Build::Soldier, 0.0, 1.0), Some(HitZone::Torso));
-        assert_eq!(shot(Build::Zombie, 0.0, 1.0), Some(HitZone::Head));
-        assert_eq!(shot(Build::Zombie, 0.0, 0.6), Some(HitZone::Torso));
-        assert_eq!(shot(Build::Zombie, 0.0, 0.2), Some(HitZone::Legs));
+        assert_eq!(shot(Build::Big, 0.0, 1.0), Some(HitZone::Head));
+        assert_eq!(shot(Build::Big, 0.0, 0.6), Some(HitZone::Torso));
+        assert_eq!(shot(Build::Big, 0.0, 0.2), Some(HitZone::Legs));
     }
 }
