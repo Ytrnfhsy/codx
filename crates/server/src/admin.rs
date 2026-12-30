@@ -961,7 +961,7 @@ pub fn exec_as(g: &mut Game, caller: Option<u8>, line: &str) -> String {
         }
         "wave" => {
             let Some(n) = args.next().and_then(|v| v.parse::<u16>().ok()) else {
-                return "Використання: wave <1..99> — наступна хвиля облоги".into();
+                return "Використання: wave <1..99> [zombies] — наступна хвиля облоги".into();
             };
             let n = n.clamp(1, 99);
             use toon_shared::protocol::MatchState;
@@ -974,6 +974,7 @@ pub fn exec_as(g: &mut Game, caller: Option<u8>, line: &str) -> String {
                 // (not begun yet: it begins from there)
                 g.siege.from = n;
             }
+            g.siege.horde = args.next() == Some("zombies");
             format!("Далі хвиля {n}")
         }
         "endround" | "endmatch" => {

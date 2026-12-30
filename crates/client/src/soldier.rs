@@ -89,6 +89,11 @@ pub fn is_zombie(id: u8) -> bool {
     skin_of(id) == toon_shared::skins::ZOMBIE
 }
 
+/// Which hitboxes player `id` has.
+pub fn build_of(id: u8) -> toon_shared::ray::Build {
+    toon_shared::ray::Build::of(skin_of(id))
+}
+
 /// Model index of a skin's character (None for the uniform or if the pack lacks it).
 pub fn skin_model(skin: u8) -> Option<usize> {
     let name = toon_shared::skins::model(skin)?;
@@ -614,7 +619,9 @@ mod fit {
                 .flat_map(|c| c.verts.iter())
                 .map(|v| v.position.y)
                 .fold(0.0f32, f32::max);
-            let head = toon_shared::ray::hitboxes(stance)[0].2.y;
+            let head = toon_shared::ray::hitboxes(Default::default(), stance)[0]
+                .2
+                .y;
             assert!(
                 (top - head).abs() < 0.08,
                 "{stance:?}: model {top}, hitbox {head}"
@@ -645,6 +652,37 @@ mod fit {
             bare: true,
             detail,
             flinch: 0.0,
+        }
+    }
+
+    /// A zombie's boxes hold nearly all one sees of it, but for its hands and feet,
+    /// standing and running, whichever of its models is drawn.
+    #[test]
+    fn a_zombie_fits_its_hitboxes() {
+        let build = toon_shared::ray::Build::Zombie;
+        let boxes = toon_shared::ray::hitboxes(build, Stance::Stand);
+        for (walk, least) in [(0.0, 0.88), (0.4, 0.88), (1.0, 0.75)] {
+            for detail in [Detail::Far, Detail::Near, Detail::Fine] {
+                let mut m = ToonMesh::new();
+                add_soldier(&mut m, &zombie_pose(walk, detail));
+                let head: Vec<Vec3> = m
+                    .fill
+                    .chunks
+                    .iter()
+                    .flat_map(|c| c.verts.iter())
+                    .map(|v| v.position)
+                    .filter(|p| p.y > 0.95)
+                    .collect();
+                assert!(head.len() > 100);
+                let slack = Vec3::splat(0.02);
+                let (_, lo, hi) = boxes[0];
+                let inside = head
+                    .iter()
+                    .filter(|p| p.cmpge(lo - slack).all() && p.cmple(hi + slack).all())
+                    .count() as f32
+                    / head.len() as f32;
+                assert!(inside > least, "{detail:?}, walk {walk}: {inside}");
+            }
         }
     }
 

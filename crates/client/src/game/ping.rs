@@ -98,7 +98,8 @@ impl GameClient {
             .iter()
             .filter(|(_, r)| r.alive && !self.is_friend(r))
         {
-            if let Some((t, _)) = ray_player(eye, dir, r.pos, r.yaw, r.stance, limit) {
+            let body = (crate::soldier::build_of(id), r.stance);
+            if let Some((t, _)) = ray_player(eye, dir, r.pos, r.yaw, body, limit) {
                 if enemy.is_none_or(|e| t < e.0) {
                     enemy = Some((t, id));
                 }

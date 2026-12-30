@@ -38,6 +38,8 @@ pub struct Arcade {
     pub offer: Vec<Card>,
     /// (Siege) the attacker this bot plays.
     pub foe: Option<Foe>,
+    /// (Siege) a zombie's blow on its way: when it lands.
+    pub claw: Option<f64>,
     /// (Siege) the last wave they went into: coming back in the same one costs a respawn.
     pub wave: u16,
     /// (Gun Game) the step of the ladder they are on.
@@ -63,13 +65,14 @@ impl Game {
             p.arcade = Default::default();
         }
         // (a wave asked for before the siege began stays asked for: siege_start takes it)
-        let from = if self.mode == Mode::Siege {
-            self.siege.from
+        let (from, horde) = if self.mode == Mode::Siege {
+            (self.siege.from, self.siege.horde)
         } else {
-            0
+            (0, false)
         };
         self.siege = Default::default();
         self.siege.from = from;
+        self.siege.horde = horde;
         self.dom = Default::default();
         if self.mode == Mode::Dom {
             self.dom_reset();

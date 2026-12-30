@@ -221,9 +221,10 @@ impl GameClient {
         let eye = self.eye();
         let dir = self.aim_dir();
         let mut best = self.world.raycast(eye, dir, MAX).map(|h| (h.0, false));
-        for r in self.remotes.values().filter(|r| r.alive) {
+        for (&id, r) in self.remotes.iter().filter(|(_, r)| r.alive) {
+            let body = (crate::soldier::build_of(id), r.stance);
             let len = best.map_or(MAX, |b| b.0);
-            if let Some((t, _)) = ray_player(eye, dir, r.pos, r.yaw, r.stance, len) {
+            if let Some((t, _)) = ray_player(eye, dir, r.pos, r.yaw, body, len) {
                 best = Some((t, true));
             }
         }
@@ -339,6 +340,7 @@ impl GameClient {
             let path = toon_shared::ballistics::trace_path(&self.world, eye, *d, &b);
             let mut hit = path.end();
             let mut flesh = false;
+            let mut struck = None;
             let mut stop = path.length();
             'path: for i in 0..path.points.len().saturating_sub(1) {
                 let (a, c) = (path.points[i], path.points[i + 1]);
@@ -349,15 +351,17 @@ impl GameClient {
                 let dir = (c - a) / len;
                 // where the target will be when the bullet gets there
                 let t_arrive = i as f32 * toon_shared::ballistics::STEP;
-                for r in self.remotes.values() {
+                for (&id, r) in &self.remotes {
                     if !r.alive || self.is_friend(r) {
                         continue;
                     }
+                    let body = (crate::soldier::build_of(id), r.stance);
                     let at = r.pos + r.vel * t_arrive;
-                    if let Some((rt, _)) = ray_player(a, dir, at, r.yaw, r.stance, len) {
+                    if let Some((rt, _)) = ray_player(a, dir, at, r.yaw, body, len) {
                         hit = a + dir * rt;
                         stop = path.dist[i] + rt;
                         flesh = true;
+                        struck = Some(id);
                         break 'path;
                     }
                 }
@@ -372,6 +376,9 @@ impl GameClient {
                 continue;
             }
             self.fx.tracer(muzzle, hit);
+            if let Some(r) = struck.and_then(|id| self.remotes.get_mut(&id)) {
+                r.flinch_t = now;
+            }
             if flesh {
                 self.fx.flesh(hit);
             } else if path.hit_world {

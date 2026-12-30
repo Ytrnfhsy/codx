@@ -3,13 +3,13 @@
 
 use toon_server::config::ServerConfig;
 use toon_server::game::{Dest, Game};
-use toon_shared::arcade::{Card, Foe, ModeInfo, LADDER, LADDER_STEPS};
+use toon_shared::arcade::{Card, Foe, ModeInfo, Twist, CLAW_STRIKE, LADDER, LADDER_STEPS};
 use toon_shared::consts::{PROTOCOL_VERSION, TICK_DT};
 use toon_shared::map::MapId;
 use toon_shared::protocol::{MatchState, C2S, S2C};
 use toon_shared::rng::Rng;
 use toon_shared::weapons::{Cause, WeaponId, DEFAULT_CLASSES};
-use toon_shared::{Mode, Team, Vec3};
+use toon_shared::{vec3, Mode, Team, Vec3};
 
 fn game(map: MapId, mode: Mode, bots: usize) -> (Game, u8) {
     let mut cfg = ServerConfig {
@@ -369,4 +369,89 @@ fn siege_balance() {
             println!("{map:?} {pace} s a kill: wave {} {times:?}", g.siege.wave);
         }
     }
+}
+
+/// A siege with one zombie, `gap` metres in front of the player.
+fn with_zombie(gap: f32) -> (Game, u8, u8) {
+    let (mut g, me) = game(MapId::Depot, Mode::Siege, 0);
+    assert!(until(&mut g, 60.0, |g| g.siege.fighting));
+    g.siege.queue = vec![Foe::Zombie];
+    for f in foes(&g) {
+        g.kill(f, Some(me), Cause::Weapon(WeaponId::Uar15), false);
+    }
+    let zombie = |g: &Game| {
+        foes(g)
+            .into_iter()
+            .find(|f| g.p(*f).unwrap().arcade.foe == Some(Foe::Zombie))
+    };
+    assert!(until(&mut g, 30.0, |g| zombie(g).is_some()), "no zombie");
+    let z = zombie(&g).unwrap();
+    let at = g.p(me).unwrap().body.pos;
+    let p = g.pm(z).unwrap();
+    p.body.pos = at + vec3(0.0, 0.0, -gap);
+    p.yaw = std::f32::consts::PI;
+    p.history.clear();
+    let p = g.pm(me).unwrap();
+    p.hp = 500.0;
+    p.protected_until = 0.0;
+    (g, me, z)
+}
+
+#[test]
+fn an_admin_may_ask_for_a_horde() {
+    let (mut g, _) = game(MapId::Depot, Mode::Siege, 0);
+    toon_server::admin::exec(&mut g, "wave 6 zombies");
+    assert!(until(&mut g, 60.0, |g| g.siege.fighting));
+    assert_eq!((g.siege.wave, g.siege.twist), (6, Twist::Zombies));
+    assert!(g.siege.queue.iter().all(|f| *f == Foe::Zombie));
+    assert!(!g.siege.horde, "every wave after it too");
+}
+
+#[test]
+fn a_zombie_walks_up_and_claws_but_never_shoots() {
+    let (mut g, me, z) = with_zombie(1.2);
+    let p = g.p(z).unwrap();
+    assert!(p.holstered);
+    assert_eq!(p.build(), toon_shared::ray::Build::Zombie);
+    let (mut swung, mut hurt) = (None, None);
+    for k in 0..(8.0 / TICK_DT) as usize {
+        g.tick(TICK_DT);
+        let now = k as f32 * TICK_DT;
+        if g.outbox
+            .iter()
+            .any(|o| matches!(o.1, S2C::Melee { id } if id == z))
+        {
+            swung = swung.or(Some(now));
+        }
+        g.outbox.clear();
+        if g.p(me).unwrap().hp < 500.0 {
+            hurt = Some(now);
+            break;
+        }
+    }
+    let (swung, hurt) = (swung.expect("no swing"), hurt.expect("no blow"));
+    assert_eq!(g.p(z).unwrap().shots_fired, 0);
+    let late = hurt - swung;
+    assert!((late - CLAW_STRIKE).abs() < 0.1, "{late} s after the swing");
+}
+
+/// The swing is a warning: whoever is out of reach by the blow is not hurt.
+#[test]
+fn a_step_back_saves_from_the_claws() {
+    let (mut g, me, z) = with_zombie(1.2);
+    assert!(until(&mut g, 8.0, |g| g
+        .p(z)
+        .unwrap()
+        .arcade
+        .claw
+        .is_some()));
+    assert_eq!(g.p(me).unwrap().hp, 500.0);
+    let away = g.p(z).unwrap().body.pos + vec3(0.0, 0.0, 4.0);
+    for _ in 0..(CLAW_STRIKE / TICK_DT) as usize + 2 {
+        g.pm(me).unwrap().body.pos = away;
+        g.tick(TICK_DT);
+        g.outbox.clear();
+    }
+    assert!(g.p(z).unwrap().arcade.claw.is_none());
+    assert_eq!(g.p(me).unwrap().hp, 500.0);
 }

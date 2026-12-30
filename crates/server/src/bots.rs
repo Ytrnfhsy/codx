@@ -346,6 +346,8 @@ struct BotView {
     time: f64,
     team: Team,
     skydiving: bool,
+    /// A zombie: no gun, only claws.
+    claws: bool,
     eye: Vec3,
     pos: Vec3,
     yaw: f32,
@@ -443,6 +445,8 @@ impl Game {
         if fighting {
             use_key = false;
         }
+        // (claws: straight at them, never mind the shooting)
+        let fighting = fighting && !v.claws;
 
         let (ads, fire_dirs) = self.bot_shoot(
             id,
@@ -477,7 +481,9 @@ impl Game {
         self.bot_apply(id, bot, &v, &inp, (yaw, pitch), use_key, fire_dirs, dt);
         // the use key held: on what the shared choice picks (`interact`)
         self.bot_use(id, use_key);
-        self.bot_pick_gun(id, &v, target, dist_to_target);
+        if !v.claws {
+            self.bot_pick_gun(id, &v, target, dist_to_target);
+        }
         let BotView {
             mag,
             reserve,
@@ -543,6 +549,7 @@ impl Game {
             time,
             team,
             skydiving,
+            claws: me.arcade.foe == Some(toon_shared::arcade::Foe::Zombie),
             eye,
             pos,
             yaw,
@@ -868,6 +875,16 @@ impl Game {
             ballistic,
             ..
         } = *v;
+        if v.claws {
+            let near = target.map_or(f32::MAX, |t| vec2(t.1.x - eye.x, t.1.z - eye.z).length());
+            if near <= toon_shared::arcade::CLAW_START
+                && aim_err_angle < 0.6
+                && time - bot.seen_at > sk.reaction as f64
+            {
+                self.zombie_swing(id);
+            }
+            return (false, None);
+        }
         let (mut yaw, mut pitch) = (*yaw_io, *pitch_io);
         // ---- shooting (with real spread and recoil, like players)
         let mut ads = false;
@@ -1245,6 +1262,14 @@ impl Game {
         }
         if time < bot.detour_until {
             move_dir = (move_dir + vec3(bot.strafe, 0.0, -bot.strafe) * 0.8).normalize_or_zero();
+        }
+        if v.claws {
+            let near = target.is_some_and(|t| {
+                vec2(t.1.x - pos.x, t.1.z - pos.z).length() < toon_shared::arcade::CLAW_STOP
+            });
+            if near {
+                move_dir = Vec3::ZERO;
+            }
         }
 
         // stuck detection
