@@ -558,13 +558,21 @@ impl Game {
         let vel = me.body.vel;
         let hp = me.hp;
         let protected_me = me.protected_until > time;
-        let base = if me.arcade.foe.is_some() {
+        let gunner = me.arcade.foe == Some(toon_shared::arcade::Foe::Gunner);
+        let base = if gunner {
+            self.siege_skill() * 0.5
+        } else if me.arcade.foe.is_some() {
             self.siege_skill()
         } else {
             self.cfg.bot_skill
         };
         let skill = (base + bot.skill_offset * self.tuning.bots.spread).clamp(0.0, 1.0);
-        let sk = SkillProfile::new(&self.tuning.bots, skill);
+        let mut sk = SkillProfile::new(&self.tuning.bots, skill);
+        if gunner {
+            // (a clumsy shot: a few rounds and a long think)
+            sk.burst = sk.burst.min(0.35);
+            sk.burst_pause = sk.burst_pause.max(1.2);
+        }
         let walk_speed = self.tuning.movement.walk_speed;
         // how far it looks: as far as its best loaded gun reaches (a sniper scans the hills)
         let ballistic = Ballistics::of(weapon);

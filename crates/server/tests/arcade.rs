@@ -483,6 +483,31 @@ fn an_admin_may_ask_for_a_horde() {
     assert!(!g.siege.horde, "every wave after it too");
 }
 
+/// An armed zombie shoots (badly) and never claws.
+#[test]
+fn an_armed_zombie_shoots() {
+    let (mut g, me, z) = with_foe(Foe::Gunner, 9.0);
+    let p = g.p(z).unwrap();
+    assert!(!p.holstered);
+    assert_eq!(p.look(Mode::Siege), toon_shared::skins::ZOMBIE_GUNNER);
+    assert_eq!(p.build(Mode::Siege), toon_shared::ray::Build::Big);
+    let full = p.weapon().mag;
+    let mut least = full;
+    for _ in 0..(12.0 / TICK_DT) as usize {
+        g.tick(TICK_DT);
+        g.pm(me).unwrap().hp = 500.0;
+        assert!(!g
+            .outbox
+            .iter()
+            .any(|o| matches!(o.1, S2C::Melee { id } if id == z)));
+        g.outbox.clear();
+        if let Some(p) = g.p(z).filter(|p| p.alive) {
+            least = least.min(p.weapon().mag);
+        }
+    }
+    assert!(least < full, "not a shot");
+}
+
 /// In a siege the squad's people are seen as the characters they picked, with those
 /// characters' hitboxes; bots of the squad and every uniformed mode stay as they were.
 #[test]

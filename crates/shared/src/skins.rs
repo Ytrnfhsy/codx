@@ -19,13 +19,14 @@ pub const SKINS: [(&str, &str, &str); 12] = [
 
 /// A player dressed up as a zombie.
 pub const ZOMBIE_PLAYER: u8 = 11;
-/// A look nobody can pick: a siege's zombie.
+/// Looks nobody can pick: a siege's zombies, with claws and with a gun.
 pub const ZOMBIE: u8 = 100;
+pub const ZOMBIE_GUNNER: u8 = 101;
 
 /// Whether this character has a model, a skeleton and hitboxes of its own (the others
 /// share the pack's).
 pub fn own_body(skin: u8) -> bool {
-    matches!(skin, ZOMBIE_PLAYER | ZOMBIE)
+    matches!(skin, ZOMBIE_PLAYER | ZOMBIE | ZOMBIE_GUNNER)
 }
 
 pub fn count() -> u8 {
@@ -34,8 +35,10 @@ pub fn count() -> u8 {
 
 /// Name of a skin in the current language.
 pub fn name(skin: u8) -> &'static str {
-    if skin == ZOMBIE {
-        return crate::lang::t("Зомбі", "Zombie");
+    match skin {
+        ZOMBIE => return crate::lang::t("Зомбі", "Zombie"),
+        ZOMBIE_GUNNER => return crate::lang::t("Озброєний зомбі", "Armed zombie"),
+        _ => {}
     }
     let s = SKINS[(skin as usize).min(SKINS.len() - 1)];
     crate::lang::t(s.1, s.2)

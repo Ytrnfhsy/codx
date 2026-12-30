@@ -85,6 +85,7 @@ pub fn compose(wave: u16, people: usize, twist: Twist, rng: &mut Rng) -> Vec<Foe
                     25..=31 if wave >= 4 => Foe::Sniper,
                     32..=39 if wave >= 6 => Foe::Heavy,
                     40..=54 if wave >= 2 => Foe::Zombie,
+                    55..=62 if wave >= 4 => Foe::Gunner,
                     _ => Foe::Grunt,
                 }
             }
@@ -163,6 +164,7 @@ fn guns(foe: Foe, wave: u16, rng: &mut Rng) -> Loadout {
         Foe::Boss => W::Negev,
         // (never in its hands: `Player::holstered`)
         Foe::Zombie => W::Bizon,
+        Foe::Gunner => pick(&[W::Bizon, W::Uar15], rng),
     };
     Loadout {
         primary,
@@ -765,6 +767,7 @@ mod tests {
             assert_eq!(t == Twist::Boss, w % 5 == 0);
             assert_eq!(foes.contains(&Foe::Boss), w % 5 == 0);
             assert!(foes.len() >= 3 && foes.len() <= 62);
+            assert!(w >= 4 || !foes.contains(&Foe::Gunner));
         }
     }
 }

@@ -186,6 +186,8 @@ pub enum Foe {
     Boss,
     /// Unarmed: walks up to the nearest of the squad and claws at them.
     Zombie,
+    /// A zombie that found a gun: slow, a poor shot, short bursts.
+    Gunner,
 }
 
 /// What a zombie's claws do, before the wave's strength.
@@ -211,6 +213,7 @@ impl Foe {
             Foe::Bomber => t("Гоблін-підривник", "Goblin bomber"),
             Foe::Boss => t("ЗОЛОТИЙ ЛИЦАР", "THE GOLDEN KNIGHT"),
             Foe::Zombie => crate::skins::name(crate::skins::ZOMBIE),
+            Foe::Gunner => crate::skins::name(crate::skins::ZOMBIE_GUNNER),
         }
     }
 
@@ -224,6 +227,7 @@ impl Foe {
             Foe::Bomber => 6,
             Foe::Boss => 5,
             Foe::Zombie => crate::skins::ZOMBIE,
+            Foe::Gunner => crate::skins::ZOMBIE_GUNNER,
         }
     }
 
@@ -234,7 +238,7 @@ impl Foe {
             Foe::Heavy => 320.0,
             Foe::Sniper => 80.0,
             Foe::Boss => 1400.0,
-            Foe::Zombie => 130.0,
+            Foe::Zombie | Foe::Gunner => 130.0,
         }
     }
 
@@ -245,6 +249,7 @@ impl Foe {
             Foe::Heavy => 0.72,
             Foe::Boss => 0.82,
             Foe::Zombie => 0.86,
+            Foe::Gunner => 0.75,
             _ => 1.0,
         }
     }
@@ -253,7 +258,7 @@ impl Foe {
     pub fn points(self) -> i32 {
         match self {
             Foe::Grunt | Foe::Zombie => 0,
-            Foe::Runner | Foe::Sniper | Foe::Bomber => 5,
+            Foe::Runner | Foe::Sniper | Foe::Bomber | Foe::Gunner => 5,
             Foe::Heavy => 15,
             Foe::Boss => 100,
         }
