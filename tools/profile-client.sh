@@ -24,6 +24,8 @@ scene menu
 scene tdm $GAME --map depot --mode tdm --bots 9 --gun uar15
 # a siege's twelfth wave: up to eleven attackers and a squad of three
 scene siege $GAME --map depot --mode siege --rcon t --exec "set siegelives 9; wave 12" --gun uar15
+# the same wave, all zombies
+scene zombies $GAME --map depot --mode siege --rcon t --exec "set siegelives 9; wave 12 zombies" --gun uar15
 scene br-town $GAME --map island --mode br --bots 31 --team spec \
     --spec-at -180,9.6,-80 --look-at -60,9,-80
 scene br-field $GAME --map island --mode br --bots 31 --team spec \

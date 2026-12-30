@@ -51,6 +51,12 @@ const LOOT_DRAW: f32 = 80.0;
 /// How wide the outline round what the use key would take is, in pixels.
 const GLOW_PX: f32 = 1.75;
 
+/// A body whose middle is this far (m) out of the picture is not drawn: more than its own
+/// size, for its shadow and its gun.
+const OFFSCREEN: f32 = 2.8;
+/// From here on (m, without a scope) a zombie is its simple model.
+const FAR_CROWD: f32 = 16.0;
+
 pub struct VmState {
     pub weapon: WeaponId,
     /// Battle royale sight on it (0 = none).
@@ -97,6 +103,17 @@ pub struct View {
 }
 
 impl View {
+    /// Whether any of a ball of radius `r` about `p` may be in the picture.
+    pub fn sees(&self, p: Vec3, r: f32) -> bool {
+        let m = self.matrix;
+        let (x, y, w) = (m.row(0), m.row(1), m.row(3));
+        // the sides of the view; each plane's normal is not of unit length
+        [w + x, w - x, w + y, w - y, w].iter().all(|q| {
+            let n = q.truncate();
+            n.dot(p) + q.w >= -r * n.length()
+        })
+    }
+
     /// World → screen pixels (None if behind the camera).
     pub fn project(&self, p: Vec3) -> Option<Vec2> {
         let c = self.matrix * p.extend(1.0);
@@ -979,8 +996,27 @@ pub fn render_world(
             _ => None,
         })
         .collect();
+    // (a scope brings them closer)
+    let zoom = (view.fovy * 0.5).tan() / (75f32.to_radians() * 0.5).tan();
     for a in &actors {
+        // nothing of them in the picture: not a bone is worth moving
+        let downed = kc.is_none() && g.remotes.get(&a.id).is_some_and(|r| r.downed);
+        if a.chute == 0 && !downed && !view.sees(a.pos + Vec3::Y, OFFSCREEN) {
+            let f = look_dir(a.yaw, a.pitch);
+            muzzles.push((
+                a.id,
+                a.pos + vec3(0.0, a.stance.height() * 0.65, 0.0) + f * 0.8,
+            ));
+            continue;
+        }
         let has_bomb = a.flags & flags::HAS_BOMB != 0;
+        let dist = a.pos.distance(view.pos);
+        let far = dist * zoom > FAR_CROWD;
+        let outline = if far && !settings.outlines && soldier::is_zombie(a.id) {
+            0.0
+        } else {
+            soldier::outline_at(dist)
+        };
         let pose = SoldierPose {
             pos: a.pos,
             yaw: a.yaw,
@@ -996,10 +1032,10 @@ pub fn render_world(
             has_bomb,
             melee: a.melee,
             reload: a.reload,
-            outline: soldier::outline_at(a.pos.distance(view.pos)),
+            outline,
             tilt: a.tilt,
             bare: a.bare,
-            detail: Detail::Near,
+            detail: if far { Detail::Far } else { Detail::Near },
             flinch: a.flinch,
         };
         // a squadmate seen through walls (battle royale only, where the player turned it

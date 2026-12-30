@@ -84,7 +84,6 @@ pub struct Model {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Detail {
     /// In a crowd, further off.
-    #[allow(dead_code)] // (chosen from the next commit on)
     Far,
     #[default]
     Near,
