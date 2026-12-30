@@ -194,6 +194,11 @@ pub const FLINCH: f64 = 0.3;
 /// When a zombie's arms have come down in its clip `Attack` (s).
 const ARMS_DOWN: f32 = 0.48;
 
+/// A swinging zombie leans back, and then forward, only this much of its clip `Attack`: its
+/// head has to stay in its hitbox, which does not lean.
+const LEAN: f32 = 0.3;
+const SPINE: [&str; 4] = ["Abdomen", "Torso", "Neck", "Head"];
+
 /// How far a player's legs turn with every metre (radians of `SoldierPose::phase`), at
 /// `walk` of walking speed. A zombie's feet stay where they are put down.
 pub fn phase_per_metre(id: u8, walk: f32) -> f32 {
@@ -260,6 +265,11 @@ pub fn add_zombie(m: &mut ToonMesh, p: &SoldierPose, act: Option<(Act, f32)>) ->
         for (b, bone) in r.bones.iter().enumerate() {
             let below = ["Bone", "Body", "Hips"].contains(&bone.name.as_str());
             if !(below || bone.name.contains("Leg") || bone.name.contains("Foot")) {
+                let k = if SPINE.contains(&bone.name.as_str()) {
+                    k * LEAN
+                } else {
+                    k
+                };
                 local[b].r = local[b].r.slerp(hit[b].r, k);
             }
         }
@@ -796,6 +806,32 @@ mod fit {
                     .count() as f32
                     / head.len() as f32;
                 assert!(inside > least, "{detail:?}, walk {walk}: {inside}");
+            }
+        }
+    }
+
+    /// Its head stays in its hitbox all through a swing, standing and running.
+    #[test]
+    fn a_swinging_zombie_keeps_its_head_in_the_box() {
+        let build = toon_shared::ray::Build::Zombie;
+        let (_, lo, hi) = toon_shared::ray::hitboxes(build, Stance::Stand)[0];
+        let (lo, hi) = (lo - 0.02, hi + 0.02);
+        let on_head = zombie().rig.on_bones(zombie().near, &["Head", "Jaw"]);
+        for walk in [0.0, 0.86] {
+            for step in 0..=20 {
+                let mut pose = zombie_pose(walk, Detail::Near);
+                pose.melee = step as f32 / 20.0;
+                let mut m = ToonMesh::new();
+                add_soldier(&mut m, &pose);
+                let all = m.skins[0].1.chunks.iter().flat_map(|c| &c.verts);
+                let head: Vec<Vec3> = all
+                    .zip(&on_head)
+                    .filter(|(_, on)| **on)
+                    .map(|(v, _)| v.position)
+                    .collect();
+                let hit = |p: &&Vec3| p.cmpge(lo).all() && p.cmple(hi).all();
+                let inside = head.iter().filter(hit).count() as f32 / head.len() as f32;
+                assert!(inside > 0.84, "walk {walk}, {}: {inside}", pose.melee);
             }
         }
     }

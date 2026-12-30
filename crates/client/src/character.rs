@@ -521,7 +521,7 @@ pub struct Zombie {
     /// Metres that one round of `[walk, run]` covers with its feet not sliding, at `[no,
     /// all]` of `LONG_STEPS`.
     strides: [[f32; 2]; 2],
-    near: usize,
+    pub near: usize,
     far: usize,
     fine: usize,
 }
@@ -679,6 +679,21 @@ impl Rig {
             g.push(x);
         }
         g
+    }
+
+    /// For every vertex of a model: does it hang mostly on one of these bones?
+    #[cfg(test)]
+    pub fn on_bones(&self, model: usize, names: &[&str]) -> Vec<bool> {
+        let md = &self.models[model];
+        let on = |v: &Vert| {
+            let s = &md.spots[md.sides[v.side as usize].0 as usize];
+            let part = |k: usize| {
+                let named = names.contains(&self.bones[s.joints[k] as usize].name.as_str());
+                f32::from(named) * s.weights[k]
+            };
+            (0..4).map(part).sum::<f32>() > 0.5
+        };
+        md.verts.iter().map(on).collect()
     }
 
     fn parent_rot(&self, g: &[Xf], bone: usize) -> Quat {
