@@ -215,10 +215,16 @@ fn add_zombie(m: &mut ToonMesh, p: &SoldierPose) -> Vec3 {
         }
     }
     // arms held out before it, swaying a little, one higher than the other
-    let mut g = r.globals(&local);
+    // (neither arm moves the other's shoulder: one look at the skeleton does for both)
+    let g = r.globals(&local);
     for (s, up) in ARMS_OUT.into_iter().enumerate() {
         let sway = (p.time * 2.0 + p.look as f32 + s as f32).sin() * 0.07;
-        bend(r, &mut local, &mut g, ids.upper_arm[s], -up - sway);
+        r.turn(
+            &mut local,
+            &g,
+            ids.upper_arm[s],
+            Quat::from_rotation_x(-up - sway),
+        );
     }
     let legs = |b: usize| r.bones[b].name.contains("Leg") || r.bones[b].name.contains("Foot");
     if let Some(c) = z.attack.filter(|_| p.melee > 0.0) {

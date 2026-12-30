@@ -550,10 +550,12 @@ impl Rig {
         light: Light,
         tidy: bool,
     ) {
-        let lit = match light {
-            Light::Bands => shade,
-            Light::Bold => shade_bold,
-            Light::Soft => shade_soft,
+        // (a match for every vertex, not a function pointer: that is not inlined, and made
+        // a zombie half as dear again)
+        let lit = |c, n| match light {
+            Light::Bands => shade(c, n),
+            Light::Bold => shade_bold(c, n),
+            Light::Soft => shade_soft(c, n),
         };
         let md = &self.models[model];
         let skin: Vec<Mat4> = g
