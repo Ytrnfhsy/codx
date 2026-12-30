@@ -25,7 +25,8 @@ Modes:
   they have no guns, walk straight at whoever is nearest and hit with their hands. The blow lands
   0.4 s after the swing: time for a step back. Their heads are big and easy to hit, so a headshot
   does only ×1.5, whatever the gun. Shot from in front, a zombie falls on its back if the ground
-  behind it is level and free. Every **fifth wave has a boss** (+1 respawn
+  behind it is level and free. From the fourth wave on there is now and then an **armed zombie**:
+  slow, a poor shot in short bursts, and it does not claw. Every **fifth wave has a boss** (+1 respawn
   and a killstreak for everyone), and from the third on some waves are odd: a runner rush, a
   swarm, fireworks, a **zombie horde**, the iron guard, a golden one (score ×2). A death in a wave costs one **shared
   respawn** (3 to begin with, +1 for each other person); with no people standing and none left it
@@ -294,7 +295,10 @@ installs updates by itself (see [Updates](#updates)). Builds of a release tag ar
 * **The main lobby**: the game starts in the lobby. At the top the mode (battle royale, team
   deathmatch, sabotage), in the middle your character and squad on podiums (drag it round, the
   wheel brings it closer), on the right your name, character, "Servers by hand", "Host a
-  server", settings. On the left the **squad** (up to 4; it works through the public list):
+  server", settings. The character you pick is seen in the battle royale and in a siege (there the
+  squad's people have a blue outline, so as not to be taken for the enemy). The **zombie** has a
+  bigger head: easier to hit, but a headshot does only ×1.5, whatever the gun; lying down its head
+  shows a little higher than the others'. On the left the **squad** (up to 4; it works through the public list):
   * who is in it: ★ the leader, "ready / not ready", "in a match", "no connection" (the game
     closed or the internet went: in 8 s the lead passes to the next one, in 2 minutes they drop
     out of the squad; back sooner, they are still in it) and their ping to the closest server;
