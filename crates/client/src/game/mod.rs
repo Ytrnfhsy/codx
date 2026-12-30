@@ -677,6 +677,8 @@ pub struct GameClient {
     kicked_until: f64,
     pub shake: f32,
     pub frame_mesh: ToonMesh,
+    /// Zombies far away (`soldier::Crowd`).
+    pub crowd: crate::soldier::Crowd,
     pub fx_mesh: MeshBuilder,
     pub leave: Option<Leave>,
     pub rejoin: Rejoin,
@@ -1055,6 +1057,7 @@ impl GameClient {
             kicked_until: 0.0,
             shake: 0.0,
             frame_mesh: ToonMesh::new(),
+            crowd: Default::default(),
             fx_mesh: MeshBuilder::new(),
             leave: None,
             rejoin: Rejoin::default(),

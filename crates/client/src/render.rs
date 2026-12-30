@@ -1089,6 +1089,7 @@ pub fn render_world(
                     let t = t + a.id as f32 * 0.7;
                     soldier::add_zombie(&mut m, &pose, Some((soldier::Act::Victory, t)))
                 }
+                None if far => g.crowd.add(&mut m, &pose, now),
                 None => soldier::add_soldier(&mut m, &pose),
             },
             None => soldier::add_soldier(&mut m, &pose),

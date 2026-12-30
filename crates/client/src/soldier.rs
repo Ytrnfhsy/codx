@@ -313,6 +313,46 @@ fn draw_zombie(m: &mut ToonMesh, g: &[Xf], world: Mat4, outline: f32, detail: De
     m.ink = prev;
 }
 
+/// Zombies far away, built only now and then and moved along in between: at that distance
+/// nobody sees that their legs move `RATE` times a second and not with every frame.
+#[derive(Default)]
+pub struct Crowd(std::collections::HashMap<u8, Stale>);
+
+struct Stale {
+    tick: i64,
+    pos: Vec3,
+    yaw: f32,
+    detail: Detail,
+    hands: Vec3,
+    mesh: ToonMesh,
+}
+
+impl Crowd {
+    const RATE: f64 = 15.0;
+
+    /// As `add_soldier`, for a zombie further off.
+    pub fn add(&mut self, m: &mut ToonMesh, p: &SoldierPose, now: f64) -> Vec3 {
+        // (each in its own turn, not all in one frame)
+        let tick = (now * Self::RATE + p.look as f64 * 0.37).floor() as i64;
+        let s = self.0.entry(p.look).or_insert_with(|| Stale {
+            tick: i64::MIN,
+            pos: p.pos,
+            yaw: p.yaw,
+            detail: p.detail,
+            hands: p.pos,
+            mesh: ToonMesh::new(),
+        });
+        let turned = (p.yaw - s.yaw + PI).rem_euclid(TAU) - PI;
+        if s.tick != tick || turned.abs() > 0.3 || s.detail != p.detail {
+            s.mesh.clear();
+            s.hands = add_zombie(&mut s.mesh, p, None);
+            (s.tick, s.pos, s.yaw, s.detail) = (tick, p.pos, p.yaw, p.detail);
+        }
+        m.add_moved(&s.mesh, p.pos - s.pos);
+        s.hands + p.pos - s.pos
+    }
+}
+
 /// Builds a soldier. Returns the world-space muzzle position.
 pub fn add_soldier(m: &mut ToonMesh, p: &SoldierPose) -> Vec3 {
     if is_zombie(p.look) {
@@ -778,6 +818,9 @@ mod fit {
     #[test]
     #[ignore]
     fn zombie_cost() {
+        for k in 0..20 {
+            set_skin(200 + k, toon_shared::skins::ZOMBIE);
+        }
         for (name, detail, outline) in [
             ("near, outlined", Detail::Near, OUTLINE),
             ("far, outlined", Detail::Far, OUTLINE),
@@ -804,6 +847,29 @@ mod fit {
             }
             println!("20 zombies, {name}: {best:.2} ms, {tris} triangles");
         }
+        // the same far away, as the game draws them: 240 frames at 60 a second
+        let (mut crowd, mut m) = (Crowd::default(), ToonMesh::new());
+        let mut pose = zombie_pose(0.7, Detail::Far);
+        pose.outline = OUTLINE;
+        let mut all: Vec<f64> = (0..240)
+            .map(|f| {
+                m.clear();
+                let t = std::time::Instant::now();
+                for k in 0..20 {
+                    pose.look = 200 + k;
+                    crowd.add(&mut m, &pose, f as f64 / 60.0);
+                }
+                t.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        for k in 0..20 {
+            set_skin(200 + k, 0);
+        }
+        all.sort_by(f64::total_cmp);
+        println!(
+            "20 zombies, far crowd: median {:.2} ms, worst {:.2} ms",
+            all[120], all[238]
+        );
     }
 }
 

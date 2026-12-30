@@ -479,6 +479,19 @@ impl MeshBuilder {
         }
     }
 
+    /// All of `other`, moved by `by`.
+    pub fn add_moved(&mut self, other: &MeshBuilder, by: Vec3) {
+        for ch in other.chunks.iter().filter(|c| !c.verts.is_empty()) {
+            self.add_vertices(
+                &ch.idx,
+                ch.verts.iter().map(|v| Vertex {
+                    position: v.position + by,
+                    ..*v
+                }),
+            );
+        }
+    }
+
     /// Submits all chunks with the currently bound material.
     pub fn draw(&self) {
         self.draw_tex(None);
@@ -656,6 +669,15 @@ impl ToonMesh {
             self.skins.len() - 1
         });
         &mut self.skins[at].1
+    }
+    /// All of `other`, moved by `by`.
+    pub fn add_moved(&mut self, other: &ToonMesh, by: Vec3) {
+        self.fill.add_moved(&other.fill, by);
+        self.outline.add_moved(&other.outline, by);
+        self.decals.add_moved(&other.decals, by);
+        for (t, m) in &other.skins {
+            self.skin(*t).add_moved(m, by);
+        }
     }
     /// Box plus outline of width `w` (0 = no outline).
     pub fn boxed(&mut self, m: &Mat4, half: Vec3, color: [u8; 3], w: f32) {
