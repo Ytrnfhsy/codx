@@ -573,7 +573,7 @@ impl Killcam {
                     };
                     tr.sprint += (sprint - tr.sprint) * (dt * 7.0).min(1.0);
                 }
-                tr.phase += m * 2.2;
+                tr.phase += m * crate::soldier::phase_per_metre(b.id, tr.walk);
             }
             tr.last = Some(pos);
             if tr.alive && !alive && !init && b.id != killer {

@@ -628,7 +628,7 @@ impl GameClient {
                     0.0
                 };
                 r.sprint += (sprint - r.sprint) * (dt * 7.0).min(1.0);
-                r.phase += moved * 2.2;
+                r.phase += moved * crate::soldier::phase_per_metre(*id, r.walk);
                 if r.alive
                     && !r.silent
                     && r.flags & flags::ON_GROUND != 0

@@ -996,6 +996,11 @@ pub fn render_world(
             _ => None,
         })
         .collect();
+    // a siege ends only one way: the zombies still there celebrate
+    let won = (g.mode == toon_shared::Mode::Siege && kc.is_none())
+        .then_some(g.match_end.as_ref())
+        .flatten()
+        .map(|e| (now - e.2) as f32);
     // (a scope brings them closer)
     let zoom = (view.fovy * 0.5).tan() / (75f32.to_radians() * 0.5).tan();
     for a in &actors {
@@ -1079,6 +1084,13 @@ pub fn render_world(
                 }
                 muzzle
             }
+            None if soldier::is_zombie(a.id) => match won {
+                Some(t) => {
+                    let t = t + a.id as f32 * 0.7;
+                    soldier::add_zombie(&mut m, &pose, Some((soldier::Act::Victory, t)))
+                }
+                None => soldier::add_soldier(&mut m, &pose),
+            },
             None => soldier::add_soldier(&mut m, &pose),
         };
         // knocked down: the shield they hold up in front
@@ -1287,6 +1299,8 @@ pub fn render_viewmodel(
     target: Option<RenderTarget>,
 ) {
     let vm = match &g.killcam {
+        // (a zombie carries no gun)
+        Some(k) if soldier::is_zombie(k.info.killer) => return,
         Some(k) if !k.scoped() => {
             let mut vm = k.vm_state(&g.tuning);
             (vm.sleeve, vm.hand) = g.vm_colors(k.info.killer, k.team);
@@ -1999,8 +2013,14 @@ pub fn draw_lobby_scene(
             );
         }
         // now and then one of them reaches for us
-        let swing = (t + k as f32 * 3.1).rem_euclid(6.2) / soldier::melee_time(look) as f32;
-        soldier::add_soldier(
+        let t = (t + k as f32 * 9.0).rem_euclid(18.0);
+        let swing = (t - 1.0) / soldier::melee_time(look) as f32;
+        // and in between it looks about, or does something of its own
+        let act = [(soldier::Act::Special, 5.0), (soldier::Act::Emote, 13.0)]
+            .into_iter()
+            .map(|(a, from)| (a, t - from))
+            .find(|(a, since)| (0.0..a.time()).contains(since));
+        soldier::add_zombie(
             &mut m,
             &SoldierPose {
                 pos: vec3(x, -0.38, z),
@@ -2015,7 +2035,11 @@ pub fn draw_lobby_scene(
                 walk: 0.0,
                 sprint: 0.0,
                 has_bomb: false,
-                melee: if swing < 1.0 { swing } else { 0.0 },
+                melee: if (0.0..1.0).contains(&swing) {
+                    swing
+                } else {
+                    0.0
+                },
                 reload: None,
                 outline: soldier::OUTLINE * 0.6,
                 tilt: Quat::IDENTITY,
@@ -2023,6 +2047,7 @@ pub fn draw_lobby_scene(
                 detail: Detail::Fine,
                 flinch: 0.0,
             },
+            act,
         );
     }
     mats.draw_toon(&m);
