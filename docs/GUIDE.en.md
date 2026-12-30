@@ -24,7 +24,8 @@ Modes:
   blow up when killed), each told by its character. From the second wave on there may be **zombies**:
   they have no guns, walk straight at whoever is nearest and hit with their hands. The blow lands
   0.4 s after the swing: time for a step back. Their heads are big and easy to hit, so a headshot
-  does only ×1.5, whatever the gun. Every **fifth wave has a boss** (+1 respawn
+  does only ×1.5, whatever the gun. Shot from in front, a zombie falls on its back if the ground
+  behind it is level and free. Every **fifth wave has a boss** (+1 respawn
   and a killstreak for everyone), and from the third on some waves are odd: a runner rush, a
   swarm, fireworks, a **zombie horde**, the iron guard, a golden one (score ×2). A death in a wave costs one **shared
   respawn** (3 to begin with, +1 for each other person); with no people standing and none left it
