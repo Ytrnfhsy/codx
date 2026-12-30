@@ -24,6 +24,8 @@ const FIRST_BREAK: f64 = 15.0;
 /// Once everybody has picked, the next wave comes in this many seconds at most.
 const PICKED_BREAK: f64 = 6.0;
 /// Seconds between attackers coming in.
+/// The most attackers at once an admin may ask for (`set siegefoes`).
+pub const FOES_TRIED: usize = 30;
 const SPAWN_EVERY: f64 = 0.35;
 /// With this many left, the squad sees where they are.
 const LAST_ONES: usize = 3;
@@ -181,10 +183,18 @@ impl Player {
 }
 
 impl Game {
+    /// The most attackers there may be on the field at once.
+    fn siege_most(&self) -> usize {
+        self.siege_foes
+            .unwrap_or_else(|| (self.cfg.siege.foes + 2 * self.people().saturating_sub(1)).min(20))
+    }
+
     /// Attackers on the field at once: fewer in the first waves.
     pub(crate) fn siege_cap(&self) -> usize {
-        let most = self.cfg.siege.foes + 2 * self.people().saturating_sub(1);
-        let most = most.min(20);
+        if let Some(n) = self.siege_foes {
+            return n;
+        }
+        let most = self.siege_most();
         if self.siege.wave == 0 {
             return most.min(4);
         }
@@ -225,7 +235,9 @@ impl Game {
         let (team, bot, back) = (p.team, p.is_bot(), p.arcade.wave == wave);
         if team == Team::Axis {
             let foe = if fighting {
-                self.siege.next_spawn = self.time + SPAWN_EVERY;
+                // (all there before the client's 5 s of warming up are over)
+                let every = if self.bots_parade { 0.1 } else { SPAWN_EVERY };
+                self.siege.next_spawn = self.time + every;
                 self.siege.queue.pop()
             } else {
                 None
@@ -420,7 +432,12 @@ impl Game {
             twist_of(wave, &mut self.rng)
         };
         let people = self.people().max(1);
-        self.siege.queue = compose(wave, people, twist, &mut self.rng);
+        let mut queue = compose(wave, people, twist, &mut self.rng);
+        if let (Some(n), Some(&foe)) = (self.siege_foes, queue.first()) {
+            // (enough of them to keep that many on the field for a while)
+            queue.resize(queue.len().max(n * 3), foe);
+        }
+        self.siege.queue = queue;
         self.siege.twist = twist;
         self.siege.fighting = true;
         self.siege.next_spawn = self.time;
@@ -690,7 +707,7 @@ impl Game {
                 .collect()
         };
         let people = self.people();
-        let most = (self.cfg.siege.foes + 2 * people.saturating_sub(1)).min(20);
+        let most = self.siege_most();
         let want = [self.cfg.siege.squad.saturating_sub(people), most];
         for (t, want) in [Team::Allies, Team::Axis].into_iter().zip(want) {
             let have = of(self, t);

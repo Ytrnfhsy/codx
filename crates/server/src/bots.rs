@@ -388,9 +388,48 @@ struct BotPlan {
 }
 
 impl Game {
+    /// An enemy bot's place in the parade (`Game::bots_parade`): rows of six from 6 m on,
+    /// swaying at a walk. False: this bot takes no part.
+    fn parade(&mut self, id: u8) -> bool {
+        let mut all = self.players.iter().flatten();
+        let Some(person) = all.find(|p| !p.is_bot() && p.alive && p.team.is_playing()) else {
+            return false;
+        };
+        let (team, from, yaw) = (person.team, person.body.pos, person.yaw);
+        let foe = |p: &&crate::game::Player| p.alive && p.is_bot() && p.team != team;
+        if self.p(id).filter(foe).is_none() {
+            return false;
+        }
+        let rank = self
+            .players
+            .iter()
+            .flatten()
+            .filter(foe)
+            .filter(|p| p.id < id)
+            .count();
+        let (f, r) = yaw_basis(yaw);
+        let t = self.time as f32 * 1.5 + (rank / 6) as f32;
+        let side = (rank % 6) as f32 * 2.0 - 5.0 + t.sin() * 1.5;
+        let mut pos = from + f * (6.0 + 3.0 * (rank / 6) as f32) + r * side;
+        let above = pos + vec3(0.0, 1.5, 0.0);
+        pos.y = self.world.floor_below(above, 4.0).unwrap_or(from.y);
+        if let Some(p) = self.pm(id) {
+            p.body.pos = pos;
+            p.body.vel = r * (t.cos() * 2.25);
+            p.body.on_ground = true;
+            p.body.stance = Stance::Stand;
+            p.flags = flags::ON_GROUND;
+            (p.yaw, p.pitch) = (wrap_angle(yaw + std::f32::consts::PI), 0.0);
+        }
+        true
+    }
+
     pub fn update_bot(&mut self, id: u8, dt: f32) {
         let time = self.time;
         let active = matches!(self.state, MatchState::Warmup | MatchState::Playing);
+        if self.bots_parade && self.parade(id) {
+            return;
+        }
         let Some(p) = self.pm(id) else { return };
         if !p.alive {
             return;

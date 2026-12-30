@@ -397,6 +397,73 @@ fn with_zombie(gap: f32) -> (Game, u8, u8) {
     (g, me, z)
 }
 
+/// For measuring: as many attackers at once as asked for, even for one person, for as long
+/// as a measurement takes; and then as always.
+#[test]
+fn an_admin_may_ask_for_thirty_at_once() {
+    let (mut g, me) = game(MapId::Depot, Mode::Siege, 0);
+    toon_server::admin::exec(&mut g, "set siegefoes 31");
+    assert_eq!(g.siege_foes, None);
+    toon_server::admin::exec(&mut g, "set siegelives 9");
+    toon_server::admin::exec(&mut g, "set siegefoes 30");
+    toon_server::admin::exec(&mut g, "wave 12 zombies");
+    assert!(until(&mut g, 60.0, |g| g.siege.fighting));
+    let (mut sum, mut ticks, mut most) = (0, 0, 0);
+    for k in 0..(35.0 / TICK_DT) as usize {
+        g.tick(TICK_DT);
+        g.outbox.clear();
+        let n = foes(&g).len();
+        most = most.max(n);
+        // (the client warms up for 5 s before it measures)
+        if k as f32 * TICK_DT > 5.0 {
+            (sum, ticks) = (sum + n, ticks + 1);
+        }
+    }
+    let mean = sum as f32 / ticks as f32;
+    println!("{mean} at once on average");
+    assert_eq!(most, 30);
+    assert!(mean > 24.0, "{mean} at once on average");
+    assert!(g.siege.fighting && g.p(me).is_some());
+    toon_server::admin::exec(&mut g, "set siegefoes 0");
+    for f in foes(&g) {
+        g.kill(f, Some(me), Cause::Weapon(WeaponId::Uar15), false);
+    }
+    for _ in 0..(5.0 / TICK_DT) as usize {
+        g.tick(TICK_DT);
+        g.outbox.clear();
+        assert!(foes(&g).len() <= g.cfg.siege.foes);
+    }
+}
+
+/// The scene for measuring: all of them before the player from soon after the wave's start,
+/// nobody is hurt, and the place is the same every time.
+#[test]
+fn a_parade_stands_before_the_player() {
+    let mut places = Vec::new();
+    for bots in [0, 1] {
+        let (mut g, me) = game(MapId::Depot, Mode::Siege, bots);
+        toon_server::admin::exec(&mut g, "bots parade on");
+        toon_server::admin::exec(&mut g, "set siegefoes 30");
+        toon_server::admin::exec(&mut g, "wave 12 zombies");
+        assert!(until(&mut g, 60.0, |g| g.siege.fighting));
+        assert!(until(&mut g, 5.0, |g| foes(g).len() == 30));
+        for _ in 0..(30.0 / TICK_DT) as usize {
+            g.tick(TICK_DT);
+            g.outbox.clear();
+            assert_eq!(foes(&g).len(), 30);
+        }
+        let p = g.p(me).unwrap();
+        assert!(p.alive && p.hp >= p.arcade.boost.max_hp);
+        let ahead = toon_shared::look_dir(p.yaw, 0.0);
+        for f in foes(&g) {
+            let d = g.p(f).unwrap().body.pos - p.body.pos;
+            assert!((5.0..20.0).contains(&d.dot(ahead)), "{d}");
+        }
+        places.push(p.body.pos);
+    }
+    assert!(places[0].distance(places[1]) < 0.1, "{places:?}");
+}
+
 #[test]
 fn an_admin_may_ask_for_a_horde() {
     let (mut g, _) = game(MapId::Depot, Mode::Siege, 0);

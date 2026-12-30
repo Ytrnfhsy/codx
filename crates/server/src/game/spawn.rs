@@ -95,6 +95,11 @@ impl Game {
     /// not where someone just died, and (in team deathmatch) not far from teammates.
     fn pick_spawn(&mut self, id: u8, side_only: bool) -> (Vec3, f32) {
         let team = self.p(id).map(|p| p.team).unwrap_or(Team::Allies);
+        if self.bots_parade && self.p(id).is_some_and(|p| !p.is_bot()) {
+            if let Some(s) = self.map.all_spawns().next() {
+                return (s.pos, s.yaw);
+            }
+        }
         let time = self.time;
         self.recent_deaths.retain(|d| time - d.1 < 12.0);
         self.recent_spawns.retain(|d| time - d.1 < 4.0);

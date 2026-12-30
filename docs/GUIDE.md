@@ -1115,6 +1115,7 @@ sudo -u toon /opt/toon/master/toon-server --version
 | `down <id\|ім'я> [here\|<id\|ім'я>]` | збити гравця (бота) зі свого загону — він лежить пораненим за 1,5 м перед вами |
 | `bring <id\|ім'я> [метри]` | поставити гравця за N м (типово 3) перед вами |
 | `bots passive on\|off` | боти ходять, але не стріляють і не кидають гранат |
+| `bots parade on\|off` | ворожі боти ходять рядами перед гравцем і нікого не чіпають: однакова картина для замірів FPS |
 | `zone next` | королівська битва: зона звужується зараз, за 15 с (повторюйте, щоб швидко дійти до фіналу) |
 | `give car [jeep\|boat]` | королівська битва: джип (або човен, якщо перед гравцем вода) за 6 м перед ним, носом туди ж — спробувати нахил на схилі, міст, зіткнення |
 | `give loot <що> [скільки]`, `give take …` | королівська битва: покласти лут під ноги (`rifle`, `medkit`, `frag`, `backpack2`, `vest1`, `sight3`, `grip`…) або одразу підібрати його за звичайними правилами |
@@ -1127,7 +1128,7 @@ sudo -u toon /opt/toon/master/toon-server --version
 Кілька команд — через `;`: `/rcon bots passive on; land; give gun scarh; give sight 3`; вхід
 може йти першим у тому ж рядку: `/rcon login test; bots passive on; give gun awm`.
 | `boom <x> <y> <z> [радіус]` або `boom <гравець> [відстань] [радіус]` | вибух у точці чи перед гравцем — перевірити, як ламаються речі |
-| `set <ключ> <значення>` | `scorelimit`, `timelimit`, `siegelives`, `sabtime`, `rounds`, `bombtimer`, `planttime`, `defusetime`, `ff`, `autobalance`, `maxplayers`, `password`, `name`, `motd`, `botskill`, `postmatch` |
+| `set <ключ> <значення>` | `scorelimit`, `timelimit`, `siegelives`, `siegefoes` (2–30 нападників водночас, щоб заміряти FPS; `0` — як завжди; у конфіг не зберігається), `sabtime`, `rounds`, `bombtimer`, `planttime`, `defusetime`, `ff`, `autobalance`, `maxplayers`, `password`, `name`, `motd`, `botskill`, `postmatch` |
 | `save` | зберегти поточні налаштування в конфіг |
 
 **Перевірити взаємодії руками** (скидання, підйом пораненого, бомба) на своєму хості:

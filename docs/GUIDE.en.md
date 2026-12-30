@@ -1189,6 +1189,7 @@ Three ways, all with the same commands:
 | `down <id\|name> [here\|<id\|name>]` | knock a player (a bot) of your own squad down, lying 1.5 m in front of you |
 | `bring <id\|name> [metres]` | put a player N m (3 by default) in front of you |
 | `bots passive on\|off` | bots walk about but never shoot or throw |
+| `bots parade on\|off` | the enemy's bots march in rows before you and harm nobody: the same picture every time, to measure the FPS |
 | `zone next` | battle royale: the zone shrinks now, over 15 s (repeat it to get to the final quickly) |
 | `give car [jeep\|boat]` | battle royale: a jeep (or a boat, if there is water ahead) 6 m in front of the player, nose the same way: to try the lean on a hillside, a bridge, a crash |
 | `give loot <what> [how many]`, `give take …` | battle royale: put loot at your feet (`rifle`, `medkit`, `frag`, `backpack2`, `vest1`, `sight3`, `grip`…) or pick it up at once by the usual rules |
@@ -1201,7 +1202,7 @@ Three ways, all with the same commands:
 Several commands at once, with `;`: `/rcon bots passive on; land; give gun scarh; give sight 3`;
 the login can come first on the same line: `/rcon login test; bots passive on; give gun awm`.
 | `boom <x> <y> <z> [radius]` or `boom <player> [distance] [radius]` | an explosion at a point or in front of a player, to try how things break |
-| `set <key> <value>` | `scorelimit`, `timelimit`, `siegelives`, `sabtime`, `rounds`, `bombtimer`, `planttime`, `defusetime`, `ff`, `autobalance`, `maxplayers`, `brmaxplayers`, `password`, `name`, `motd`, `botskill`, `spawnprotect`, `postmatch`, `bleedtime`, `revivetime`, `revivehp` |
+| `set <key> <value>` | `scorelimit`, `timelimit`, `siegelives`, `siegefoes` (2–30 attackers at once, to measure the FPS; `0`: as always; not saved to the config), `sabtime`, `rounds`, `bombtimer`, `planttime`, `defusetime`, `ff`, `autobalance`, `maxplayers`, `brmaxplayers`, `password`, `name`, `motd`, `botskill`, `spawnprotect`, `postmatch`, `bleedtime`, `revivetime`, `revivehp` |
 | `save` | save the current settings into the config |
 
 **Trying the interactions by hand** (supply crates, reviving, the bomb) on your own host:

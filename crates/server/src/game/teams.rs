@@ -30,7 +30,9 @@ impl Game {
         match self.mode {
             Mode::Br => self.cfg.br.max_players,
             // (the attackers do not take the squad's seats: `seats`)
-            Mode::Siege => MAX_PLAYERS_ARENA,
+            Mode::Siege => self.siege_foes.map_or(MAX_PLAYERS_ARENA, |n| {
+                MAX_PLAYERS_ARENA.max(n + crate::siege::SEATS)
+            }),
             _ => self.cfg.max_players,
         }
     }

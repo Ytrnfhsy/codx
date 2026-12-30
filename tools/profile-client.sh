@@ -26,6 +26,11 @@ scene tdm $GAME --map depot --mode tdm --bots 9 --gun uar15
 scene siege $GAME --map depot --mode siege --rcon t --exec "set siegelives 9; wave 12" --gun uar15
 # the same wave, all zombies
 scene zombies $GAME --map depot --mode siege --rcon t --exec "set siegelives 9; wave 12 zombies" --gun uar15
+# that many of them in rows before the camera all the time, always seen from the same place
+# (as many as the game sends at one person, at a full squad, and more than it ever does)
+for n in 10 20 30; do
+    scene parade$n $GAME --map depot --mode siege --rcon t --exec "bots parade on; set siegefoes $n; wave 12 zombies" --gun uar15
+done
 scene br-town $GAME --map island --mode br --bots 31 --team spec \
     --spec-at -180,9.6,-80 --look-at -60,9,-80
 scene br-field $GAME --map island --mode br --bots 31 --team spec \
