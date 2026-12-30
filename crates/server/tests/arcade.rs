@@ -440,8 +440,10 @@ fn an_admin_may_ask_for_thirty_at_once() {
 #[test]
 fn a_parade_stands_before_the_player() {
     let mut places = Vec::new();
-    for bots in [0, 1] {
-        let (mut g, me) = game(MapId::Depot, Mode::Siege, bots);
+    for wait in [0.0, 3.0, 12.0] {
+        let (mut g, me) = game(MapId::Depot, Mode::Siege, 0);
+        // (in the game before the command, as the client is that sends it)
+        run(&mut g, wait);
         toon_server::admin::exec(&mut g, "bots parade on");
         toon_server::admin::exec(&mut g, "set siegefoes 30");
         toon_server::admin::exec(&mut g, "wave 12 zombies");
@@ -461,7 +463,9 @@ fn a_parade_stands_before_the_player() {
         }
         places.push(p.body.pos);
     }
-    assert!(places[0].distance(places[1]) < 0.1, "{places:?}");
+    for p in &places {
+        assert!(p.distance(places[0]) < 0.1, "{places:?}");
+    }
 }
 
 #[test]

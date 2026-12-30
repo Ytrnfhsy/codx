@@ -286,6 +286,17 @@ fn testing(g: &mut Game, caller: Option<u8>, line: &str) -> Option<String> {
             };
             // (and the others keep out of it)
             (g.bots_parade, g.bots_passive) = (on, on);
+            // (whoever came in before the command stands somewhere else)
+            let here: Vec<u8> = g
+                .players
+                .iter()
+                .flatten()
+                .filter(|p| on && !p.is_bot() && p.alive)
+                .map(|p| p.id)
+                .collect();
+            for id in here {
+                g.spawn_player(id, false);
+            }
             if on {
                 "Ворожі боти стоять рядами перед гравцем (для замірів)".into()
             } else {
