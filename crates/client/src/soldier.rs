@@ -287,6 +287,19 @@ fn zombie_place(pos: Vec3, tilt: Quat, yaw: f32) -> Mat4 {
         * Mat4::from_scale(Vec3::splat(SCALE))
 }
 
+/// A zombie that died `age` seconds ago and falls on its back.
+pub fn add_fallen_zombie(m: &mut ToonMesh, pos: Vec3, yaw: f32, age: f32) {
+    let z = zombie();
+    let g = z.rig.globals(&z.rig.sample(z.death, age, false));
+    draw_zombie(
+        m,
+        &g,
+        zombie_place(pos, Quat::IDENTITY, yaw),
+        OUTLINE,
+        Detail::Near,
+    );
+}
+
 fn draw_zombie(m: &mut ToonMesh, g: &[Xf], world: Mat4, outline: f32, detail: Detail) {
     let z = zombie();
     let prev = m.ink.replace(crate::mesh::OUTLINE);

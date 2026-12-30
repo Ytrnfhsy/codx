@@ -667,7 +667,13 @@ impl GameClient {
                 from: None,
             });
             let _ = weapon;
-            let r = Ragdoll::new(pos, yaw, stance, vel, team, blow, &mut self.rng);
+            let r = Ragdoll::new(pos, yaw, stance, vel, team, blow, &mut self.rng).falling(
+                id,
+                pos,
+                yaw,
+                blow,
+                &self.world,
+            );
             self.add_ragdoll(id, r);
         }
     }

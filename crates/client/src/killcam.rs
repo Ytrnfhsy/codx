@@ -668,9 +668,9 @@ impl Killcam {
                     snap.team,
                     blow,
                     &mut self.rng,
-                );
+                )
+                .falling(snap.id, pos, snap.yaw, blow, world);
                 self.ragdolls.push((snap.id, r));
-                let _ = world;
             }
         }
     }

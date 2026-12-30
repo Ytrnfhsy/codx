@@ -84,6 +84,8 @@ pub struct Ragdoll {
     still: f32,
     /// Explosion victims get a few circling cartoon stars.
     dizzy: bool,
+    /// Falls as its clip says instead (`falling`): where it stood and faced.
+    fall: Option<(Vec3, f32)>,
 }
 
 impl Ragdoll {
@@ -243,7 +245,20 @@ impl Ragdoll {
             acc: 0.0,
             still: 0.0,
             dizzy: explosive,
+            fall: None,
         }
+    }
+
+    /// A zombie struck from in front falls on its back as its clip has it, where the ground
+    /// behind is level and nothing is in the way; anywhere else it tumbles like the others.
+    pub fn falling(mut self, id: u8, pos: Vec3, yaw: f32, blow: DeathBlow, world: &World) -> Self {
+        let ahead = toon_shared::look_dir(yaw, 0.0);
+        let shot = matches!(blow.cause, Cause::Weapon(_) | Cause::Knife);
+        let front = blow.from.is_none_or(|f| (f - pos).dot(ahead) > 0.0);
+        if soldier::is_zombie(id) && shot && front && room_behind(world, pos, -ahead) {
+            self.fall = Some((pos, yaw));
+        }
+        self
     }
 
     fn radius(i: usize) -> f32 {
@@ -257,7 +272,7 @@ impl Ragdoll {
 
     pub fn update(&mut self, world: &World, dt: f32) {
         self.age += dt;
-        if self.still > 0.6 {
+        if self.still > 0.6 || self.fall.is_some() {
             return;
         }
         self.acc = (self.acc + dt).min(STEP * 4.0);
@@ -314,6 +329,11 @@ impl Ragdoll {
 
     /// Centre of the body (for the death camera).
     pub fn centre(&self) -> Vec3 {
+        if let Some((pos, yaw)) = self.fall {
+            let down = (self.age - 0.4).clamp(0.0, 0.6) / 0.6;
+            return pos - toon_shared::look_dir(yaw, 0.0) * (0.7 * down)
+                + Vec3::Y * (0.8 - 0.4 * down);
+        }
         self.p[CHEST]
     }
 
@@ -321,6 +341,10 @@ impl Ragdoll {
     /// (`team`: the colours it is shown in)
     pub fn draw(&self, m: &mut ToonMesh, look: u8, now: f32, team: Team) {
         let sink = ((self.age - (LIFETIME - 1.5)) / 1.5).clamp(0.0, 1.0) * 0.7;
+        if let Some((pos, yaw)) = self.fall {
+            soldier::add_fallen_zombie(m, pos - Vec3::Y * sink, yaw, self.age);
+            return;
+        }
         let p: [Vec3; N] = std::array::from_fn(|i| self.p[i] - vec3(0.0, sink, 0.0));
         let joints = RagdollJoints {
             head: p[HEAD],
@@ -346,9 +370,67 @@ impl Ragdoll {
     }
 }
 
+/// Room for a body that falls over `back` from where it stands.
+fn room_behind(world: &World, pos: Vec3, back: Vec3) -> bool {
+    let level = [0.0, 0.5, 1.0, 1.4].iter().all(|&d| {
+        let p = pos + back * d + Vec3::Y * 0.3;
+        world
+            .floor_below(p, 0.5)
+            .is_some_and(|y| (y - pos.y).abs() < 0.12)
+    });
+    // (its head comes down in a quarter of a circle)
+    level
+        && [(0.3, 1.4), (0.8, 1.2), (1.2, 0.8), (0.5, 0.5), (1.3, 0.5)]
+            .iter()
+            .all(|&(d, y)| {
+                let p = pos + back * d + Vec3::Y * y;
+                world.push_out_sphere(p, 0.3).is_none()
+            })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A zombie shot from in front falls on its back; not where a wall or an edge is behind
+    /// it, nor when it is shot in the back or blown up.
+    #[test]
+    fn zombies_fall_on_their_backs_where_there_is_room() {
+        const ZOMBIE: u8 = 246;
+        soldier::set_skin(ZOMBIE, toon_shared::skins::ZOMBIE);
+        soldier::set_skin(ZOMBIE - 1, 0);
+        let mut flat = toon_shared::maps::build(toon_shared::map::MapId::Wreck);
+        flat.boxes.retain(|b| b.max.y <= 0.01);
+        let mut walled = flat.clone();
+        let mut wall = flat.boxes[0];
+        // (it faces -Z, so what is behind it is towards +Z)
+        (wall.min, wall.max) = (vec3(-9.0, 0.0, 0.2), vec3(9.0, 3.0, 0.5));
+        walled.boxes.push(wall);
+        let mut step = flat.clone();
+        (wall.min, wall.max) = (vec3(-9.0, 0.0, 0.2), vec3(9.0, 0.4, 4.0));
+        step.boxes.push(wall);
+        let falls = |map: &toon_shared::map::Map, id: u8, cause: Cause, from: Vec3| {
+            let pos = vec3(-4.6, 0.0, -0.5);
+            let blow = DeathBlow {
+                cause,
+                headshot: false,
+                from: Some(from),
+            };
+            let (stand, team) = (Stance::Stand, Team::Axis);
+            let rng = &mut Rng::new(7);
+            let r = Ragdoll::new(pos, 0.0, stand, Vec3::ZERO, team, blow, rng);
+            let r = r.falling(id, pos, 0.0, blow, &World::from_map(map));
+            r.fall.is_some()
+        };
+        let shot = Cause::Weapon(toon_shared::weapons::WeaponId::Uar15);
+        let (front, back) = (vec3(-4.5, 1.0, -8.0), vec3(-4.5, 1.0, 8.0));
+        assert!(falls(&flat, ZOMBIE, shot, front));
+        assert!(!falls(&flat, ZOMBIE - 1, shot, front), "a soldier");
+        assert!(!falls(&flat, ZOMBIE, shot, back), "shot in the back");
+        assert!(!falls(&flat, ZOMBIE, Cause::Grenade, front), "blown up");
+        assert!(!falls(&walled, ZOMBIE, shot, front), "a wall");
+        assert!(!falls(&step, ZOMBIE, shot, front), "a step");
+    }
 
     #[test]
     fn ragdoll_lands_on_the_ground() {
