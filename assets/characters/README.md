@@ -32,3 +32,7 @@ those further away) and `ZombieFine` (13 700 triangles, coloured by the texture,
 Clips are found by name and those in `zombie.bin` come first, so an `Attack` or `Hit` drawn by
 hand only has to be put in there (30 fps, no movement of the root; the blow lands at 0.4 s of
 `Attack`).
+
+The files keep the colours as they came; the client makes them livelier when it loads them
+(`vivid` in `crates/client/src/character.rs`). A zombie's arms are lifted in code too
+(`ARMS_OUT` in `soldier.rs`), on top of `Idle`, `Walk` and `Run`.

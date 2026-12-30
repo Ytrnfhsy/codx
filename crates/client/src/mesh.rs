@@ -36,6 +36,18 @@ pub fn shade(c: [u8; 3], n: Vec3) -> [u8; 4] {
     ]
 }
 
+/// A smooth light with deep, bluish shade: the zombies in the game.
+pub fn shade_bold(c: [u8; 3], n: Vec3) -> [u8; 4] {
+    let wrap = (n.dot(LIGHT_DIR.normalize()) * 0.5 + 0.5).clamp(0.0, 1.0);
+    let k = 0.56 + 0.60 * wrap * wrap;
+    let sky = [0.90, 0.98, 1.10];
+    let f = |i: usize| {
+        let v = c[i] as f32 * k * (1.0 + (sky[i] - 1.0) * (1.0 - wrap));
+        v.min(255.0) as u8
+    };
+    [f(0), f(1), f(2), 255]
+}
+
 /// The same light without bands, a little from the sky and along the edges: characters
 /// shown up close (the lobby).
 pub fn shade_soft(c: [u8; 3], n: Vec3) -> [u8; 4] {
@@ -721,6 +733,11 @@ void main() {
         vec3 to = wp.xyz - CamPos;
         float d = length(to);
         nearer = -to / max(d, 0.001) * min(d * d * 0.0004 * (-normal.w), d * 0.3);
+    }
+    if (texcoord.x < -0.5) {
+        // a character's outline moved back along the line of sight: it stays where it is on
+        // the screen but no longer pokes out through a nose, a mouth or a fold of clothes
+        wp.xyz += normalize(wp.xyz - CamPos) * texcoord.y;
     }
     if (Push > 0.0) {
         float d = length(wp.xyz - CamPos);

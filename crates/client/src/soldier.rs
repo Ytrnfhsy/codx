@@ -1,7 +1,7 @@
 //! Third-person soldiers: an animated character (see `character.rs`) with the aim, the
 //! stance and a gun held in both hands on top of the walk/run cycle.
 
-use crate::character::{clip, rig, zombie, Detail, Rig, Xf, SCALE};
+use crate::character::{clip, rig, zombie, Detail, Light, Rig, Xf, SCALE};
 use crate::mesh::{trs, ToonMesh};
 use crate::models::{add_gun_ex, fore_grip, gun_mag, muzzle, team_ink};
 use macroquad::prelude::*;
@@ -192,6 +192,9 @@ pub fn melee_time(id: u8) -> f64 {
 /// A flinch lasts this long (s).
 pub const FLINCH: f64 = 0.3;
 
+/// How far a zombie lifts each of its arms (rad).
+const ARMS_OUT: [f32; 2] = [0.95, 1.15];
+
 /// A zombie: its own skeleton and clips, no gun. Returns where its hands are.
 fn add_zombie(m: &mut ToonMesh, p: &SoldierPose) -> Vec3 {
     let z = zombie();
@@ -210,6 +213,12 @@ fn add_zombie(m: &mut ToonMesh, p: &SoldierPose) -> Vec3 {
             a.t = a.t.lerp(w.t.lerp(q.t, run), k);
             a.r = a.r.slerp(w.r.slerp(q.r, run), k);
         }
+    }
+    // arms held out before it, swaying a little, one higher than the other
+    let mut g = r.globals(&local);
+    for (s, up) in ARMS_OUT.into_iter().enumerate() {
+        let sway = (p.time * 2.0 + p.look as f32 + s as f32).sin() * 0.07;
+        bend(r, &mut local, &mut g, ids.upper_arm[s], -up - sway);
     }
     let legs = |b: usize| r.bones[b].name.contains("Leg") || r.bones[b].name.contains("Foot");
     if let Some(c) = z.attack.filter(|_| p.melee > 0.0) {
@@ -249,8 +258,13 @@ fn draw_zombie(m: &mut ToonMesh, g: &[Xf], world: Mat4, outline: f32, detail: De
         *c = m.1;
     }
     let prev = m.ink.replace(crate::mesh::OUTLINE);
-    let soft = detail == Detail::Fine;
-    z.rig.draw(m, model, g, world, &colors, outline, soft);
+    let light = if detail == Detail::Fine {
+        Light::Soft
+    } else {
+        Light::Bold
+    };
+    z.rig
+        .draw(m, model, g, world, &colors, outline, light, true);
     m.ink = prev;
 }
 
@@ -438,7 +452,12 @@ pub fn add_soldier(m: &mut ToonMesh, p: &SoldierPose) -> Vec3 {
         world,
         &colors(model, p.look),
         p.outline,
-        p.detail == Detail::Fine,
+        if p.detail == Detail::Fine {
+            Light::Soft
+        } else {
+            Light::Bands
+        },
+        false,
     );
     if p.has_bomb {
         let back = world * g[ids.torso].mat();
@@ -528,7 +547,16 @@ pub fn add_ragdoll(m: &mut ToonMesh, team: Team, look: u8, j: &RagdollJoints) {
         team_ink(team)
     };
     let prev_ink = m.ink.replace(ink);
-    r.draw(m, model, &g, world, &colors(model, look), OUTLINE, false);
+    r.draw(
+        m,
+        model,
+        &g,
+        world,
+        &colors(model, look),
+        OUTLINE,
+        Light::Bands,
+        false,
+    );
     m.ink = prev_ink;
 }
 

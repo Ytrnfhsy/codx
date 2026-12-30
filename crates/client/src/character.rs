@@ -3,7 +3,7 @@
 //! clips are resampled at 30 fps. Skinning runs on the CPU and bakes the toon light into
 //! vertex colours, like the rest of the game, so weak GPUs only draw coloured triangles.
 
-use crate::mesh::{shade, shade_soft, ToonMesh};
+use crate::mesh::{shade, shade_bold, shade_soft, ToonMesh};
 use macroquad::models::Vertex;
 use macroquad::prelude::*;
 use std::sync::OnceLock;
@@ -79,6 +79,20 @@ pub struct Model {
     /// Coloured by its vertices, not its materials.
     painted: bool,
 }
+
+/// How a character is lit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Light {
+    /// The toon light's three bands.
+    Bands,
+    /// Smooth, with strong contrast.
+    Bold,
+    /// Smooth and gentle, for a character seen up close (the lobby).
+    Soft,
+}
+
+/// How far behind the character its outline is drawn (m), where it is moved at all.
+const OUTLINE_BACK: f32 = 0.2;
 
 /// How much work goes into drawing a character.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -344,6 +358,26 @@ impl Zombie {
     }
 }
 
+/// The zombie's materials, livelier than in the file: greener skin, dark rings round pale
+/// eyes, a red mouth.
+fn vivid(name: &str, c: [u8; 3]) -> [u8; 3] {
+    let (saturation, gain) = match name {
+        "Skin" => (1.3, 1.10),
+        "Eyes" | "Teeth" => (1.0, 1.12),
+        "Eyelid" => (1.2, 0.72),
+        "Nose" => (1.0, 0.60),
+        "Mouth" => (1.45, 1.0),
+        "Hair" => (1.35, 0.90),
+        _ => (2.2, 0.88),
+    };
+    richer(c, saturation, gain)
+}
+
+fn richer(c: [u8; 3], saturation: f32, gain: f32) -> [u8; 3] {
+    let grey = c[0] as f32 * 0.3 + c[1] as f32 * 0.59 + c[2] as f32 * 0.11;
+    c.map(|v| ((grey + (v as f32 - grey) * saturation) * gain).clamp(0.0, 255.0) as u8)
+}
+
 pub fn zombie() -> &'static Zombie {
     static RIG: OnceLock<Zombie> = OnceLock::new();
     RIG.get_or_init(|| {
@@ -364,6 +398,14 @@ pub fn zombie() -> &'static Zombie {
             }
         }
         rig.models.extend(more.models);
+        for m in &mut rig.models {
+            for (name, c) in &mut m.mats {
+                *c = vivid(name, *c);
+            }
+            for v in m.verts.iter_mut().filter(|_| m.painted) {
+                v.color = richer(v.color, 1.3, 1.18);
+            }
+        }
         let clip = |n: &str| rig.clips.iter().position(|c| c.name == n);
         let model = |n: &str| rig.models.iter().position(|m| m.name == n);
         let idle = clip("Idle").expect("zombie: no Idle");
@@ -494,8 +536,8 @@ impl Rig {
 
     /// Adds a skinned model to `m`. `world` maps model space to the world (scale
     /// included); `colors` gives one colour per material; `outline` is the silhouette
-    /// width in metres (0 = none), drawn in `m.ink` or black. `soft`: lit smoothly, for a
-    /// character seen up close, instead of in the toon light's bands.
+    /// width in metres (0 = none), drawn in `m.ink` or black. `tidy`: only the
+    /// character's edge is outlined, not every fold inside it.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &self,
@@ -505,8 +547,14 @@ impl Rig {
         world: Mat4,
         colors: &[[u8; 3]],
         outline: f32,
-        soft: bool,
+        light: Light,
+        tidy: bool,
     ) {
+        let lit = match light {
+            Light::Bands => shade,
+            Light::Bold => shade_bold,
+            Light::Soft => shade_soft,
+        };
         let md = &self.models[model];
         let skin: Vec<Mat4> = g
             .iter()
@@ -542,7 +590,7 @@ impl Rig {
                 Vertex {
                     position: *p,
                     uv: Vec2::ZERO,
-                    color: if soft { shade_soft(c, n) } else { shade(c, n) },
+                    color: lit(c, n),
                     normal: n.extend(0.0),
                 }
             })
@@ -551,13 +599,19 @@ impl Rig {
         if outline > 0.0 {
             let ink = m.ink.unwrap_or(crate::mesh::OUTLINE);
             let ink = [ink[0], ink[1], ink[2], 255];
+            // (told to the shader by a texture place nothing else has)
+            let back = if tidy {
+                vec2(-1.0, OUTLINE_BACK)
+            } else {
+                Vec2::ZERO
+            };
             let hull: Vec<Vertex> = md
                 .spots
                 .iter()
                 .zip(&spots)
                 .map(|(v, (mm, p))| Vertex {
                     position: *p + mm.transform_vector3(v.on).normalize_or_zero() * outline,
-                    uv: Vec2::ZERO,
+                    uv: back,
                     color: ink,
                     normal: Vec4::ZERO,
                 })
