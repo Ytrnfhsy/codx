@@ -15,24 +15,23 @@ the bare feet a boot material. The game loads it in `crates/client/src/character
 
 ## The zombie
 
-`zombie.bin` is the zombie of the siege mode: the same format (`TWC1`), but a skeleton of its
-own (21 bones, named as the soldiers') with the clips `Idle`, `Walk` and `Run`. The owner of the
-project supplied it, and it is kept exactly as given.
-
-`zombie_extra.bin` is generated from it and from the same zombie's `.glb` and texture (these two
-are not in the repository):
+`zombie.twc` is the zombie of the siege mode: a skeleton, clips and texture of its own. The owner
+of the project supplied it as two `.glb` files (not in the repository): `zombie_low.glb` for the
+battle and `zombie.glb` for the lobby. The game's file is generated from them:
 
 ```
-python3 -I tools/build_zombie.py zombie.bin zombie.glb zombie_diffuse.png \
-    assets/characters/zombie_extra.bin
+python3 -I tools/build_character.py assets/characters/zombie.twc \
+    --near zombie_low.glb --fine zombie.glb --far 1000 --texture 512 \
+    --grade 1.4,1.1 --no-ink '#e2d8bd,#45443c,#ece3cf'
 ```
 
-It adds what `zombie.bin` has not: the clips `Attack` and `Hit`, `ZombieFar` (1000 triangles, for
-those further away) and `ZombieFine` (13 700 triangles, coloured by the texture, for the lobby).
-Clips are found by name and those in `zombie.bin` come first, so an `Attack` or `Hit` drawn by
-hand only has to be put in there (30 fps, no movement of the root; the blow lands at 0.4 s of
-`Attack`).
+It holds three models: `Near` (3705 triangles, texture 512x512), `Fine` (14 737 triangles, texture
+1024x1024, the lobby only) and `Far` (999 triangles made from `Near`, coloured by its vertices).
+Eyes, teeth and nose (`--no-ink`: parts of these colours) get no outline.
 
-The files keep the colours as they came; the client makes them livelier when it loads them
-(`vivid` in `crates/client/src/character.rs`). A zombie's arms are lifted in code too
-(`ARMS_OUT` in `soldier.rs`), on top of `Idle`, `Walk` and `Run`.
+## Another character with a skeleton of its own
+
+The same script takes any `.glb` with one skeleton and one texture, of however many meshes.
+`crates/client/src/character.rs` (`parse_own`) finds bones by their names. These must be there:
+`Body`, `Hips`, `Abdomen`, `Torso`, `Neck` and, with `.L` and `.R`, `UpperArm`, `LowerArm`, `Fist`,
+`UpperLeg`, `LowerLeg`, `Foot`. Any others (`Jaw`, `Backpack`, `Goggles`) are moved by the clips.
