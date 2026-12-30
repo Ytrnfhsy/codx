@@ -1563,7 +1563,7 @@ fn draw_viewmodel(vm: &VmState, mats: &Materials, settings: &Settings) {
         m.sphere(
             &(kb * Mat4::from_translation(vec3(0.0, 0.0, 0.16))),
             0.045,
-            [240, 236, 228],
+            vm.hand,
             ow,
         );
         // arm to the knife hand
@@ -1602,7 +1602,7 @@ fn draw_viewmodel(vm: &VmState, mats: &Materials, settings: &Settings) {
         m.sphere(
             &Mat4::from_translation(gpos + vec3(0.02, -0.03, 0.03)),
             0.045,
-            [240, 236, 228],
+            vm.hand,
             ow,
         );
     }
