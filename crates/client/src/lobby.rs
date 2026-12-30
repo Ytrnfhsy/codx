@@ -111,6 +111,14 @@ pub fn cast(st: &MenuState, s: &Settings) -> Vec<(u8, u8)> {
     c
 }
 
+/// The mode chosen to play: in a squad, the leader's.
+pub fn mode(st: &MenuState, s: &Settings) -> String {
+    match st.party.as_ref().map(|p| p.view()) {
+        Some(v) if v.ok && v.members.len() > 1 && !v.mode.is_empty() => v.mode,
+        _ => s.play_mode.clone(),
+    }
+}
+
 /// The best server for the mode: same version, no password, room for the squad; the
 /// closest first, those with people on them before empty ones, and (battle royale) those
 /// still in the lobby before ones with a match on.
@@ -144,12 +152,7 @@ pub fn main_lobby(ui: &mut Ui, st: &mut MenuState, s: &mut Settings) -> Option<M
     let squad: Vec<crate::party::Member> = view.members.clone();
     let leading = !online || view.leading();
     let in_squad = online && squad.len() > 1;
-    // the mode: the leader's
-    let mode = if in_squad && !view.mode.is_empty() {
-        view.mode.clone()
-    } else {
-        s.play_mode.clone()
-    };
+    let mode = mode(st, s);
     let mut action = None;
 
     // the title

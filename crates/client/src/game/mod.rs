@@ -10,7 +10,7 @@ pub mod netq;
 pub use net::playing_elsewhere;
 mod ping;
 mod replay;
-mod snapshot;
+pub(crate) mod snapshot;
 mod spectate;
 mod weapons;
 
@@ -61,6 +61,8 @@ pub struct Remote {
     pub death_time: Option<f64>,
     pub muzzle: Vec3,
     pub melee_t: f64,
+    /// When a shot of ours last struck them (a zombie flinches).
+    pub flinch_t: f64,
     pub step_acc: f32,
     /// When we first saw this player reloading.
     pub reload_since: Option<f64>,

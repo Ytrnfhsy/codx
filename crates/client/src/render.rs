@@ -1,5 +1,6 @@
 //! 3D rendering of a frame: sky, level, characters, entities, effects and the first-person weapon.
 
+use crate::character::Detail;
 use crate::game::GameClient;
 use crate::mesh::{trs, Materials, ToonMesh};
 use crate::models;
@@ -40,6 +41,8 @@ pub struct Actor {
     pub tilt: Quat,
     /// The weapon put away: drawn with empty hands.
     pub bare: bool,
+    /// How far through a flinch, 0..1.
+    pub flinch: f32,
 }
 
 /// Everything the first-person weapon animation needs.
@@ -996,6 +999,8 @@ pub fn render_world(
             outline: soldier::outline_at(a.pos.distance(view.pos)),
             tilt: a.tilt,
             bare: a.bare,
+            detail: Detail::Near,
+            flinch: a.flinch,
         };
         // a squadmate seen through walls (battle royale only, where the player turned it
         // on): built once, into the frame and as a silhouette in their colour (not right
@@ -1721,6 +1726,8 @@ pub fn draw_model_gallery(mats: &Materials) {
             outline: soldier::OUTLINE,
             tilt: Quat::IDENTITY,
             bare: false,
+            detail: Detail::Near,
+            flinch: 0.0,
         };
         soldier::add_soldier(&mut m, &pose);
     }
@@ -1824,6 +1831,8 @@ pub fn draw_soldier_preview(
             outline: soldier::OUTLINE,
             tilt: Quat::IDENTITY,
             bare: false,
+            detail: Detail::Fine,
+            flinch: 0.0,
         },
     );
     mats.draw_toon(&m);
@@ -1864,8 +1873,16 @@ pub fn lobby_screen_pos(p: Vec3, zoom: f32) -> Vec2 {
 
 /// The battle royale lobby: the players (look id, character) standing on their podiums
 /// over a darkened view of the island.
-/// `turn`: how far our own character is turned round by the player.
-pub fn draw_lobby_scene(mats: &Materials, cast: &[(u8, u8)], t: f32, turn: f32, zoom: f32) {
+/// `turn`: how far our own character is turned round by the player; `horde`: a siege is
+/// chosen, and those it is against come up behind.
+pub fn draw_lobby_scene(
+    mats: &Materials,
+    cast: &[(u8, u8)],
+    t: f32,
+    turn: f32,
+    zoom: f32,
+    horde: bool,
+) {
     // the island behind, dimmed, with a warm light from below
     draw_rectangle(
         0.0,
@@ -1924,6 +1941,51 @@ pub fn draw_lobby_scene(mats: &Materials, cast: &[(u8, u8)], t: f32, turn: f32, 
                 outline: soldier::OUTLINE,
                 tilt: Quat::IDENTITY,
                 bare: false,
+                detail: Detail::Fine,
+                flinch: 0.0,
+            },
+        );
+    }
+    // (behind the squad, in the places it leaves free)
+    let spots = [(-1.35, 1.2, 0.25), (1.35, 1.2, -0.2)];
+    for (k, &(x, z, yaw)) in spots.iter().enumerate().skip(cast.len().max(1) - 1) {
+        if !horde {
+            break;
+        }
+        const HORDE: u8 = 248;
+        let look = HORDE + k as u8;
+        soldier::set_skin(look, toon_shared::skins::ZOMBIE);
+        for (y, half, c) in [(-0.45, 0.52, [92, 84, 70]), (-0.59, 0.58, [52, 50, 46])] {
+            m.fill.add_box(
+                &Mat4::from_translation(vec3(x, y, z)),
+                vec3(half, 0.07, half),
+                c,
+            );
+        }
+        // now and then one of them reaches for us
+        let swing = (t + k as f32 * 3.1).rem_euclid(6.2) / soldier::melee_time(look) as f32;
+        soldier::add_soldier(
+            &mut m,
+            &SoldierPose {
+                pos: vec3(x, -0.38, z),
+                yaw,
+                pitch: 0.0,
+                stance: Stance::Stand,
+                team: Team::Axis,
+                weapon: WeaponId::Uar15,
+                look,
+                time: t + k as f32 * 1.1,
+                phase: 0.0,
+                walk: 0.0,
+                sprint: 0.0,
+                has_bomb: false,
+                melee: if swing < 1.0 { swing } else { 0.0 },
+                reload: None,
+                outline: soldier::OUTLINE * 0.6,
+                tilt: Quat::IDENTITY,
+                bare: true,
+                detail: Detail::Fine,
+                flinch: 0.0,
             },
         );
     }

@@ -3,7 +3,7 @@
 //! clips are resampled at 30 fps. Skinning runs on the CPU and bakes the toon light into
 //! vertex colours, like the rest of the game, so weak GPUs only draw coloured triangles.
 
-use crate::mesh::{shade, ToonMesh};
+use crate::mesh::{shade, shade_soft, ToonMesh};
 use macroquad::models::Vertex;
 use macroquad::prelude::*;
 use std::sync::OnceLock;
@@ -44,6 +44,7 @@ pub struct Bone {
 }
 
 pub struct Clip {
+    pub name: String,
     pub dur: f32,
     frames: usize,
     keys: Vec<Xf>,
@@ -63,6 +64,8 @@ struct Vert {
     spot: u16,
     n: Vec3,
     mat: u8,
+    /// Its own colour, in a model painted vertex by vertex (`Model::painted`).
+    color: [u8; 3],
 }
 
 pub struct Model {
@@ -73,6 +76,20 @@ pub struct Model {
     idx: Vec<u16>,
     /// Triangles over spots (the outline hull).
     hull_idx: Vec<u16>,
+    /// Coloured by its vertices, not its materials.
+    painted: bool,
+}
+
+/// How much work goes into drawing a character.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Detail {
+    /// In a crowd, further off.
+    #[allow(dead_code)] // (chosen from the next commits on)
+    Far,
+    #[default]
+    Near,
+    /// One or two of them up close (the lobby): the best model there is, softly lit.
+    Fine,
 }
 
 impl Model {
@@ -145,7 +162,12 @@ impl Reader<'_> {
 
 fn parse(d: &[u8]) -> Rig {
     let mut r = Reader { d, at: 0 };
-    assert_eq!(r.bytes(4), b"TWC1", "characters.bin: bad header");
+    let painted = match r.bytes(4) {
+        b"TWC1" => false,
+        // (every vertex has a colour too: `tools/build_zombie.py`)
+        b"TWC2" => true,
+        _ => panic!("characters: bad header"),
+    };
     let nb = r.u8() as usize;
     let mut bones = Vec::with_capacity(nb);
     for i in 0..nb {
@@ -182,19 +204,19 @@ fn parse(d: &[u8]) -> Rig {
             let q = r.quat();
             keys.push(Xf { t, r: q });
         }
-        assert_eq!(
-            clip::NAMES.get(clips.len()),
-            Some(&name.as_str()),
-            "characters.bin: clips"
-        );
-        clips.push(Clip { dur, frames, keys });
+        clips.push(Clip {
+            name,
+            dur,
+            frames,
+            keys,
+        });
     }
     let nm = r.u8() as usize;
     let mut models = Vec::with_capacity(nm);
     for _ in 0..nm {
         let name = r.str();
         let nmat = r.u8() as usize;
-        let mats = (0..nmat)
+        let mats: Vec<(String, [u8; 3])> = (0..nmat)
             .map(|_| {
                 let n = r.str();
                 let c = r.bytes(3);
@@ -228,12 +250,25 @@ fn parse(d: &[u8]) -> Rig {
             let spot = r.u16();
             let n = vec3(r.i8(), r.i8(), r.i8()).normalize_or_zero();
             let mat = r.u8();
-            verts.push(Vert { spot, n, mat });
+            let color = if painted {
+                let c = r.bytes(3);
+                [c[0], c[1], c[2]]
+            } else {
+                [0; 3]
+            };
+            verts.push(Vert {
+                spot,
+                n,
+                mat,
+                color,
+            });
         }
         let ni = r.u32() as usize;
         let idx: Vec<u16> = (0..ni).map(|_| r.u16()).collect();
         let hull_idx = idx.iter().map(|&i| verts[i as usize].spot).collect();
+        let painted = mats_are_paint(&mats);
         models.push(Model {
+            painted,
             name,
             mats,
             spots,
@@ -270,9 +305,81 @@ fn parse(d: &[u8]) -> Rig {
     }
 }
 
+fn mats_are_paint(mats: &[(String, [u8; 3])]) -> bool {
+    mats.len() == 1 && mats[0].0 == "Paint"
+}
+
 pub fn rig() -> &'static Rig {
     static RIG: OnceLock<Rig> = OnceLock::new();
-    RIG.get_or_init(|| parse(DATA))
+    RIG.get_or_init(|| {
+        let r = parse(DATA);
+        assert!(
+            r.clips.iter().map(|c| c.name.as_str()).eq(clip::NAMES),
+            "characters.bin: clips"
+        );
+        r
+    })
+}
+
+/// The zombie has a skeleton and clips of its own; `zombie_extra.bin` adds the clips and
+/// models its own file has not (one in both files is taken from its own).
+pub struct Zombie {
+    pub rig: Rig,
+    pub idle: usize,
+    pub walk: usize,
+    pub run: usize,
+    pub attack: Option<usize>,
+    pub hit: Option<usize>,
+    near: usize,
+    far: usize,
+    fine: usize,
+}
+
+impl Zombie {
+    pub fn model(&self, d: Detail) -> usize {
+        match d {
+            Detail::Far => self.far,
+            Detail::Near => self.near,
+            Detail::Fine => self.fine,
+        }
+    }
+}
+
+pub fn zombie() -> &'static Zombie {
+    static RIG: OnceLock<Zombie> = OnceLock::new();
+    RIG.get_or_init(|| {
+        let mut rig = parse(include_bytes!("../../../assets/characters/zombie.bin"));
+        let more = parse(include_bytes!(
+            "../../../assets/characters/zombie_extra.bin"
+        ));
+        assert!(
+            rig.bones
+                .iter()
+                .map(|b| &b.name)
+                .eq(more.bones.iter().map(|b| &b.name)),
+            "zombie: two skeletons"
+        );
+        for c in more.clips {
+            if rig.clips.iter().all(|x| x.name != c.name) {
+                rig.clips.push(c);
+            }
+        }
+        rig.models.extend(more.models);
+        let clip = |n: &str| rig.clips.iter().position(|c| c.name == n);
+        let model = |n: &str| rig.models.iter().position(|m| m.name == n);
+        let idle = clip("Idle").expect("zombie: no Idle");
+        Zombie {
+            idle,
+            walk: clip("Walk").unwrap_or(idle),
+            run: clip("Run").or(clip("Walk")).unwrap_or(idle),
+            attack: clip("Attack"),
+            hit: clip("Hit"),
+            near: 0,
+            far: model("ZombieFar").unwrap_or(0),
+            fine: model("ZombieFine").unwrap_or(0),
+            rig,
+        }
+    })
 }
 
 /// Clip numbers (same order as `CLIPS` in the converter).
@@ -388,7 +495,9 @@ impl Rig {
 
     /// Adds a skinned model to `m`. `world` maps model space to the world (scale
     /// included); `colors` gives one colour per material; `outline` is the silhouette
-    /// width in metres (0 = none), drawn in `m.ink` or black.
+    /// width in metres (0 = none), drawn in `m.ink` or black. `soft`: lit smoothly, for a
+    /// character seen up close, instead of in the toon light's bands.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &self,
         m: &mut ToonMesh,
@@ -397,6 +506,7 @@ impl Rig {
         world: Mat4,
         colors: &[[u8; 3]],
         outline: f32,
+        soft: bool,
     ) {
         let md = &self.models[model];
         let skin: Vec<Mat4> = g
@@ -425,11 +535,15 @@ impl Rig {
             .map(|v| {
                 let (mm, p) = &spots[v.spot as usize];
                 let n = mm.transform_vector3(v.n).normalize_or_zero();
-                let c = colors.get(v.mat as usize).copied().unwrap_or([255, 0, 255]);
+                let c = if md.painted {
+                    v.color
+                } else {
+                    colors.get(v.mat as usize).copied().unwrap_or([255, 0, 255])
+                };
                 Vertex {
                     position: *p,
                     uv: Vec2::ZERO,
-                    color: shade(c, n),
+                    color: if soft { shade_soft(c, n) } else { shade(c, n) },
                     normal: n.extend(0.0),
                 }
             })
@@ -489,6 +603,28 @@ mod tests {
             assert!(md.idx.iter().all(|i| (*i as usize) < md.verts.len()));
             assert!(md.verts.iter().all(|v| (v.spot as usize) < md.spots.len()));
             assert!(md.mat("Skin").is_some());
+        }
+    }
+
+    #[test]
+    fn the_zombie_loads() {
+        let z = zombie();
+        assert!(z.attack.is_some() && z.hit.is_some());
+        let tris = |d| z.rig.models[z.model(d)].idx.len() / 3;
+        assert!(tris(Detail::Far) <= 1000);
+        assert!(tris(Detail::Near) > 2 * tris(Detail::Far));
+        assert!(tris(Detail::Fine) > 2 * tris(Detail::Near));
+        for md in &z.rig.models {
+            assert!(md.idx.iter().all(|i| (*i as usize) < md.verts.len()));
+            assert!(md.verts.iter().all(|v| (v.spot as usize) < md.spots.len()));
+            assert!(md
+                .spots
+                .iter()
+                .all(|s| s.joints.iter().all(|j| (*j as usize) < z.rig.bones.len())));
+            // all three are the same zombie: as tall, feet on the ground
+            let y = |f: fn(f32, f32) -> f32, a| md.spots.iter().map(|s| s.p.y).fold(a, f);
+            assert!(y(f32::min, 9.0).abs() < 0.05, "{}", md.name);
+            assert!((y(f32::max, 0.0) - 3.46).abs() < 0.1, "{}", md.name);
         }
     }
 

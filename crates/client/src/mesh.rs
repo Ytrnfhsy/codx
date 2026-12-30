@@ -36,6 +36,21 @@ pub fn shade(c: [u8; 3], n: Vec3) -> [u8; 4] {
     ]
 }
 
+/// The same light without bands, a little from the sky and along the edges: characters
+/// shown up close (the lobby).
+pub fn shade_soft(c: [u8; 3], n: Vec3) -> [u8; 4] {
+    let wrap = (n.dot(LIGHT_DIR.normalize()) * 0.5 + 0.5).clamp(0.0, 1.0);
+    // (the lobby's cameras look along +Z)
+    let edge = (1.0 - n.z.abs()).powi(4) * n.y.max(0.0);
+    let k = 0.55 + 0.5 * wrap * wrap;
+    let sky = [0.94, 0.98, 1.08];
+    let f = |i: usize| {
+        let v = c[i] as f32 * k * (1.0 + (sky[i] - 1.0) * (1.0 - wrap)) + 38.0 * edge;
+        v.min(255.0) as u8
+    };
+    [f(0), f(1), f(2), 255]
+}
+
 /// One lit vertex (`flat_color`: unlit and unshadowed, for outlines and glows).
 fn vert(p: Vec3, wn: Vec3, color: [u8; 3], alpha: u8, flat_color: bool) -> Vertex {
     let mut col = if flat_color {

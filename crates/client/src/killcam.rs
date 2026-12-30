@@ -639,14 +639,10 @@ impl Killcam {
                 phase: tr.phase,
                 walk: tr.walk,
                 sprint: tr.sprint,
-                melee: {
-                    let m = (self.pt - tr.melee_t) as f32;
-                    if m < 0.4 {
-                        (m / 0.4).clamp(0.0, 1.0)
-                    } else {
-                        0.0
-                    }
-                },
+                melee: crate::game::snapshot::part(
+                    self.pt - tr.melee_t,
+                    crate::soldier::melee_time(b.id),
+                ),
                 reload: tr.reload_since.map(|s| (self.pt - s) as f32),
                 protected: false,
                 chute: if b.stance & stance_bits::CHUTE != 0 {
@@ -656,6 +652,7 @@ impl Killcam {
                 },
                 tilt,
                 bare: b.stance & stance_bits::HOLSTERED != 0,
+                flinch: 0.0,
             });
             let _ = stance_bits::PROTECTED;
         }

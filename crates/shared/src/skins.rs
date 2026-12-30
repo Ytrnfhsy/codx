@@ -16,12 +16,18 @@ pub const SKINS: [(&str, &str, &str); 11] = [
     ("Wizard", "Чарівник", "Wizard"),
 ];
 
+/// A look nobody can pick: a siege's zombie, with a model of its own.
+pub const ZOMBIE: u8 = 100;
+
 pub fn count() -> u8 {
     SKINS.len() as u8
 }
 
 /// Name of a skin in the current language.
 pub fn name(skin: u8) -> &'static str {
+    if skin == ZOMBIE {
+        return crate::lang::t("Зомбі", "Zombie");
+    }
     let s = SKINS[(skin as usize).min(SKINS.len() - 1)];
     crate::lang::t(s.1, s.2)
 }
