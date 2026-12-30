@@ -21,9 +21,12 @@ Modes:
   Marauder; the rare Headhunter, Vampire, Adrenaline and Arsenal (a killstreak now); the epic
   Detonator (a killed enemy blows up among its own) and Reinforcement (+1 respawn). The enemies
   are bandits, quick runners, knights with a machine gun, elf snipers and goblin bombers (they
-  blow up when killed), each told by its character. Every **fifth wave has a boss** (+1 respawn
+  blow up when killed), each told by its character. From the second wave on there may be **zombies**:
+  they have no guns, walk straight at whoever is nearest and hit with their hands. The blow lands
+  0.4 s after the swing: time for a step back. Their heads are big and easy to hit, so a headshot
+  does only ×1.5, whatever the gun. Every **fifth wave has a boss** (+1 respawn
   and a killstreak for everyone), and from the third on some waves are odd: a runner rush, a
-  swarm, fireworks, the iron guard, a golden one (score ×2). A death in a wave costs one **shared
+  swarm, fireworks, a **zombie horde**, the iron guard, a golden one (score ×2). A death in a wave costs one **shared
   respawn** (3 to begin with, +1 for each other person); with no people standing and none left it
   is over. A wave lasts up to 4 minutes: after that the enemy falls back and the squad loses a
   respawn. The last three enemies show on the minimap. At most 10 attackers are on the field at
@@ -1172,7 +1175,7 @@ Three ways, all with the same commands:
 | `public on\|off` | show the server on the public list |
 | `ban <id\|name> [reason]` / `banip <ip> [reason]` / `unban <ip>` / `banlist` | bans by IP (kept in `data/bans.json`); `banip` also for those not playing right now |
 | `map <map> [mode]` / `mode <tdm\|sab\|siege\|gun\|dom\|br>` / `nextmap` / `rotation` | maps and modes |
-| `wave <1..99>` | (Siege) straight to that wave; before the siege begins, begin from it |
+| `wave <1..99> [zombies]` | (Siege) straight to that wave; before the siege begins, begin from it; `zombies`: that wave is a zombie horde |
 | `brsquad <1\|2\|4>` | squad size in the battle royale |
 | `restart` / `endround` | restart / end the match |
 | `team <id\|name> <allies\|axis\|spec>` / `kill <id\|name>` | control a player |
