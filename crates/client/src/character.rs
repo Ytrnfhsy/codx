@@ -520,6 +520,8 @@ pub struct Body {
     pub attack: usize,
     pub hit: usize,
     pub death: usize,
+    /// Which way it falls in that clip: 1 = on its face, -1 = on its back.
+    pub falls: f32,
     pub special: usize,
     pub emote: usize,
     pub victory: usize,
@@ -645,6 +647,7 @@ impl Body {
             attack: find("Attack").unwrap_or(clip("Idle")),
             hit: clip("Hit"),
             death: clip("Death"),
+            falls: 0.0,
             special: clip("IdleSpecial"),
             emote: clip("Emote"),
             victory: clip("Victory"),
@@ -654,6 +657,8 @@ impl Body {
             fine: model("Fine").unwrap_or(0),
             rig,
         };
+        let lying = z.rig.globals(&z.rig.sample(z.death, f32::MAX, false));
+        z.falls = lying[z.rig.ids.neck].t.z.signum();
         z.strides = [z.walk, z.run].map(|c| [0.0, 1.0].map(|long| z.measure(c, long)));
         z
     }
