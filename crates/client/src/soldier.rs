@@ -317,7 +317,8 @@ fn zombie_place(pos: Vec3, tilt: Quat, yaw: f32) -> Mat4 {
         * Mat4::from_scale(Vec3::splat(SCALE))
 }
 
-/// Somebody with a body of their own who died `age` seconds ago and falls on their back.
+/// Somebody with a body of their own who died `age` seconds ago and falls as their clip
+/// has it (`falls`).
 pub fn add_fallen(m: &mut ToonMesh, look: u8, pos: Vec3, yaw: f32, age: f32) {
     let z = crate::character::body(skin_of(look));
     let g = z.rig.globals(&z.rig.sample(z.death, age, false));
@@ -390,6 +391,12 @@ impl Crowd {
         m.add_moved(&s.mesh, p.pos - s.pos);
         s.hands + p.pos - s.pos
     }
+}
+
+/// Which way somebody with a body of their own falls when they die: 1 = on their face, -1 =
+/// on their back.
+pub fn falls(id: u8) -> Option<f32> {
+    body_of(id).map(|b| b.falls)
 }
 
 /// Builds a soldier. Returns the world-space muzzle position.
