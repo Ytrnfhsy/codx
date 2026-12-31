@@ -249,13 +249,17 @@ impl Ragdoll {
         }
     }
 
-    /// A zombie struck from in front falls on its back as its clip has it, where the ground
-    /// behind is level and nothing is in the way; anywhere else it tumbles like the others.
+    /// A character with a body of its own falls as its clip has it (a zombie on its back, the
+    /// survivor on their face) where the blow sends it that way, the ground there is level
+    /// and nothing is in the way; anywhere else it tumbles like the others.
     pub fn falling(mut self, id: u8, pos: Vec3, yaw: f32, blow: DeathBlow, world: &World) -> Self {
-        let ahead = toon_shared::look_dir(yaw, 0.0);
+        let Some(falls) = soldier::falls(id) else {
+            return self;
+        };
+        let way = toon_shared::look_dir(yaw, 0.0) * falls;
         let shot = matches!(blow.cause, Cause::Weapon(_) | Cause::Knife);
-        let front = blow.from.is_none_or(|f| (f - pos).dot(ahead) > 0.0);
-        if soldier::is_zombie(id) && shot && front && room_behind(world, pos, -ahead) {
+        let sent = blow.from.is_none_or(|f| (f - pos).dot(way) < 0.0);
+        if shot && sent && room_to_fall(world, pos, way) {
             self.fall = Some((pos, yaw));
         }
         self
@@ -342,7 +346,7 @@ impl Ragdoll {
     pub fn draw(&self, m: &mut ToonMesh, look: u8, now: f32, team: Team) {
         let sink = ((self.age - (LIFETIME - 1.5)) / 1.5).clamp(0.0, 1.0) * 0.7;
         if let Some((pos, yaw)) = self.fall {
-            soldier::add_fallen_zombie(m, pos - Vec3::Y * sink, yaw, self.age);
+            soldier::add_fallen(m, look, pos - Vec3::Y * sink, yaw, self.age);
             return;
         }
         let p: [Vec3; N] = std::array::from_fn(|i| self.p[i] - vec3(0.0, sink, 0.0));
@@ -370,10 +374,10 @@ impl Ragdoll {
     }
 }
 
-/// Room for a body that falls over `back` from where it stands.
-fn room_behind(world: &World, pos: Vec3, back: Vec3) -> bool {
+/// Room for a body that falls over, `way`, from where it stands.
+fn room_to_fall(world: &World, pos: Vec3, way: Vec3) -> bool {
     let level = [0.0, 0.5, 1.0, 1.4].iter().all(|&d| {
-        let p = pos + back * d + Vec3::Y * 0.3;
+        let p = pos + way * d + Vec3::Y * 0.3;
         world
             .floor_below(p, 0.5)
             .is_some_and(|y| (y - pos.y).abs() < 0.12)
@@ -383,7 +387,7 @@ fn room_behind(world: &World, pos: Vec3, back: Vec3) -> bool {
         && [(0.3, 1.4), (0.8, 1.2), (1.2, 0.8), (0.5, 0.5), (1.3, 0.5)]
             .iter()
             .all(|&(d, y)| {
-                let p = pos + back * d + Vec3::Y * y;
+                let p = pos + way * d + Vec3::Y * y;
                 world.push_out_sphere(p, 0.3).is_none()
             })
 }
@@ -395,10 +399,12 @@ mod tests {
     /// A zombie shot from in front falls on its back; not where a wall or an edge is behind
     /// it, nor when it is shot in the back or blown up.
     #[test]
-    fn zombies_fall_on_their_backs_where_there_is_room() {
+    fn bodies_fall_away_from_the_blow_where_there_is_room() {
         const ZOMBIE: u8 = 246;
         soldier::set_skin(ZOMBIE, toon_shared::skins::ZOMBIE);
         soldier::set_skin(ZOMBIE - 1, 0);
+        const SURVIVOR: u8 = 244;
+        soldier::set_skin(SURVIVOR, toon_shared::skins::SURVIVOR);
         let mut flat = toon_shared::maps::build(toon_shared::map::MapId::Wreck);
         flat.boxes.retain(|b| b.max.y <= 0.01);
         let mut walled = flat.clone();
@@ -430,6 +436,9 @@ mod tests {
         assert!(!falls(&flat, ZOMBIE, Cause::Grenade, front), "blown up");
         assert!(!falls(&walled, ZOMBIE, shot, front), "a wall");
         assert!(!falls(&step, ZOMBIE, shot, front), "a step");
+        // the survivor's clip falls on its face: never towards whoever shot it
+        assert!(!falls(&flat, SURVIVOR, shot, front), "on top of the killer");
+        assert!(falls(&flat, SURVIVOR, shot, back));
     }
 
     #[test]

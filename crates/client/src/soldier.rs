@@ -1,7 +1,7 @@
 //! Third-person soldiers: an animated character (see `character.rs`) with the aim, the
 //! stance and a gun held in both hands on top of the walk/run cycle.
 
-use crate::character::{clip, rig, zombie, Detail, Light, Rig, Xf, SCALE};
+use crate::character::{clip, rig, zombie, Body, Detail, Light, Rig, Xf, SCALE};
 use crate::mesh::{trs, ToonMesh};
 use crate::models::{add_gun_ex, fore_grip, gun_mag, muzzle, team_ink};
 use macroquad::prelude::*;
@@ -12,6 +12,10 @@ use toon_shared::Team;
 
 /// Hips go down this much when crouching (metres).
 pub const CROUCH_DROP: f32 = 0.2;
+/// The same for bodies of their own: their legs are shorter.
+const OWN_CROUCH_DROP: f32 = 0.15;
+/// How far a big head is thrown back to look ahead from the ground (radians).
+const PRONE_LOOK: f32 = 0.45;
 /// Gait cycles per walk-phase cycle (the phase turns 2.2 rad per metre). The chibi legs
 /// are short, so matching their stride exactly would play the clips several times too
 /// fast; the feet slide a little instead and the steps stay calm.
@@ -69,6 +73,8 @@ pub struct SoldierPose {
     pub detail: Detail,
     /// Just hit: how far through the flinch, 0..1 (0: not).
     pub flinch: f32,
+    /// A character outlined in their side's colour (a siege's squad among its enemies).
+    pub sided: bool,
 }
 
 thread_local! {
@@ -85,8 +91,19 @@ pub fn skin_of(id: u8) -> u8 {
     SKIN_OF.with(|s| s.borrow()[id as usize])
 }
 
+/// A siege's zombie: claws, no gun.
 pub fn is_zombie(id: u8) -> bool {
     skin_of(id) == toon_shared::skins::ZOMBIE
+}
+
+/// Whether player `id` has a skeleton and a model of their own.
+pub fn own_body(id: u8) -> bool {
+    toon_shared::skins::own_body(skin_of(id))
+}
+
+/// That skeleton and model.
+fn body_of(id: u8) -> Option<&'static Body> {
+    own_body(id).then(|| crate::character::body(skin_of(id)))
 }
 
 /// Which hitboxes player `id` has.
@@ -144,8 +161,10 @@ pub fn colors(model: usize, look: u8) -> Vec<[u8; 3]> {
 
 /// Sleeve and hand colours of a soldier (first-person arms).
 pub fn arm_colors(team: Team, look: u8) -> ([u8; 3], [u8; 3]) {
-    if is_zombie(look) {
-        return ([92, 101, 104], [152, 170, 126]);
+    match skin_of(look) {
+        toon_shared::skins::SURVIVOR => return ([128, 112, 88], [240, 187, 161]),
+        s if toon_shared::skins::own_body(s) => return ([92, 101, 104], [152, 170, 126]),
+        _ => {}
     }
     let model = model_for(team, look);
     let md = &rig().models[model];
@@ -202,11 +221,7 @@ const SPINE: [&str; 4] = ["Abdomen", "Torso", "Neck", "Head"];
 /// How far a player's legs turn with every metre (radians of `SoldierPose::phase`), at
 /// `walk` of walking speed. A zombie's feet stay where they are put down.
 pub fn phase_per_metre(id: u8, walk: f32) -> f32 {
-    if is_zombie(id) {
-        TAU / zombie().stride(walk)
-    } else {
-        2.2
-    }
+    body_of(id).map_or(2.2, |b| TAU / b.stride(walk))
 }
 
 /// What a zombie does with nobody to claw at.
@@ -274,19 +289,24 @@ pub fn add_zombie(m: &mut ToonMesh, p: &SoldierPose, act: Option<(Act, f32)>) ->
             }
         }
     }
-    if p.flinch > 0.0 {
-        // on top of whatever it is doing
-        let from = r.sample(z.hit, 0.0, false);
-        let to = r.sample(z.hit, p.flinch * r.clips[z.hit].dur, false);
+    flinch(z, &mut local, p.flinch);
+    let mut g = r.globals(&local);
+    bend(r, &mut local, &mut g, ids.neck, -p.pitch * 0.4);
+    let world = zombie_place(p.pos, p.tilt, p.yaw);
+    let ink = crate::mesh::OUTLINE;
+    draw_body(m, z, &g, world, p.outline, p.detail, ink);
+    world.transform_point3((g[ids.fist[0]].t + g[ids.fist[1]].t) * 0.5)
+}
+
+/// Its clip `Hit`, `k` (0..1) through, on top of whatever it is doing.
+fn flinch(z: &Body, local: &mut [Xf], k: f32) {
+    if k > 0.0 {
+        let from = z.rig.sample(z.hit, 0.0, false);
+        let to = z.rig.sample(z.hit, k * z.rig.clips[z.hit].dur, false);
         for b in 0..local.len() {
             local[b].r = (local[b].r * from[b].r.inverse() * to[b].r).normalize();
         }
     }
-    let mut g = r.globals(&local);
-    bend(r, &mut local, &mut g, ids.neck, -p.pitch * 0.4);
-    let world = zombie_place(p.pos, p.tilt, p.yaw);
-    draw_zombie(m, &g, world, p.outline, p.detail);
-    world.transform_point3((g[ids.fist[0]].t + g[ids.fist[1]].t) * 0.5)
 }
 
 fn zombie_place(pos: Vec3, tilt: Quat, yaw: f32) -> Mat4 {
@@ -297,22 +317,32 @@ fn zombie_place(pos: Vec3, tilt: Quat, yaw: f32) -> Mat4 {
         * Mat4::from_scale(Vec3::splat(SCALE))
 }
 
-/// A zombie that died `age` seconds ago and falls on its back.
-pub fn add_fallen_zombie(m: &mut ToonMesh, pos: Vec3, yaw: f32, age: f32) {
-    let z = zombie();
+/// Somebody with a body of their own who died `age` seconds ago and falls as their clip
+/// has it (`falls`).
+pub fn add_fallen(m: &mut ToonMesh, look: u8, pos: Vec3, yaw: f32, age: f32) {
+    let z = crate::character::body(skin_of(look));
     let g = z.rig.globals(&z.rig.sample(z.death, age, false));
-    draw_zombie(
+    draw_body(
         m,
+        z,
         &g,
         zombie_place(pos, Quat::IDENTITY, yaw),
         OUTLINE,
         Detail::Near,
+        crate::mesh::OUTLINE,
     );
 }
 
-fn draw_zombie(m: &mut ToonMesh, g: &[Xf], world: Mat4, outline: f32, detail: Detail) {
-    let z = zombie();
-    let prev = m.ink.replace(crate::mesh::OUTLINE);
+fn draw_body(
+    m: &mut ToonMesh,
+    z: &Body,
+    g: &[Xf],
+    world: Mat4,
+    outline: f32,
+    detail: Detail,
+    ink: [u8; 3],
+) {
+    let prev = m.ink.replace(ink);
     let light = if detail == Detail::Fine {
         Light::Soft
     } else {
@@ -340,7 +370,7 @@ struct Stale {
 impl Crowd {
     const RATE: f64 = 15.0;
 
-    /// As `add_soldier`, for a zombie further off.
+    /// As `add_soldier`, for a character with a body of its own, further off.
     pub fn add(&mut self, m: &mut ToonMesh, p: &SoldierPose, now: f64) -> Vec3 {
         // (each in its own turn, not all in one frame)
         let tick = (now * Self::RATE + p.look as f64 * 0.37).floor() as i64;
@@ -355,7 +385,7 @@ impl Crowd {
         let turned = (p.yaw - s.yaw + PI).rem_euclid(TAU) - PI;
         if s.tick != tick || turned.abs() > 0.3 || s.detail != p.detail {
             s.mesh.clear();
-            s.hands = add_zombie(&mut s.mesh, p, None);
+            s.hands = add_soldier(&mut s.mesh, p);
             (s.tick, s.pos, s.yaw, s.detail) = (tick, p.pos, p.yaw, p.detail);
         }
         m.add_moved(&s.mesh, p.pos - s.pos);
@@ -363,21 +393,47 @@ impl Crowd {
     }
 }
 
+/// Which way somebody with a body of their own falls when they die: 1 = on their face, -1 =
+/// on their back.
+pub fn falls(id: u8) -> Option<f32> {
+    body_of(id).map(|b| b.falls)
+}
+
 /// Builds a soldier. Returns the world-space muzzle position.
 pub fn add_soldier(m: &mut ToonMesh, p: &SoldierPose) -> Vec3 {
     if is_zombie(p.look) {
         return add_zombie(m, p, None);
     }
-    let r = rig();
+    let body = body_of(p.look);
+    let own = body.is_some();
+    let r = body.map_or_else(rig, |b| &b.rig);
     let ids = &r.ids;
-    let model = model_for(p.team, p.look);
 
     // walk/run cycle over the idle breathing
-    let mut local = r.sample(clip::IDLE, p.time + p.look as f32 * 0.37, true);
+    let idle_clip = body.map_or(clip::IDLE, |b| b.idle);
+    let mut local = r.sample(idle_clip, p.time + p.look as f32 * 0.37, true);
+    if own {
+        // (somebody aiming does not sway like one with nothing to do: that would take a big
+        // head out of its hitbox)
+        for (b, bone) in r.bones.iter().enumerate() {
+            if SPINE.contains(&bone.name.as_str()) {
+                local[b].r = r.clips[idle_clip].keys[b].r.slerp(local[b].r, 0.3);
+            }
+        }
+    }
     let idle = local.clone();
     let walk = p.walk.clamp(0.0, 1.0);
     let idle_body = local[ids.body].t;
-    if walk > 0.01 && p.stance != Stance::Prone {
+    let moving = walk > 0.01 && p.stance != Stance::Prone;
+    if let Some(b) = body.filter(|_| moving) {
+        let round = (p.phase / TAU + p.look as f32 * 0.31).fract();
+        let step = b.stepping(p.walk.min(1.4), round);
+        let k = (walk * 8.0).min(1.0);
+        for (a, b) in local.iter_mut().zip(&step) {
+            a.t = a.t.lerp(b.t, k);
+            a.r = a.r.slerp(b.r, k);
+        }
+    } else if moving {
         // one gait clock for both clips, so walking blends smoothly into running
         let gait = (p.phase / TAU * GAIT_CYCLES).fract();
         let walk_pose = r.sample(clip::WALK, gait * r.clips[clip::WALK].dur, true);
@@ -400,7 +456,11 @@ pub fn add_soldier(m: &mut ToonMesh, p: &SoldierPose) -> Vec3 {
     local[ids.body].t.y = idle_body.y + bob * BOB;
     // how far the stride moves the shoulders away from standing still
     let mid = |g: &[Xf]| (g[ids.upper_arm[0]].t + g[ids.upper_arm[1]].t) * 0.5;
-    let sway = mid(&r.globals(&local)) - mid(&r.globals(&idle));
+    let standing = r.globals(&local);
+    let sway = mid(&standing) - mid(&r.globals(&idle));
+    if let Some(b) = body {
+        flinch(b, &mut local, p.flinch);
+    }
 
     let mut root = Mat4::from_translation(p.pos)
         * Mat4::from_quat(p.tilt)
@@ -409,7 +469,7 @@ pub fn add_soldier(m: &mut ToonMesh, p: &SoldierPose) -> Vec3 {
     let mut lean = 0.0;
     match p.stance {
         Stance::Crouch => {
-            local[ids.body].t.y -= CROUCH_DROP / SCALE;
+            local[ids.body].t.y -= if own { OWN_CROUCH_DROP } else { CROUCH_DROP } / SCALE;
             lean = 0.35;
         }
         Stance::Prone => {
@@ -427,16 +487,24 @@ pub fn add_soldier(m: &mut ToonMesh, p: &SoldierPose) -> Vec3 {
         for s in 0..2 {
             let side = if s == 0 { 1.0 } else { -1.0 };
             let len = bind_dist(r, ids.lower_leg[s], ids.foot[s]);
-            let target = g[ids.foot[s]].t;
+            let foot = standing[ids.foot[s]];
             r.reach(
                 &mut local,
                 &mut g,
                 ids.upper_leg[s],
                 ids.lower_leg[s],
                 len,
-                target,
+                foot.t,
                 vec3(side * 0.3, 0.0, 1.0),
             );
+            if own {
+                // (its feet hang on the shins and turned with them)
+                let turned = Xf {
+                    t: g[ids.foot[s]].t,
+                    r: foot.r,
+                };
+                r.set_global(&mut local, &mut g, ids.foot[s], turned);
+            }
         }
     }
 
@@ -454,6 +522,11 @@ pub fn add_soldier(m: &mut ToonMesh, p: &SoldierPose) -> Vec3 {
     // lying down the body is already flat: the chest lifts to look ahead
     let prone_lift = if p.stance == Stance::Prone {
         -0.45
+    } else {
+        0.0
+    };
+    let prone_look = if own && p.stance == Stance::Prone {
+        PRONE_LOOK
     } else {
         0.0
     };
@@ -476,7 +549,7 @@ pub fn add_soldier(m: &mut ToonMesh, p: &SoldierPose) -> Vec3 {
         &mut local,
         &mut g,
         ids.neck,
-        -lean * 0.6 - p.pitch * 0.2 - prone_lift * 0.4,
+        -lean * 0.6 - p.pitch * 0.2 - prone_lift * 0.4 - prone_look,
     );
 
     // gun at the shoulders, pitched with the aim
@@ -534,26 +607,24 @@ pub fn add_soldier(m: &mut ToonMesh, p: &SoldierPose) -> Vec3 {
     }
 
     // characters have no side: a plain dark outline
-    let ink = if skin_of(p.look) > 0 {
+    let ink = if skin_of(p.look) > 0 && !p.sided {
         crate::mesh::OUTLINE
     } else {
         team_ink(p.team)
     };
     let prev_ink = m.ink.replace(ink);
-    r.draw(
-        m,
-        model,
-        &g,
-        world,
-        &colors(model, p.look),
-        p.outline,
-        if p.detail == Detail::Fine {
+    if let Some(b) = body {
+        draw_body(m, b, &g, world, p.outline, p.detail, ink);
+    } else {
+        let model = model_for(p.team, p.look);
+        let light = if p.detail == Detail::Fine {
             Light::Soft
         } else {
             Light::Bands
-        },
-        false,
-    );
+        };
+        let c = colors(model, p.look);
+        r.draw(m, model, &g, world, &c, p.outline, light, false);
+    }
     if p.has_bomb {
         let back = world * g[ids.torso].mat();
         m.rounded(
@@ -585,8 +656,8 @@ pub struct RagdollJoints {
 
 /// Draws a limp soldier following ragdoll joints.
 pub fn add_ragdoll(m: &mut ToonMesh, team: Team, look: u8, j: &RagdollJoints) {
-    let dead = is_zombie(look);
-    let r = if dead { &zombie().rig } else { rig() };
+    let body = body_of(look);
+    let r = body.map_or_else(rig, |b| &b.rig);
     let ids = &r.ids;
     // body frame: up along the spine, right across the shoulders; the model faces +Z
     let up = (j.chest - j.pelvis).normalize_or(Vec3::Y);
@@ -595,7 +666,8 @@ pub fn add_ragdoll(m: &mut ToonMesh, team: Team, look: u8, j: &RagdollJoints) {
     let right = fwd.cross(up).normalize();
     // model +X is the character's left
     let basis = Mat3::from_cols(-right, up, fwd);
-    let mut local = r.sample(clip::IDLE, 0.0, true);
+    let idle = body.map_or(clip::IDLE, |b| b.idle);
+    let mut local = r.sample(idle, 0.0, true);
     let mut g = r.globals(&local);
     let hips_model = g[ids.hips].t;
     let world = Mat4::from_translation(j.pelvis)
@@ -631,8 +703,9 @@ pub fn add_ragdoll(m: &mut ToonMesh, team: Team, look: u8, j: &RagdollJoints) {
         };
         r.set_global(&mut local, &mut g, ids.foot[s], foot);
     }
-    if dead {
-        draw_zombie(m, &g, world, OUTLINE, Detail::Near);
+    if let Some(b) = body {
+        let ink = crate::mesh::OUTLINE;
+        draw_body(m, b, &g, world, OUTLINE, Detail::Near, ink);
         return;
     }
     let model = model_for(team, look);
@@ -686,6 +759,7 @@ mod tests {
                     bare: false,
                     detail: Detail::Near,
                     flinch: 0.0,
+                    sided: false,
                 };
                 add_soldier(&mut m, &pose);
             }
@@ -733,6 +807,7 @@ mod fit {
                 bare: false,
                 detail: Detail::Near,
                 flinch: 0.0,
+                sided: false,
             };
             add_soldier(&mut m, &pose);
             let top = m
@@ -775,6 +850,7 @@ mod fit {
             bare: true,
             detail,
             flinch: 0.0,
+            sided: false,
         }
     }
 
@@ -782,7 +858,7 @@ mod fit {
     /// standing and running, whichever of its models is drawn.
     #[test]
     fn a_zombie_fits_its_hitboxes() {
-        let build = toon_shared::ray::Build::Zombie;
+        let build = toon_shared::ray::Build::Big;
         let boxes = toon_shared::ray::hitboxes(build, Stance::Stand);
         for (walk, least) in [(0.0, 0.88), (0.4, 0.88), (1.0, 0.75)] {
             for detail in [Detail::Far, Detail::Near, Detail::Fine] {
@@ -813,7 +889,7 @@ mod fit {
     /// Its head stays in its hitbox all through a swing, standing and running.
     #[test]
     fn a_swinging_zombie_keeps_its_head_in_the_box() {
-        let build = toon_shared::ray::Build::Zombie;
+        let build = toon_shared::ray::Build::Big;
         let (_, lo, hi) = toon_shared::ray::hitboxes(build, Stance::Stand)[0];
         let (lo, hi) = (lo - 0.02, hi + 0.02);
         let on_head = zombie().rig.on_bones(zombie().near, &["Head", "Jaw"]);
@@ -832,6 +908,52 @@ mod fit {
                 let hit = |p: &&Vec3| p.cmpge(lo).all() && p.cmple(hi).all();
                 let inside = head.iter().filter(hit).count() as f32 / head.len() as f32;
                 assert!(inside > 0.84, "walk {walk}, {}: {inside}", pose.melee);
+            }
+        }
+    }
+
+    /// Every part of a big body stays in its hitbox standing, crouching and lying, with a
+    /// gun in its hands.
+    #[test]
+    fn a_big_body_fits_its_hitboxes_in_every_stance() {
+        for skin in [
+            toon_shared::skins::ZOMBIE_PLAYER,
+            toon_shared::skins::SURVIVOR,
+        ] {
+            fits_in_every_stance(skin);
+        }
+    }
+
+    fn fits_in_every_stance(skin: u8) {
+        let b = crate::character::body(skin);
+        let on = |names: &[&str]| b.rig.on_bones(b.near, names);
+        let parts = [
+            on(&["Head", "Jaw"]),
+            on(&["Body", "Hips", "Abdomen", "Torso"]),
+        ];
+        for stance in [Stance::Stand, Stance::Crouch, Stance::Prone] {
+            for (walk, time) in [(0.0, 0.0), (0.0, 1.0), (0.0, 2.0), (0.5, 0.0)] {
+                let mut pose = zombie_pose(walk, Detail::Near);
+                (pose.look, pose.time) = (244, time);
+                set_skin(pose.look, skin);
+                (pose.bare, pose.stance) = (false, stance);
+                let mut m = ToonMesh::new();
+                add_soldier(&mut m, &pose);
+                let boxes = toon_shared::ray::hitboxes(build_of(pose.look), stance);
+                let all = || m.skins[0].1.chunks.iter().flat_map(|c| &c.verts);
+                assert!(all().all(|v| v.position.y > -0.08), "under the ground");
+                for (part, (zone, lo, hi)) in parts.iter().zip(boxes) {
+                    let (lo, hi) = (lo - 0.03, hi + 0.03);
+                    let (mut inside, mut n) = (0, 0);
+                    for (v, _) in all().zip(part).filter(|x| *x.1) {
+                        let p = v.position;
+                        n += 1;
+                        inside += (p.cmpge(lo).all() && p.cmple(hi).all()) as usize;
+                    }
+                    let k = inside as f32 / n as f32;
+                    println!("{stance:?} {walk} {time} {zone:?}: {k:.2}");
+                    assert!(k > 0.85, "{skin} {stance:?} {walk} {zone:?}: {k}");
+                }
             }
         }
     }
@@ -882,6 +1004,28 @@ mod fit {
                 tris += c.idx.len() / 3;
             }
             println!("20 zombies, {name}: {best:.2} ms, {tris} triangles");
+        }
+        // armed players: a pack's character and a body of its own
+        for (name, skin) in [
+            ("Pirate", 1),
+            ("Zombie", toon_shared::skins::ZOMBIE_PLAYER),
+            ("Survivor", toon_shared::skins::SURVIVOR),
+        ] {
+            let mut pose = zombie_pose(0.7, Detail::Near);
+            set_skin(pose.look, skin);
+            (pose.outline, pose.bare) = (OUTLINE, false);
+            let mut m = ToonMesh::new();
+            let mut best = f64::MAX;
+            for _ in 0..200 {
+                m.clear();
+                let t = std::time::Instant::now();
+                for k in 0..20 {
+                    pose.phase = k as f32;
+                    add_soldier(&mut m, &pose);
+                }
+                best = best.min(t.elapsed().as_secs_f64() * 1000.0);
+            }
+            println!("20 players, {name}, armed: {best:.2} ms");
         }
         // the same far away, as the game draws them: 240 frames at 60 a second
         let (mut crowd, mut m) = (Crowd::default(), ToonMesh::new());
@@ -954,6 +1098,7 @@ mod smooth {
                     bare: false,
                     detail: Detail::Near,
                     flinch: 0.0,
+                    sided: false,
                 };
                 let muzzle = add_soldier(&mut m, &pose);
                 prev.push(muzzle);

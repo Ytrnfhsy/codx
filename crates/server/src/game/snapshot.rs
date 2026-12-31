@@ -248,13 +248,7 @@ impl Game {
                 },
             weapon: p.weapon().id,
             flags: f,
-            // characters are a battle royale thing: elsewhere sides wear uniforms
-            // (and of a siege's attackers: which kind each is)
-            skin: if self.mode.solo() {
-                p.skin
-            } else {
-                p.arcade.foe.map_or(0, |f| f.skin())
-            },
+            skin: p.look(self.mode),
             squad: p.squad,
         }
     }

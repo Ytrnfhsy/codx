@@ -373,18 +373,23 @@ fn siege_balance() {
 
 /// A siege with one zombie, `gap` metres in front of the player.
 fn with_zombie(gap: f32) -> (Game, u8, u8) {
+    with_foe(Foe::Zombie, gap)
+}
+
+/// One attacker of this kind in front of us, `gap` metres off.
+fn with_foe(kind: Foe, gap: f32) -> (Game, u8, u8) {
     let (mut g, me) = game(MapId::Depot, Mode::Siege, 0);
     assert!(until(&mut g, 60.0, |g| g.siege.fighting));
-    g.siege.queue = vec![Foe::Zombie];
+    g.siege.queue = vec![kind];
     for f in foes(&g) {
         g.kill(f, Some(me), Cause::Weapon(WeaponId::Uar15), false);
     }
     let zombie = |g: &Game| {
         foes(g)
             .into_iter()
-            .find(|f| g.p(*f).unwrap().arcade.foe == Some(Foe::Zombie))
+            .find(|f| g.p(*f).unwrap().arcade.foe == Some(kind))
     };
-    assert!(until(&mut g, 30.0, |g| zombie(g).is_some()), "no zombie");
+    assert!(until(&mut g, 30.0, |g| zombie(g).is_some()), "no {kind:?}");
     let z = zombie(&g).unwrap();
     let at = g.p(me).unwrap().body.pos;
     let p = g.pm(z).unwrap();
@@ -478,12 +483,75 @@ fn an_admin_may_ask_for_a_horde() {
     assert!(!g.siege.horde, "every wave after it too");
 }
 
+/// An armed zombie shoots (badly) and never claws.
+#[test]
+fn an_armed_zombie_shoots() {
+    let (mut g, me, z) = with_foe(Foe::Gunner, 9.0);
+    let p = g.p(z).unwrap();
+    assert!(!p.holstered);
+    assert_eq!(p.look(Mode::Siege), toon_shared::skins::ZOMBIE_GUNNER);
+    assert_eq!(p.build(Mode::Siege), toon_shared::ray::Build::Big);
+    let full = p.weapon().mag;
+    let mut least = full;
+    for _ in 0..(12.0 / TICK_DT) as usize {
+        g.tick(TICK_DT);
+        g.pm(me).unwrap().hp = 500.0;
+        assert!(!g
+            .outbox
+            .iter()
+            .any(|o| matches!(o.1, S2C::Melee { id } if id == z)));
+        g.outbox.clear();
+        if let Some(p) = g.p(z).filter(|p| p.alive) {
+            least = least.min(p.weapon().mag);
+        }
+    }
+    assert!(least < full, "not a shot");
+}
+
+/// Bots are the pack's characters only, whatever has been replaced in between.
+#[test]
+fn bots_have_no_bodies_of_their_own() {
+    use toon_shared::skins;
+    let (mut g, _) = game(MapId::Depot, Mode::Tdm, 0);
+    for _ in 0..200 {
+        let id = g.add_bot().expect("no room");
+        let skin = g.p(id).unwrap().skin;
+        assert!((1..skins::ZOMBIE_PLAYER).contains(&skin) && !skins::own_body(skin));
+        g.players[id as usize] = None;
+    }
+}
+
+/// In a siege the squad's people are seen as the characters they picked, with those
+/// characters' hitboxes; bots of the squad and every uniformed mode stay as they were.
+#[test]
+fn a_picked_character_is_seen_in_a_siege() {
+    use toon_shared::{ray::Build, skins};
+    let (mut g, me) = game(MapId::Depot, Mode::Siege, 0);
+    g.handle(me, C2S::SetSkin(skins::ZOMBIE_PLAYER));
+    run(&mut g, 1.0);
+    let p = g.p(me).unwrap();
+    assert_eq!(p.look(Mode::Siege), skins::ZOMBIE_PLAYER);
+    assert_eq!(p.build(Mode::Siege), Build::Big);
+    assert_eq!(p.look(Mode::Br), skins::ZOMBIE_PLAYER);
+    assert_eq!(p.look(Mode::Tdm), 0);
+    assert_eq!(p.build(Mode::Tdm), Build::Soldier);
+    for b in g.players.iter().flatten().filter(|p| p.is_bot()) {
+        if b.team == Team::Allies {
+            assert_eq!(b.look(Mode::Siege), 0);
+        }
+    }
+    // the looks of attackers cannot be asked for
+    g.handle(me, C2S::SetSkin(skins::ZOMBIE));
+    run(&mut g, 0.1);
+    assert!(g.p(me).unwrap().skin < skins::count());
+}
+
 #[test]
 fn a_zombie_walks_up_and_claws_but_never_shoots() {
     let (mut g, me, z) = with_zombie(1.2);
     let p = g.p(z).unwrap();
     assert!(p.holstered);
-    assert_eq!(p.build(), toon_shared::ray::Build::Zombie);
+    assert_eq!(p.build(Mode::Siege), toon_shared::ray::Build::Big);
     let (mut swung, mut hurt) = (None, None);
     for k in 0..(8.0 / TICK_DT) as usize {
         g.tick(TICK_DT);
