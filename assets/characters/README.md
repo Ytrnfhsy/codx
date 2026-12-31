@@ -42,9 +42,23 @@ python3 -I tools/build_character.py assets/characters/survivor.twc \
 `Near` has 4490 triangles, `Fine` 15 440, `Far` 999. It has no clip `Attack` (only a siege's zombies
 claw), and two bones more: `Backpack` and `Goggles`.
 
+## The rogue
+
+`rogue.twc`, from the owner's `rogue_low.glb` and `rogue.glb`:
+
+```
+python3 -I tools/build_character.py assets/characters/rogue.twc \
+    --near rogue_low.glb --fine rogue.glb --far 1000 --texture 512 \
+    --grade 1.3,1.1 --keep-hue --no-ink '#4a3a2e' --prop Coin
+```
+
+`Near` has 4252 triangles, `Fine` 15 453, `Far` 999. `Prop` is the coin (160): drawn only in the lobby,
+while the clip `IdleSpecial` tosses it. Five bones of its own: `Cape.1` to `Cape.3`, `HoodTip` and `Coin`.
+26 bones are the most there may be (`character::MAX_BONES`, the shader's array).
+
 ## Another character with a skeleton of its own
 
 The same script takes any `.glb` with one skeleton and one texture, of however many meshes.
 `crates/client/src/character.rs` (`parse_own`) finds bones by their names. These must be there:
 `Body`, `Hips`, `Abdomen`, `Torso`, `Neck` and, with `.L` and `.R`, `UpperArm`, `LowerArm`, `Fist`,
-`UpperLeg`, `LowerLeg`, `Foot`. Any others (`Jaw`, `Backpack`, `Goggles`) are moved by the clips.
+`UpperLeg`, `LowerLeg`, `Foot`. Any others (`Jaw`, `Backpack`, `Goggles`, `Cape.1`) are moved by the clips.
