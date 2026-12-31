@@ -641,9 +641,12 @@ And a few **easter eggs** are hidden on the Island. We will not say where: go an
   `gun_m40`, `gun_m9`, `gun_usp`, `gun_deagle`), several takes each; every gun uses its family's
   (the UAR-15 and Fort-221 m4, the AK-12 and SCAR-H ak47, the SVD, Mk14, Barrett and Alligator
   m40, the AWM r700, the Negev m249, the PKM rpd, the revolver deagle and so on). Each gun can
-  have its own reload (`mag_out_<family>`, `mag_in_<family>`, `bolt_<family>`). The RPG's shot
-  (a dull thump and the rocket motor's roar) and the bow and crossbow strings are synthesised,
-  as are the shotguns. Cutting them from the original recordings: `tools/cut_sounds.py`.
+  have its own reload (`mag_out_<family>`, `mag_in_<family>`, `bolt_<family>`); those without one
+  borrow the mp5's. The RPG's shot
+  (a dull thump and the rocket motor's roar) and the bow and crossbow strings are synthesised.
+  The shotguns (`gun_aa12`, `gun_ksg`, the pump and shells), gunfire far away, hits, headshots,
+  kills and being hurt are recorded too (Kenney and Freesound, CC0); other sounds are
+  synthesised. Cutting them from the original recordings: `tools/cut_sounds.py`.
 * **Positional sound** (best with headphones): every sound in the world (shots, footsteps,
   doors, explosions, the knife, the helicopter, drones and the engines of cars and boats) is
   heard from where it comes. At start-up (~0.5 s) each is prepared for 6 directions around you

@@ -422,6 +422,98 @@ pub(super) const BUNDLED: &[(&str, &[u8])] = &[
         "mag_out_rpd",
         include_bytes!("../../../../assets/sounds/mag_out_rpd.ogg"),
     ),
+    ("hit", include_bytes!("../../../../assets/sounds/hit.ogg")),
+    ("hit", include_bytes!("../../../../assets/sounds/hit_2.ogg")),
+    (
+        "hit_head",
+        include_bytes!("../../../../assets/sounds/hit_head.ogg"),
+    ),
+    (
+        "hit_head",
+        include_bytes!("../../../../assets/sounds/hit_head_2.ogg"),
+    ),
+    ("kill", include_bytes!("../../../../assets/sounds/kill.ogg")),
+    (
+        "flesh",
+        include_bytes!("../../../../assets/sounds/flesh.ogg"),
+    ),
+    (
+        "flesh",
+        include_bytes!("../../../../assets/sounds/flesh_2.ogg"),
+    ),
+    (
+        "flesh",
+        include_bytes!("../../../../assets/sounds/flesh_3.ogg"),
+    ),
+    (
+        "flesh",
+        include_bytes!("../../../../assets/sounds/flesh_4.ogg"),
+    ),
+    ("hurt", include_bytes!("../../../../assets/sounds/hurt.ogg")),
+    (
+        "hurt",
+        include_bytes!("../../../../assets/sounds/hurt_2.ogg"),
+    ),
+    (
+        "hurt",
+        include_bytes!("../../../../assets/sounds/hurt_3.ogg"),
+    ),
+    (
+        "gun_aa12",
+        include_bytes!("../../../../assets/sounds/gun_aa12.ogg"),
+    ),
+    (
+        "gun_aa12",
+        include_bytes!("../../../../assets/sounds/gun_aa12_2.ogg"),
+    ),
+    (
+        "gun_aa12",
+        include_bytes!("../../../../assets/sounds/gun_aa12_3.ogg"),
+    ),
+    (
+        "gun_ksg",
+        include_bytes!("../../../../assets/sounds/gun_ksg.ogg"),
+    ),
+    (
+        "gun_ksg",
+        include_bytes!("../../../../assets/sounds/gun_ksg_2.ogg"),
+    ),
+    (
+        "gun_ksg",
+        include_bytes!("../../../../assets/sounds/gun_ksg_3.ogg"),
+    ),
+    ("pump", include_bytes!("../../../../assets/sounds/pump.ogg")),
+    (
+        "pump",
+        include_bytes!("../../../../assets/sounds/pump_2.ogg"),
+    ),
+    (
+        "shell_in",
+        include_bytes!("../../../../assets/sounds/shell_in.ogg"),
+    ),
+    (
+        "shell_in",
+        include_bytes!("../../../../assets/sounds/shell_in_2.ogg"),
+    ),
+    ("far", include_bytes!("../../../../assets/sounds/far.ogg")),
+    ("far", include_bytes!("../../../../assets/sounds/far_2.ogg")),
+    // (guns with no reload recordings of their own borrow the MP5's)
+    (
+        "mag_out",
+        include_bytes!("../../../../assets/sounds/mag_out_mp5.ogg"),
+    ),
+    (
+        "mag_in",
+        include_bytes!("../../../../assets/sounds/mag_in_mp5.ogg"),
+    ),
+    (
+        "mag_in",
+        include_bytes!("../../../../assets/sounds/mag_in_mp5_2.ogg"),
+    ),
+    (
+        "bolt",
+        include_bytes!("../../../../assets/sounds/bolt_mp5.ogg"),
+    ),
 ];
 
 /// Synthesizes sounds in parallel; each job gets its own seeded generator, so the result

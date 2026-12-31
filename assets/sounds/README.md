@@ -9,38 +9,36 @@ variants that are picked at random go into `<name>_2.ogg`, `<name>_3.ogg`, … (
 Only use recordings you are allowed to ship with the game, for example CC0 packs.
 
 Built in (compiled into the game; files with the same names placed next to the game
-replace them): recorded shots for the M4A1 (5 takes), AK-47 (3), MP5 (5), P90 (3), M249 (2),
-RPD (3), R700 (5), M40A3 (3, the R700 takes a touch deeper), M9, USP .45 and Desert Eagle,
-and the weapons' own reload sounds listed below; footsteps on hard floors and on soft
-ground (6 takes each), the explosion, doors opening and shutting (3 takes each), the rain
-and the helicopter. The G3, AK-74u and both shotguns, and every other sound, are still
-synthesized. `tools/cut_sounds.py` rebuilds the gun files from the original pack (free
-recordings from Pixabay and QuickSounds.com); `tools/cut_cc0_sounds.py` the rest from the
-CC0 recordings credited at the end of this file.
+replace them): recorded shots for every gun but the RPG, the crossbow and the bow (several
+guns share a family's takes, see the table), the reload sounds listed below, the shotguns'
+pump and shells, gunfire far away, hits, headshots, kills, bullets hitting a body, being
+hurt, footsteps on hard floors and on soft ground (6 takes each), the explosion, doors
+opening and shutting (3 takes each), the rain and the helicopter. Every other sound is
+synthesized. `tools/cut_sounds.py` rebuilds most gun files from the original pack (free
+recordings from Pixabay and QuickSounds.com); `tools/cut_cc0_sounds.py` and
+`tools/cut_combat_sounds.py` the rest from the CC0 recordings credited at the end of this file.
 
 Reload sounds can be given per weapon: `mag_out_<gun>`, `mag_in_<gun>`, `bolt_<gun>` (the
 gun names as in the `gun_*` files). A weapon without its own falls back to `mag_out`,
-`mag_in`, `bolt`. Built in: AK-47 and AK-74u (magazine in, charging handle), MP5 (all three,
-two magazine-in takes), P90 (all three), M249 and RPD (all three, two bolt takes), USP
-(slide).
+`mag_in`, `bolt` (built in: the MP5's). Built in: `ak47` (magazine in, charging handle), `mp5`
+(all three, two magazine-in takes), `p90` (all three), `m249` and `rpd` (all three, two bolt
+takes), `usp` (slide).
 
 | File | Sound |
 |---|---|
-| `gun_m4` | M4A1 shot (close) |
-| `gun_ak47` | AK-47 shot |
-| `gun_g3` | G3 shot |
-| `gun_mp5` | MP5 shot |
-| `gun_p90` | P90 shot |
-| `gun_ak74u` | AK-74u shot |
-| `gun_m249` | M249 shot |
-| `gun_rpd` | RPD shot |
-| `gun_w1200` | W1200 shotgun shot |
-| `gun_m1014` | M1014 shotgun shot |
-| `gun_m40` | M40A3 shot |
-| `gun_r700` | R700 shot |
-| `gun_m9` | M9 shot |
-| `gun_usp` | USP .45 shot |
-| `gun_deagle` | Desert Eagle shot |
+| `gun_m4` | UAR-15 and Fort-221 shot (close) |
+| `gun_ak47` | AK-12 and SCAR-H shot |
+| `gun_p90` | Vector and MP7 shot |
+| `gun_mp5` | Bizon shot |
+| `gun_m40` | SVD, Mk 14, Barrett and Alligator shot |
+| `gun_r700` | AWM shot |
+| `gun_m249` | Negev shot |
+| `gun_rpd` | PKM shot |
+| `gun_m9` | Fort-17 shot |
+| `gun_usp` | Glock 18 shot |
+| `gun_deagle` | revolver shot |
+| `gun_aa12`, `gun_ksg` | the shotguns' shots |
+| `gun_rpg7`, `gun_crossbow`, `gun_bow` | RPG-7, crossbow, bow |
 | `heli_gun` | helicopter door gun |
 | `far` | any gunfire far away (muffled, mostly echo) |
 | `explosion` | grenade / airstrike / bomb |
@@ -72,6 +70,11 @@ two magazine-in takes), P90 (all three), M249 and RPD (all three, two bolt takes
 | `heli` | helicopter rotor (looped: must loop seamlessly) |
 | `drone` | drone rotors (looped) |
 | `rain` | rain all around (looped) |
+| `engineidle`, `enginerun` | a car or boat engine ticking over, pulling (looped) |
+| `whistle` | a shell coming down |
+| `crumble`, `treefall` | a wall coming down, a tree |
+| `tick`, `tickhigh`, `siren` | the countdown, the overtime's alarm |
+| `ping`, `matedown` | a squadmate's ping, a squadmate knocked down |
 | `door`, `door_shut` | a door opening, shutting; a click without them |
 
 `cargo test -p toon_client dump_sounds` with `TW_SOUND_DUMP=<folder>` writes the
@@ -89,3 +92,24 @@ domain) on their pages; cut and levelled by `tools/cut_cc0_sounds.py`:
 | `explosion` | `/content/chunky-explosion` |
 | `rain` | `/content/amb-rain-loop-1` |
 | `heli` | `/content/helicopter-sfx` |
+
+From [Kenney](https://kenney.nl) (CC0, the packs "Impact Sounds" and "Interface Sounds"): `hit*`,
+`hit_head*`, `kill`, `flesh*`. From [Freesound](https://freesound.org), picked there under its
+**CC0** filter; cut and levelled by `tools/cut_combat_sounds.py`:
+
+| Sound | Author | Page |
+|---|---|---|
+| `hurt` | unfa | https://freesound.org/s/719053/ |
+| `hurt` | mrfossy | https://freesound.org/s/547209/ |
+| `hurt` | vmgraw | https://freesound.org/s/257709/ |
+| `gun_aa12` | db465 | https://freesound.org/s/865986/ |
+| `gun_aa12` | lemudcrab | https://freesound.org/s/163455/ |
+| `gun_aa12` | coolguy244e | https://freesound.org/s/266977/ |
+| `gun_ksg` | hyperix6 | https://freesound.org/s/660299/ |
+| `gun_ksg` | pgi | https://freesound.org/s/257963/ |
+| `gun_ksg` | michorvath | https://freesound.org/s/427595/ |
+| `pump` | dasbutcher84 | https://freesound.org/s/449614/ |
+| `pump` | krovi | https://freesound.org/s/613801/ |
+| `shell_in` | maximbomba | https://freesound.org/s/432141/ |
+| `far` | resaural | https://freesound.org/s/541164/ |
+| `far` | signaturesoundsorg | https://freesound.org/s/876006/ |
