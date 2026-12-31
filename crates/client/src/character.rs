@@ -99,6 +99,8 @@ pub struct Model {
     /// Triangles over spots (the outline hull).
     hull_idx: Vec<u16>,
     skin: Skin,
+    /// Its number in `shapes`, for the graphics card to bend it.
+    shape: usize,
 }
 
 /// Lists used again for every character drawn.
@@ -128,6 +130,9 @@ pub enum Light {
 /// How far behind the character its outline is drawn (m), where it is moved at all.
 const OUTLINE_BACK: f32 = 0.2;
 
+/// Most bones a character bent by the graphics card may have.
+pub const MAX_BONES: usize = 24;
+
 /// What the light falls on where a texture has the colour: it brightens by up to 255 / 220,
 /// which `tools/build_character.py` left room for.
 const WHITE: [u8; 3] = [220; 3];
@@ -144,6 +149,36 @@ pub enum Detail {
 }
 
 impl Model {
+    /// The model standing still, with what hangs on which bone in the places of its
+    /// vertices that light and colour take otherwise (see `mesh::BEND`).
+    fn packed(&self) -> [crate::mesh::Chunk; 2] {
+        let on = |s: &Spot, n: Vec3, uv: Vec2| {
+            // (the first weight is what the others leave)
+            let w = [1, 2, 3].map(|k| (s.weights[k] * 255.0).round());
+            Vertex {
+                position: s.p,
+                uv,
+                color: s.joints,
+                normal: n.extend(w[0] + w[1] * 256.0 + w[2] * 65536.0),
+            }
+        };
+        let body = self.verts.iter().map(|v| {
+            let (spot, n) = self.sides[v.side as usize];
+            on(&self.spots[spot as usize], n, v.uv)
+        });
+        let hull = self.spots.iter().map(|s| on(s, s.on, vec2(s.ink, 0.0)));
+        [
+            crate::mesh::Chunk {
+                verts: body.collect(),
+                idx: self.idx.clone(),
+            },
+            crate::mesh::Chunk {
+                verts: hull.collect(),
+                idx: self.hull_idx.clone(),
+            },
+        ]
+    }
+
     pub fn mat(&self, name: &str) -> Option<usize> {
         self.mats.iter().position(|m| m.0 == name)
     }
@@ -316,6 +351,7 @@ fn parse(d: &[u8]) -> Rig {
         models.push(Model {
             skin: Skin::Materials,
             hull_idx: hull(&spots, &sides, &verts, &idx),
+            shape: usize::MAX,
             name,
             mats,
             spots,
@@ -358,7 +394,7 @@ fn hull(spots: &[Spot], sides: &[(u16, Vec3)], verts: &[Vert], idx: &[u16]) -> V
 
 /// A character with a skeleton and clips of its own (`tools/build_character.py`); its
 /// first texture is number `first` in `textures()`.
-fn parse_own(d: &'static [u8], first: usize) -> Rig {
+fn parse_own(d: &'static [u8], first: usize, shape: usize) -> Rig {
     let mut r = Reader { d, at: 0 };
     assert_eq!(r.bytes(4), b"TWC3", "character: bad header");
     let bones: Vec<Bone> = (0..r.u8() as usize)
@@ -447,6 +483,7 @@ fn parse_own(d: &'static [u8], first: usize) -> Rig {
             verts,
             idx,
             skin,
+            shape: shape + models.len(),
         });
     }
     let ids = Ids::of(&bones);
@@ -492,6 +529,13 @@ pub fn textures() -> &'static [&'static [u8]] {
         let all = [zombie(), survivor()].map(|b| b.rig.textures.clone());
         all.concat()
     })
+}
+
+/// Models as the graphics card bends them itself (`mesh::Posed`), in the order of
+/// `Model::shape`: the body, and the hull of its outline.
+pub fn shapes() -> Vec<[crate::mesh::Chunk; 2]> {
+    let models = [zombie(), survivor()].map(|b| b.rig.models.iter());
+    models.into_iter().flatten().map(Model::packed).collect()
 }
 
 pub fn rig() -> &'static Rig {
@@ -623,7 +667,7 @@ pub fn zombie() -> &'static Body {
     static BODY: OnceLock<Body> = OnceLock::new();
     BODY.get_or_init(|| {
         const FILE: &[u8] = include_bytes!("../../../assets/characters/zombie.twc");
-        Body::new(parse_own(FILE, 0))
+        Body::new(parse_own(FILE, 0, 0))
     })
 }
 
@@ -631,7 +675,8 @@ fn survivor() -> &'static Body {
     static BODY: OnceLock<Body> = OnceLock::new();
     BODY.get_or_init(|| {
         const FILE: &[u8] = include_bytes!("../../../assets/characters/survivor.twc");
-        Body::new(parse_own(FILE, zombie().rig.textures.len()))
+        let z = &zombie().rig;
+        Body::new(parse_own(FILE, z.textures.len(), z.models.len()))
     })
 }
 
@@ -814,6 +859,23 @@ impl Rig {
             Light::Soft => shade_soft(c, n),
         };
         let md = &self.models[model];
+        if let (true, Skin::Texture(texture), Light::Bold) = (m.gpu_bones, md.skin, light) {
+            let mut bones = [Vec4::ZERO; 3 * MAX_BONES];
+            let all = g.iter().zip(&self.bones);
+            for (rows, (x, b)) in bones.as_chunks_mut::<3>().0.iter_mut().zip(all) {
+                let t = (world * x.mat() * b.inv_bind).transpose();
+                *rows = [t.x_axis, t.y_axis, t.z_axis];
+            }
+            let ink = m.ink.unwrap_or(crate::mesh::OUTLINE);
+            m.posed.push(crate::mesh::Posed {
+                shape: md.shape,
+                texture,
+                bones,
+                ink: Vec3::from(ink.map(f32::from)).extend(outline),
+                back: if tidy { OUTLINE_BACK } else { 0.0 },
+            });
+            return;
+        }
         SCRATCH.with_borrow_mut(
             |Scratch {
                  bones,
@@ -947,6 +1009,24 @@ mod tests {
         body_loads(survivor(), 3.28);
     }
 
+    /// What the graphics card counts on (`mesh::BEND`): few enough bones, weights that make a whole (the
+    /// first is left out), and models numbered as `shapes` lists them.
+    #[test]
+    fn the_graphics_card_can_bend_them() {
+        let bodies = [zombie(), survivor()];
+        let models = bodies.iter().flat_map(|b| &b.rig.models);
+        for (i, (md, [body, hull])) in models.zip(shapes()).enumerate() {
+            assert_eq!(md.shape, i, "{}", md.name);
+            assert_eq!(body.verts.len(), md.verts.len());
+            assert_eq!(hull.verts.len(), md.spots.len());
+            for s in &md.spots {
+                let sum: f32 = s.weights.iter().map(|w| (w * 255.0).round()).sum();
+                assert_eq!(sum, 255.0, "{}: {:?}", md.name, s.weights);
+            }
+        }
+        assert!(bodies.iter().all(|b| b.rig.bones.len() <= MAX_BONES));
+    }
+
     fn body_loads(z: &Body, tall: f32) {
         let tris = |d| z.rig.models[z.model(d)].idx.len() / 3;
         assert!(tris(Detail::Far) <= 1100, "{}", tris(Detail::Far));
@@ -1017,7 +1097,7 @@ mod tests {
             }
         }
         more.extend(&FILE[r.at..]);
-        let own = parse_own(more.leak(), 0);
+        let own = parse_own(more.leak(), 0, 0);
         let was = &zombie().rig;
         assert_eq!(own.bones.len(), was.bones.len() + 2);
         let c = zombie().attack;

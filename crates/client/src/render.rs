@@ -623,6 +623,7 @@ pub fn render_world(
 
     // dynamic objects
     let mut m = std::mem::take(&mut g.frame_mesh);
+    m.gpu_bones = mats.bends();
     m.clear();
     let mut shadows = std::mem::take(&mut g.fx_mesh);
     shadows.clear();
@@ -1096,7 +1097,7 @@ pub fn render_world(
                     let t = t + a.id as f32 * 0.7;
                     soldier::add_zombie(&mut m, &pose, Some((soldier::Act::Victory, t)))
                 }
-                _ if far => g.crowd.add(&mut m, &pose, now),
+                _ if far && !m.gpu_bones => g.crowd.add(&mut m, &pose, now),
                 _ => soldier::add_soldier(&mut m, &pose),
             },
             None => soldier::add_soldier(&mut m, &pose),
@@ -1760,7 +1761,14 @@ pub fn draw_model_gallery(mats: &Materials) {
             vec3(2.6, 0.0, -3.6),
         ),
     ];
+    // (GALLERY_SKIN=N: all of them that character, bent the way `--bones` says)
+    let skin = std::env::var("GALLERY_SKIN").ok();
+    let skin = skin.and_then(|s| s.parse().ok());
+    m.gpu_bones = mats.bends();
     for (k, (team, look, weapon, stance, pos)) in looks.iter().enumerate() {
+        if let Some(s) = skin {
+            soldier::set_skin(*look, s);
+        }
         let pose = SoldierPose {
             pos: *pos,
             yaw: if *stance == Stance::Prone {
