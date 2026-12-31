@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # What a crowd of one character costs against another, in one go on this computer: twenty
-# of them before the camera with a gun each, every preset, taking turns (A B B A), so that
+# of them before the camera with empty hands, every preset, taking turns (A B B A), so that
 # a computer that warms up or is busy for a moment does not favour either.
 #   tools/skin-ab.sh [OUT_DIR] [SECS]           about 4 minutes with 15 s a run
 #   A=9 B=8 tools/skin-ab.sh                    the characters (`skins.rs`): the survivor, the rogue
