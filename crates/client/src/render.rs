@@ -623,7 +623,7 @@ pub fn render_world(
 
     // dynamic objects
     let mut m = std::mem::take(&mut g.frame_mesh);
-    m.gpu_bones = crate::mesh::gpu_bones();
+    m.gpu_bones = mats.bends();
     m.clear();
     let mut shadows = std::mem::take(&mut g.fx_mesh);
     shadows.clear();
@@ -1764,7 +1764,7 @@ pub fn draw_model_gallery(mats: &Materials) {
     // (GALLERY_SKIN=N: all of them that character, bent the way `--bones` says)
     let skin = std::env::var("GALLERY_SKIN").ok();
     let skin = skin.and_then(|s| s.parse().ok());
-    m.gpu_bones = crate::mesh::gpu_bones();
+    m.gpu_bones = mats.bends();
     for (k, (team, look, weapon, stance, pos)) in looks.iter().enumerate() {
         if let Some(s) = skin {
             soldier::set_skin(*look, s);

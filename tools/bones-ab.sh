@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Characters bent by the processor against the graphics card, in one go on this computer:
+# Characters bent by the processor (`--bones cpu`) against the graphics card, in one go on this computer:
 # twenty zombies before the camera, every preset, the two ways taking turns (A B B A), so
 # that a computer that warms up or is busy for a moment does not favour either.
 #   tools/bones-ab.sh [OUT_DIR] [SECS]          about 5 minutes with 15 s a run

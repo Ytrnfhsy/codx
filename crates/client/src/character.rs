@@ -1004,7 +1004,7 @@ mod tests {
         body_loads(survivor(), 3.28);
     }
 
-    /// What `--bones gpu` counts on: few enough bones, weights that make a whole (the
+    /// What the graphics card counts on (`mesh::BEND`): few enough bones, weights that make a whole (the
     /// first is left out), and models numbered as `shapes` lists them.
     #[test]
     fn the_graphics_card_can_bend_them() {

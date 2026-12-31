@@ -565,13 +565,8 @@ pub struct ToonMesh {
 
 pub const OUTLINE: [u8; 3] = [24, 22, 30];
 
-/// (A trial, `--bones gpu`) are characters with bodies of their own bent by the graphics
-/// card rather than the processor?
-pub static GPU_BONES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-
-pub fn gpu_bones() -> bool {
-    GPU_BONES.get().copied().unwrap_or(false)
-}
+/// (`--bones cpu`) leave the graphics card out of bending characters.
+pub static CPU_BONES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
 /// A character for the graphics card to bend: which model, and where its bones are.
 #[derive(Clone)]
@@ -787,7 +782,7 @@ pub struct Materials {
     /// The characters' own textures (`character::textures`).
     skins: Vec<Texture2D>,
     /// `world` and `outline` for characters the graphics card bends (`Posed`), and their
-    /// models in its buffers: body and outline.
+    /// models in its buffers: body and outline. None: the processor bends them.
     bent: Option<Bent>,
 }
 
@@ -1174,11 +1169,11 @@ void main() {
 "#;
 
 fn mat(cull: CullFace, depth_write: bool) -> Material {
-    mat_with(VS, FS, cull, depth_write, vec![])
+    mat_with(VS, FS, cull, depth_write, vec![]).expect("toon material")
 }
 
 /// `mat` for characters the graphics card bends.
-fn bent_mat(cull: CullFace) -> Material {
+fn bent_mat(cull: CullFace) -> Result<Material, macroquad::Error> {
     let n = 3 * crate::character::MAX_BONES;
     let bend = BEND.replace("BONES", &n.to_string());
     let vs = VS.replacen("void main() {\n", &bend, 1);
@@ -1196,7 +1191,7 @@ fn mat_with(
     cull: CullFace,
     depth_write: bool,
     own: Vec<UniformDesc>,
-) -> Material {
+) -> Result<Material, macroquad::Error> {
     let blend = Some(BlendState::new(
         Equation::Add,
         BlendFactor::Value(BlendValue::SourceAlpha),
@@ -1235,7 +1230,6 @@ fn mat_with(
             textures: vec!["ShadowMap".to_string()],
         },
     )
-    .expect("toon material")
 }
 
 /// The sun's view of a level, rendered once per map into a depth texture.
@@ -1345,6 +1339,25 @@ pub struct Lighting<'a> {
     pub tint: Vec3,
 }
 
+impl Bent {
+    fn new() -> Result<Bent, macroquad::Error> {
+        let frozen = |c: Chunk| {
+            let mut m = MeshBuilder::new();
+            m.chunks.push(c);
+            m.freeze();
+            m
+        };
+        Ok(Bent {
+            body: bent_mat(CullFace::Nothing)?,
+            hull: bent_mat(CullFace::Front)?,
+            shapes: crate::character::shapes()
+                .into_iter()
+                .map(|parts| parts.map(frozen))
+                .collect(),
+        })
+    }
+}
+
 impl Materials {
     pub fn new() -> Materials {
         let depth = load_material(
@@ -1387,12 +1400,20 @@ impl Materials {
         )
         .expect("xray material");
         let white = Texture2D::from_rgba8(1, 1, &[255, 255, 255, 255]);
+        // (a driver that will not take the shader costs speed, not the game)
+        let bent = if CPU_BONES.get().copied().unwrap_or(false) {
+            None
+        } else {
+            Bent::new()
+                .inspect_err(|e| eprintln!("characters: bent by the processor ({e})"))
+                .ok()
+        };
         let m = Materials {
             xray,
             world: mat(CullFace::Nothing, true),
             outline: mat(CullFace::Front, true),
             fx: mat(CullFace::Nothing, true),
-            water: mat_with(VS, WATER_FS, CullFace::Nothing, true, vec![]),
+            water: mat_with(VS, WATER_FS, CullFace::Nothing, true, vec![]).expect("water material"),
             post: load_material(
                 ShaderSource::Glsl {
                     vertex: POST_VS,
@@ -1414,21 +1435,7 @@ impl Materials {
                 .iter()
                 .map(|t| skin_texture(t))
                 .collect(),
-            bent: gpu_bones().then(|| Bent {
-                body: bent_mat(CullFace::Nothing),
-                hull: bent_mat(CullFace::Front),
-                shapes: crate::character::shapes()
-                    .into_iter()
-                    .map(|parts| {
-                        parts.map(|c| {
-                            let mut m = MeshBuilder::new();
-                            m.chunks.push(c);
-                            m.freeze();
-                            m
-                        })
-                    })
-                    .collect(),
-            }),
+            bent,
         };
         m.set_lighting(&Lighting {
             shadow: None,
@@ -1449,6 +1456,11 @@ impl Materials {
         [&self.world, &self.outline, &self.fx, &self.water]
             .into_iter()
             .chain(bent)
+    }
+
+    /// Does the graphics card bend characters (`ToonMesh::gpu_bones`)?
+    pub fn bends(&self) -> bool {
+        self.bent.is_some()
     }
 
     pub fn set_view(&self, cam: Vec3, fog: Color, near: f32, far: f32) {
