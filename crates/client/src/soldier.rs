@@ -20,7 +20,7 @@ const PRONE_LIFT: f32 = 0.16;
 const PRONE_LOOK: f32 = 0.45;
 /// The same two for the rogue: the purse on the belt would sink into the ground, and the
 /// hood stand up over the cover they lie behind.
-const ROGUE_PRONE: (f32, f32) = (0.2, 0.15);
+const ROGUE_PRONE: (f32, f32) = (0.2, 0.22);
 /// Gait cycles per walk-phase cycle (the phase turns 2.2 rad per metre). The chibi legs
 /// are short, so matching their stride exactly would play the clips several times too
 /// fast; the feet slide a little instead and the steps stay calm.
@@ -230,10 +230,10 @@ pub fn phase_per_metre(id: u8, walk: f32) -> f32 {
     body_of(id).map_or(2.2, |b| TAU / b.stride(walk))
 }
 
-/// What a zombie does with nobody to claw at.
+/// What somebody does with nobody to claw or shoot at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
-    /// Looks about, scratches itself.
+    /// A zombie looks about and scratches itself, the rogue tosses a coin.
     Special,
     Emote,
     /// The siege is theirs.
@@ -241,18 +241,35 @@ pub enum Act {
 }
 
 impl Act {
-    fn clip(self) -> usize {
-        let z = zombie();
+    fn clip(self, b: &Body) -> usize {
         match self {
-            Act::Special => z.special,
-            Act::Emote => z.emote,
-            Act::Victory => z.victory,
+            Act::Special => b.special,
+            Act::Emote => b.emote,
+            Act::Victory => b.victory,
         }
     }
-    /// How long it takes (s).
-    pub fn time(self) -> f32 {
-        zombie().rig.clips[self.clip()].dur
+    /// How long it takes this character (s).
+    pub fn time(self, skin: u8) -> f32 {
+        let b = crate::character::body(skin);
+        b.rig.clips[self.clip(b)].dur
     }
+}
+
+/// Moves `local` towards the pose `to`.
+fn mix(local: &mut [Xf], to: &[Xf], k: f32) {
+    for (a, b) in local.iter_mut().zip(to) {
+        a.t = a.t.lerp(b.t, k);
+        a.r = a.r.slerp(b.r, k);
+    }
+}
+
+/// The pose of `act` after `t` seconds of it (over and over), eased in and out.
+fn perform(b: &Body, local: &mut [Xf], act: Act, t: f32) {
+    let c = act.clip(b);
+    let dur = b.rig.clips[c].dur;
+    let t = t.max(0.0) % dur;
+    let k = (t.min(dur - t) / 0.25).min(1.0);
+    mix(local, &b.rig.sample(c, t, false), k);
 }
 
 /// A zombie: its own skeleton and clips, no gun. `act`: what it does, and for how long
@@ -262,22 +279,13 @@ pub fn add_zombie(m: &mut ToonMesh, p: &SoldierPose, act: Option<(Act, f32)>) ->
     let r = &z.rig;
     let ids = &r.ids;
     let mut local = r.sample(z.idle, p.time + p.look as f32 * 0.37, true);
-    let mix = |local: &mut [Xf], to: &[Xf], k: f32| {
-        for (a, b) in local.iter_mut().zip(to) {
-            a.t = a.t.lerp(b.t, k);
-            a.r = a.r.slerp(b.r, k);
-        }
-    };
     let walk = p.walk.clamp(0.0, 1.4);
     if walk > 0.01 {
         let round = (p.phase / TAU + p.look as f32 * 0.31).fract();
         mix(&mut local, &z.stepping(walk, round), (walk * 8.0).min(1.0));
     }
     if let Some((a, t)) = act {
-        let (c, dur) = (a.clip(), a.time());
-        let t = t.max(0.0) % dur;
-        let k = (t.min(dur - t) / 0.25).min(1.0);
-        mix(&mut local, &r.sample(c, t, false), k);
+        perform(z, &mut local, a, t);
     }
     if p.melee > 0.0 {
         // (the legs walk on)
@@ -407,8 +415,14 @@ pub fn falls(id: u8) -> Option<f32> {
 
 /// Builds a soldier. Returns the world-space muzzle position.
 pub fn add_soldier(m: &mut ToonMesh, p: &SoldierPose) -> Vec3 {
+    add_acting(m, p, None)
+}
+
+/// As `add_soldier`. `act`: what a character with a body of their own does instead of
+/// holding the gun, which is put away meanwhile, and for how long already.
+pub fn add_acting(m: &mut ToonMesh, p: &SoldierPose, act: Option<(Act, f32)>) -> Vec3 {
     if is_zombie(p.look) {
-        return add_zombie(m, p, None);
+        return add_zombie(m, p, act);
     }
     let body = body_of(p.look);
     let own = body.is_some();
@@ -574,7 +588,8 @@ pub fn add_soldier(m: &mut ToonMesh, p: &SoldierPose) -> Vec3 {
         * Mat4::from_rotation_z(0.5 * reload_k)
         * Mat4::from_scale(Vec3::splat(1.2));
     let mag_off = vec3(0.0, -mag_drop, 0.0);
-    if !p.bare {
+    let act = act.filter(|_| own);
+    if !p.bare && act.is_none() {
         add_gun_ex(m, &gun_base, p.weapon, 0.02, mag_off);
     }
 
@@ -617,6 +632,12 @@ pub fn add_soldier(m: &mut ToonMesh, p: &SoldierPose) -> Vec3 {
         );
     }
 
+    // (from the gun's place to the clip's and back, not in one jump)
+    if let (Some(b), Some((a, t))) = (body, act) {
+        perform(b, &mut local, a, t);
+        g = r.globals(&local);
+    }
+
     // characters have no side: a plain dark outline
     let ink = if skin_of(p.look) > 0 && !p.sided {
         crate::mesh::OUTLINE
@@ -626,6 +647,9 @@ pub fn add_soldier(m: &mut ToonMesh, p: &SoldierPose) -> Vec3 {
     let prev_ink = m.ink.replace(ink);
     if let Some(b) = body {
         draw_body(m, b, &g, world, p.outline, p.detail, ink);
+        if let (Some(prop), Some((Act::Special, _))) = (b.prop, act) {
+            r.draw(m, prop, &g, world, &[], p.outline, Light::Soft, true);
+        }
     } else {
         let model = model_for(p.team, p.look);
         let light = if p.detail == Detail::Fine {
@@ -972,6 +996,28 @@ mod fit {
                 }
             }
         }
+    }
+
+    /// The coin is there only while it is tossed, with the gun put away.
+    #[test]
+    fn the_rogue_tosses_a_coin() {
+        let skin = toon_shared::skins::ROGUE;
+        let mut pose = zombie_pose(0.0, Detail::Fine);
+        (pose.look, pose.bare) = (243, false);
+        set_skin(pose.look, skin);
+        let drawn = |act| {
+            let mut m = ToonMesh::new();
+            add_acting(&mut m, &pose, act);
+            let n = |b: &crate::mesh::MeshBuilder| b.chunks.iter().map(|c| c.verts.len()).sum();
+            let coin: usize = m.skins.iter().map(|s| n(&s.1)).sum::<usize>();
+            (coin, n(&m.fill))
+        };
+        let (body, gun) = drawn(None);
+        assert!(gun > 0);
+        let half = Act::Special.time(skin) / 2.0;
+        assert_eq!(drawn(Some((Act::Emote, half))), (body, 0));
+        let (with_coin, gun) = drawn(Some((Act::Special, half)));
+        assert!(with_coin > body && gun == 0);
     }
 
     /// The arms are down on the victim when the server's blow lands.

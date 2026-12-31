@@ -575,6 +575,8 @@ pub struct Body {
     pub near: usize,
     far: usize,
     fine: usize,
+    /// What it plays with in `special`, and nowhere else.
+    pub prop: Option<usize>,
 }
 
 impl Body {
@@ -708,6 +710,7 @@ impl Body {
             near: model("Near").expect("character: no model"),
             far: model("Far").unwrap_or(0),
             fine: model("Fine").unwrap_or(0),
+            prop: model("Prop"),
             rig,
         };
         let lying = z.rig.globals(&z.rig.sample(z.death, f32::MAX, false));

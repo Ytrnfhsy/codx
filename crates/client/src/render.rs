@@ -1989,7 +1989,13 @@ pub fn draw_lobby_scene(
         soldier::set_skin(look, skin);
         // each stands a little differently, turned a bit towards the middle
         let turn = x * 0.12 + (t * 0.4 + k as f32).sin() * 0.06 + if k == 0 { turn } else { 0.0 };
-        soldier::add_soldier(
+        // (whoever has something to play with takes it out now and then)
+        let act = crate::character::body(skin).prop.and_then(|_| {
+            let since = (t + k as f32 * 7.0).rem_euclid(20.0) - 8.0;
+            let a = soldier::Act::Special;
+            (0.0..a.time(skin)).contains(&since).then_some((a, since))
+        });
+        soldier::add_acting(
             &mut m,
             &SoldierPose {
                 pos,
@@ -2013,6 +2019,7 @@ pub fn draw_lobby_scene(
                 flinch: 0.0,
                 sided: false,
             },
+            act,
         );
     }
     // (behind the squad, in the places it leaves free)
@@ -2038,7 +2045,7 @@ pub fn draw_lobby_scene(
         let act = [(soldier::Act::Special, 5.0), (soldier::Act::Emote, 13.0)]
             .into_iter()
             .map(|(a, from)| (a, t - from))
-            .find(|(a, since)| (0.0..a.time()).contains(since));
+            .find(|(a, since)| (0.0..a.time(toon_shared::skins::ZOMBIE)).contains(since));
         soldier::add_zombie(
             &mut m,
             &SoldierPose {
