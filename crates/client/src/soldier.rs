@@ -87,8 +87,15 @@ thread_local! {
     static SKIN_OF: std::cell::RefCell<[u8; 256]> = const { std::cell::RefCell::new([0; 256]) };
 }
 
+/// (`--dress`) the character everybody with a body of their own is shown as.
+pub static DRESS: std::sync::OnceLock<Option<u8>> = std::sync::OnceLock::new();
+
 /// Remembers which character player `id` is (`toon_shared::skins`).
 pub fn set_skin(id: u8, skin: u8) {
+    let dress = DRESS.get().copied().flatten();
+    let skin = dress
+        .filter(|_| toon_shared::skins::own_body(skin))
+        .unwrap_or(skin);
     SKIN_OF.with(|s| s.borrow_mut()[id as usize] = skin);
 }
 

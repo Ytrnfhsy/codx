@@ -101,6 +101,8 @@ pub(crate) struct Args {
     /// (`--bones cpu`) characters with bodies of their own are bent by the processor, not
     /// the graphics card.
     pub(crate) cpu_bones: bool,
+    /// (Measuring, `--dress N`) everybody with a body of their own is shown as character N.
+    pub(crate) dress: Option<u8>,
     /// Do not look for game updates.
     pub(crate) no_update: bool,
     /// Language for this run (also saved): "uk" or "en".
@@ -140,6 +142,10 @@ fn parse(v: Vec<String>) -> Args {
             "--no-vsync" => a.no_vsync = true,
             "--bones" => {
                 a.cpu_bones = next.as_deref() == Some("cpu");
+                i += 1;
+            }
+            "--dress" => {
+                a.dress = next.and_then(|s| s.parse().ok());
                 i += 1;
             }
             "--no-update" => a.no_update = true,

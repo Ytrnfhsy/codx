@@ -160,6 +160,7 @@ fn main() {
     let args = parse_args();
     let _ = netclient::IMPAIR.set(args.net);
     let _ = mesh::CPU_BONES.set(args.cpu_bones);
+    let _ = soldier::DRESS.set(args.dress);
     if args.fixed_clock {
         clock::fix();
     }
