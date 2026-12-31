@@ -554,6 +554,9 @@ pub struct ToonMesh {
     pub decals: MeshBuilder,
     /// Characters with a texture, by its number (`character::textures`).
     pub skins: Vec<(usize, MeshBuilder)>,
+    /// Characters the graphics card bends itself, where `gpu_bones` asks for it.
+    pub posed: Vec<Posed>,
+    pub gpu_bones: bool,
     /// Level of detail for spheres (1 = coarse … 5+ = smooth).
     pub detail: u32,
     /// Outline colour override (characters get a team-coloured silhouette).
@@ -561,6 +564,29 @@ pub struct ToonMesh {
 }
 
 pub const OUTLINE: [u8; 3] = [24, 22, 30];
+
+/// (A trial, `--bones gpu`) are characters with bodies of their own bent by the graphics
+/// card rather than the processor?
+pub static GPU_BONES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+pub fn gpu_bones() -> bool {
+    GPU_BONES.get().copied().unwrap_or(false)
+}
+
+/// A character for the graphics card to bend: which model, and where its bones are.
+#[derive(Clone)]
+pub struct Posed {
+    /// Number in `character::shapes`.
+    pub shape: usize,
+    /// Number in `character::textures`.
+    pub texture: usize,
+    /// Three rows of a matrix for every bone: from the model standing still to the world.
+    pub bones: [Vec4; 3 * crate::character::MAX_BONES],
+    /// The outline's colour (0 to 255) and width (m, 0 = none).
+    pub ink: Vec4,
+    /// How far behind the character its outline is drawn (m).
+    pub back: f32,
+}
 
 /// A place in a character's texture as the shader is told it: apart from the detail tiles
 /// (from 1 up) and outlines (-1).
@@ -657,6 +683,7 @@ impl ToonMesh {
         self.fill.clear();
         self.outline.clear();
         self.decals.clear();
+        self.posed.clear();
         for (_, m) in &mut self.skins {
             m.clear();
         }
@@ -759,7 +786,67 @@ pub struct Materials {
     white: Texture2D,
     /// The characters' own textures (`character::textures`).
     skins: Vec<Texture2D>,
+    /// `world` and `outline` for characters the graphics card bends (`Posed`), and their
+    /// models in its buffers: body and outline.
+    bent: Option<Bent>,
 }
+
+struct Bent {
+    body: Material,
+    hull: Material,
+    shapes: Vec<[MeshBuilder; 2]>,
+}
+
+/// Goes before `main` of `VS`: works out what a vertex would be had the processor bent the
+/// character (`Rig::draw`, `shade_bold`), and hands it on under the attributes' names.
+/// A vertex here carries its bones in the colour, and three weights of 8 bits in the
+/// normal's w.
+const BEND: &str = r#"
+uniform vec4 Bones[BONES];
+// the outline's colour and width (negative: this is the body)
+uniform vec4 Ink;
+// how far behind the character its outline is drawn
+uniform float Back;
+vec3 bentPos;
+vec2 bentUv;
+vec4 bentColor;
+vec4 bentNormal;
+void bend() {
+    float w1 = mod(normal.w, 256.0);
+    float w2 = mod(floor(normal.w / 256.0), 256.0);
+    float w3 = floor(normal.w / 65536.0);
+    vec4 w = vec4(255.0 - w1 - w2 - w3, w1, w2, w3) / 255.0;
+    ivec4 b = ivec4(color0 + 0.5) * 3;
+    vec4 x = Bones[b.x] * w.x + Bones[b.y] * w.y + Bones[b.z] * w.z + Bones[b.w] * w.w;
+    vec4 y = Bones[b.x + 1] * w.x + Bones[b.y + 1] * w.y + Bones[b.z + 1] * w.z
+        + Bones[b.w + 1] * w.w;
+    vec4 z = Bones[b.x + 2] * w.x + Bones[b.y + 2] * w.y + Bones[b.z + 2] * w.z
+        + Bones[b.w + 2] * w.w;
+    vec4 p = vec4(position, 1.0);
+    bentPos = vec3(dot(x, p), dot(y, p), dot(z, p));
+    vec3 n = vec3(dot(x.xyz, normal.xyz), dot(y.xyz, normal.xyz), dot(z.xyz, normal.xyz));
+    n /= max(length(n), 0.000001);
+    if (Ink.w >= 0.0) {
+        bentPos += n * (Ink.w * texcoord.x);
+        bentUv = Back > 0.0 ? vec2(-1.0, Back) : vec2(0.0);
+        bentColor = vec4(Ink.rgb, 255.0);
+        bentNormal = vec4(0.0);
+        return;
+    }
+    float wrap = clamp(dot(n, SunDir) * 0.5 + 0.5, 0.0, 1.0);
+    vec3 lit = 220.0 * (0.56 + 0.60 * wrap * wrap)
+        * (1.0 + vec3(-0.10, -0.02, 0.10) * (1.0 - wrap));
+    bentUv = texcoord;
+    bentColor = vec4(floor(min(lit, 255.0)), 255.0);
+    bentNormal = vec4(n, 0.0);
+}
+#define position bentPos
+#define texcoord bentUv
+#define color0 bentColor
+#define normal bentNormal
+void main() {
+    bend();
+"#;
 
 const VS: &str = r#"#version 100
 attribute vec3 position;
@@ -1087,10 +1174,29 @@ void main() {
 "#;
 
 fn mat(cull: CullFace, depth_write: bool) -> Material {
-    mat_with(FS, cull, depth_write)
+    mat_with(VS, FS, cull, depth_write, vec![])
 }
 
-fn mat_with(fs: &str, cull: CullFace, depth_write: bool) -> Material {
+/// `mat` for characters the graphics card bends.
+fn bent_mat(cull: CullFace) -> Material {
+    let n = 3 * crate::character::MAX_BONES;
+    let bend = BEND.replace("BONES", &n.to_string());
+    let vs = VS.replacen("void main() {\n", &bend, 1);
+    let own = vec![
+        UniformDesc::new("Bones", UniformType::Float4).array(n),
+        UniformDesc::new("Ink", UniformType::Float4),
+        UniformDesc::new("Back", UniformType::Float1),
+    ];
+    mat_with(&vs, FS, cull, true, own)
+}
+
+fn mat_with(
+    vs: &str,
+    fs: &str,
+    cull: CullFace,
+    depth_write: bool,
+    own: Vec<UniformDesc>,
+) -> Material {
     let blend = Some(BlendState::new(
         Equation::Add,
         BlendFactor::Value(BlendValue::SourceAlpha),
@@ -1098,7 +1204,7 @@ fn mat_with(fs: &str, cull: CullFace, depth_write: bool) -> Material {
     ));
     load_material(
         ShaderSource::Glsl {
-            vertex: VS,
+            vertex: vs,
             fragment: fs,
         },
         MaterialParams {
@@ -1109,19 +1215,23 @@ fn mat_with(fs: &str, cull: CullFace, depth_write: bool) -> Material {
                 color_blend: blend,
                 ..Default::default()
             },
-            uniforms: vec![
-                UniformDesc::new("CamPos", UniformType::Float3),
-                UniformDesc::new("FogColor", UniformType::Float4),
-                UniformDesc::new("FogRange", UniformType::Float2),
-                UniformDesc::new("SunMatrix", UniformType::Mat4),
-                UniformDesc::new("SunDir", UniformType::Float3),
-                UniformDesc::new("Params", UniformType::Float4),
-                UniformDesc::new("Tint", UniformType::Float3),
-                UniformDesc::new("Extra", UniformType::Float2),
-                UniformDesc::new("Fade", UniformType::Float2),
-                UniformDesc::new("Push", UniformType::Float1),
-                UniformDesc::new("Grow", UniformType::Float1),
-            ],
+            uniforms: [
+                vec![
+                    UniformDesc::new("CamPos", UniformType::Float3),
+                    UniformDesc::new("FogColor", UniformType::Float4),
+                    UniformDesc::new("FogRange", UniformType::Float2),
+                    UniformDesc::new("SunMatrix", UniformType::Mat4),
+                    UniformDesc::new("SunDir", UniformType::Float3),
+                    UniformDesc::new("Params", UniformType::Float4),
+                    UniformDesc::new("Tint", UniformType::Float3),
+                    UniformDesc::new("Extra", UniformType::Float2),
+                    UniformDesc::new("Fade", UniformType::Float2),
+                    UniformDesc::new("Push", UniformType::Float1),
+                    UniformDesc::new("Grow", UniformType::Float1),
+                ],
+                own,
+            ]
+            .concat(),
             textures: vec!["ShadowMap".to_string()],
         },
     )
@@ -1282,7 +1392,7 @@ impl Materials {
             world: mat(CullFace::Nothing, true),
             outline: mat(CullFace::Front, true),
             fx: mat(CullFace::Nothing, true),
-            water: mat_with(WATER_FS, CullFace::Nothing, true),
+            water: mat_with(VS, WATER_FS, CullFace::Nothing, true, vec![]),
             post: load_material(
                 ShaderSource::Glsl {
                     vertex: POST_VS,
@@ -1304,13 +1414,28 @@ impl Materials {
                 .iter()
                 .map(|t| skin_texture(t))
                 .collect(),
+            bent: gpu_bones().then(|| Bent {
+                body: bent_mat(CullFace::Nothing),
+                hull: bent_mat(CullFace::Front),
+                shapes: crate::character::shapes()
+                    .into_iter()
+                    .map(|parts| {
+                        parts.map(|c| {
+                            let mut m = MeshBuilder::new();
+                            m.chunks.push(c);
+                            m.freeze();
+                            m
+                        })
+                    })
+                    .collect(),
+            }),
         };
         m.set_lighting(&Lighting {
             shadow: None,
             textures: false,
             tint: Vec3::ONE,
         });
-        for mat in [&m.world, &m.outline, &m.fx, &m.water] {
+        for mat in m.lit() {
             mat.set_uniform("Fade", vec2(0.0, 0.0));
             mat.set_uniform("Push", 0.0f32);
             mat.set_uniform("Grow", 0.0f32);
@@ -1318,8 +1443,16 @@ impl Materials {
         m
     }
 
+    /// The materials that light and fog go to.
+    fn lit(&self) -> impl Iterator<Item = &Material> {
+        let bent = self.bent.iter().flat_map(|b| [&b.body, &b.hull]);
+        [&self.world, &self.outline, &self.fx, &self.water]
+            .into_iter()
+            .chain(bent)
+    }
+
     pub fn set_view(&self, cam: Vec3, fog: Color, near: f32, far: f32) {
-        for m in [&self.world, &self.outline, &self.fx, &self.water] {
+        for m in self.lit() {
             m.set_uniform("CamPos", cam);
             m.set_uniform("FogColor", vec4(fog.r, fog.g, fog.b, 1.0));
             m.set_uniform("FogRange", vec2(near, far));
@@ -1347,7 +1480,7 @@ impl Materials {
         };
         // (time wraps so that it stays precise in the shaders)
         let time = (crate::clock::now() % 3600.0) as f32;
-        for m in [&self.world, &self.outline, &self.fx, &self.water] {
+        for m in self.lit() {
             m.set_texture("ShadowMap", tex.clone());
             m.set_uniform("SunMatrix", matrix);
             m.set_uniform("SunDir", LIGHT_DIR.normalize());
@@ -1380,7 +1513,28 @@ impl Materials {
         for (t, skin) in m.skins.iter().filter(|s| !s.1.is_empty()) {
             skin.draw_tex(Some(&self.skins[*t]));
         }
+        if let Some(b) = self.bent.as_ref().filter(|_| !m.posed.is_empty()) {
+            self.draw_posed(b, &m.posed);
+        }
         gl_use_default_material();
+    }
+
+    /// Characters bent by the graphics card: two draw calls each, nothing copied but their
+    /// bones.
+    fn draw_posed(&self, b: &Bent, posed: &[Posed]) {
+        gl_use_material(&b.hull);
+        for p in posed.iter().filter(|p| p.ink.w > 0.0) {
+            b.hull.set_uniform_array("Bones", &p.bones);
+            b.hull.set_uniform("Ink", p.ink);
+            b.hull.set_uniform("Back", p.back);
+            b.shapes[p.shape][1].draw();
+        }
+        gl_use_material(&b.body);
+        b.body.set_uniform("Ink", vec4(0.0, 0.0, 0.0, -1.0));
+        for p in posed {
+            b.body.set_uniform_array("Bones", &p.bones);
+            b.shapes[p.shape][0].draw_tex(Some(&self.skins[p.texture]));
+        }
     }
 }
 

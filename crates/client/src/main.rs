@@ -159,6 +159,7 @@ fn auto_play_br(g: &mut GameClient, t: f64) {
 fn main() {
     let args = parse_args();
     let _ = netclient::IMPAIR.set(args.net);
+    let _ = mesh::GPU_BONES.set(args.gpu_bones);
     if args.fixed_clock {
         clock::fix();
     }

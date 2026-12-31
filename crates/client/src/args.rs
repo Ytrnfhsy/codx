@@ -98,6 +98,8 @@ pub(crate) struct Args {
     pub(crate) render_scale: Option<f32>,
     pub(crate) rcon: Option<String>,
     pub(crate) no_vsync: bool,
+    /// (A trial) characters with bodies of their own are bent by the graphics card.
+    pub(crate) gpu_bones: bool,
     /// Do not look for game updates.
     pub(crate) no_update: bool,
     /// Language for this run (also saved): "uk" or "en".
@@ -135,6 +137,10 @@ fn parse(v: Vec<String>) -> Args {
             }
             "--host" => a.host = true,
             "--no-vsync" => a.no_vsync = true,
+            "--bones" => {
+                a.gpu_bones = next.as_deref() == Some("gpu");
+                i += 1;
+            }
             "--no-update" => a.no_update = true,
             "--lang" => {
                 a.lang = next;
