@@ -2,10 +2,15 @@
 //! converted by `tools/convert_characters.py`. One skeleton is shared by every model;
 //! clips are resampled at 30 fps. Skinning runs on the CPU and bakes the toon light into
 //! vertex colours, like the rest of the game, so weak GPUs only draw coloured triangles.
+//!
+//! A character may also come with a skeleton, clips and a texture of its own
+//! (`tools/build_character.py`): the siege's zombie does. Bones are known by their names,
+//! and any number of others (a jaw, a backpack) may be among them: the clips move those.
 
-use crate::mesh::{shade, ToonMesh};
+use crate::mesh::{shade, shade_bold, shade_soft, ToonMesh};
 use macroquad::models::Vertex;
 use macroquad::prelude::*;
+use std::f32::consts::{PI, TAU};
 use std::sync::OnceLock;
 
 const DATA: &[u8] = include_bytes!("../../../assets/characters/characters.bin");
@@ -44,6 +49,7 @@ pub struct Bone {
 }
 
 pub struct Clip {
+    pub name: String,
     pub dur: f32,
     frames: usize,
     keys: Vec<Xf>,
@@ -57,22 +63,84 @@ struct Spot {
     on: Vec3,
     joints: [u8; 4],
     weights: [f32; 4],
+    /// How much of the outline's width it has (none round eyes and teeth).
+    ink: f32,
 }
 
 struct Vert {
-    spot: u16,
-    n: Vec3,
+    /// Which of the model's `sides` it is on.
+    side: u16,
     mat: u8,
+    /// Its own colour (`Skin::Vertices`).
+    color: [u8; 3],
+    /// Its place in the texture (`mesh::skin_uv`), or nothing.
+    uv: Vec2,
+}
+
+/// Where a model's colours come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Skin {
+    /// One colour per material, given when it is drawn.
+    Materials,
+    Vertices,
+    /// Number in `textures()`.
+    Texture(usize),
 }
 
 pub struct Model {
     pub name: String,
     pub mats: Vec<(String, [u8; 3])>,
     spots: Vec<Spot>,
+    /// Spots with a normal: vertices that differ only in colour or place in the texture
+    /// (its seams) share one, and its light.
+    sides: Vec<(u16, Vec3)>,
     verts: Vec<Vert>,
     idx: Vec<u16>,
     /// Triangles over spots (the outline hull).
     hull_idx: Vec<u16>,
+    skin: Skin,
+}
+
+/// Lists used again for every character drawn.
+#[derive(Default)]
+struct Scratch {
+    bones: Vec<Mat4>,
+    spots: Vec<(Mat4, Vec3)>,
+    /// Place, normal, light on white.
+    sides: Vec<(Vec3, Vec3, [u8; 4])>,
+}
+
+thread_local! {
+    static SCRATCH: std::cell::RefCell<Scratch> = std::cell::RefCell::default();
+}
+
+/// How a character is lit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Light {
+    /// The toon light's three bands.
+    Bands,
+    /// Smooth, with strong contrast.
+    Bold,
+    /// Smooth and gentle, for a character seen up close (the lobby).
+    Soft,
+}
+
+/// How far behind the character its outline is drawn (m), where it is moved at all.
+const OUTLINE_BACK: f32 = 0.2;
+
+/// What the light falls on where a texture has the colour: it brightens by up to 255 / 220,
+/// which `tools/build_character.py` left room for.
+const WHITE: [u8; 3] = [220; 3];
+
+/// How much work goes into drawing a character.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Detail {
+    /// In a crowd, further off.
+    Far,
+    #[default]
+    Near,
+    /// One or two of them up close (the lobby): the best model there is, softly lit.
+    Fine,
 }
 
 impl Model {
@@ -101,6 +169,8 @@ pub struct Rig {
     pub clips: Vec<Clip>,
     pub models: Vec<Model>,
     pub ids: Ids,
+    /// (PNG files)
+    textures: Vec<&'static [u8]>,
 }
 
 struct Reader<'a> {
@@ -108,8 +178,8 @@ struct Reader<'a> {
     at: usize,
 }
 
-impl Reader<'_> {
-    fn bytes(&mut self, n: usize) -> &[u8] {
+impl<'a> Reader<'a> {
+    fn bytes(&mut self, n: usize) -> &'a [u8] {
         let b = &self.d[self.at..self.at + n];
         self.at += n;
         b
@@ -124,6 +194,9 @@ impl Reader<'_> {
         let b = self.bytes(2);
         u16::from_le_bytes([b[0], b[1]])
     }
+    fn i16(&mut self) -> f32 {
+        self.u16() as i16 as f32 / 32767.0
+    }
     fn u32(&mut self) -> u32 {
         let b = self.bytes(4);
         u32::from_le_bytes([b[0], b[1], b[2], b[3]])
@@ -137,37 +210,52 @@ impl Reader<'_> {
     fn quat(&mut self) -> Quat {
         Quat::from_xyzw(self.f32(), self.f32(), self.f32(), self.f32()).normalize()
     }
+    fn mat4(&mut self) -> Mat4 {
+        let mut m = [0.0f32; 16];
+        for v in &mut m {
+            *v = self.f32();
+        }
+        Mat4::from_cols_array(&m)
+    }
+    fn parent(&mut self, i: usize) -> Option<usize> {
+        let p = Some(self.u8() as usize).filter(|p| *p != 255);
+        assert!(
+            p.is_none_or(|p| p < i),
+            "bones must come after their parents"
+        );
+        p
+    }
+    fn weights(&mut self) -> [f32; 4] {
+        std::array::from_fn(|_| self.u8() as f32 / 255.0)
+    }
+    fn joints(&mut self) -> [u8; 4] {
+        std::array::from_fn(|_| self.u8())
+    }
+    fn normal(&mut self) -> Vec3 {
+        vec3(self.i8(), self.i8(), self.i8()).normalize_or_zero()
+    }
     fn str(&mut self) -> String {
         let n = self.u8() as usize;
         String::from_utf8_lossy(self.bytes(n)).into_owned()
     }
 }
 
+/// The soldiers' file (`tools/convert_characters.py`).
 fn parse(d: &[u8]) -> Rig {
     let mut r = Reader { d, at: 0 };
-    assert_eq!(r.bytes(4), b"TWC1", "characters.bin: bad header");
+    assert_eq!(r.bytes(4), b"TWC1", "characters: bad header");
     let nb = r.u8() as usize;
     let mut bones = Vec::with_capacity(nb);
     for i in 0..nb {
         let name = r.str();
-        let parent = match r.u8() {
-            255 => None,
-            p => Some(p as usize),
-        };
-        assert!(
-            parent.is_none_or(|p| p < i),
-            "bones must come after their parents"
-        );
-        let mut m = [0.0f32; 16];
-        for v in &mut m {
-            *v = r.f32();
-        }
+        let parent = r.parent(i);
+        let inv_bind = r.mat4();
         // rest pose (translation, rotation, scale): the clips key every bone
         r.bytes(40);
         bones.push(Bone {
             name,
             parent,
-            inv_bind: Mat4::from_cols_array(&m),
+            inv_bind,
         });
     }
     let nc = r.u8() as usize;
@@ -182,19 +270,19 @@ fn parse(d: &[u8]) -> Rig {
             let q = r.quat();
             keys.push(Xf { t, r: q });
         }
-        assert_eq!(
-            clip::NAMES.get(clips.len()),
-            Some(&name.as_str()),
-            "characters.bin: clips"
-        );
-        clips.push(Clip { dur, frames, keys });
+        clips.push(Clip {
+            name,
+            dur,
+            frames,
+            keys,
+        });
     }
     let nm = r.u8() as usize;
     let mut models = Vec::with_capacity(nm);
     for _ in 0..nm {
         let name = r.str();
         let nmat = r.u8() as usize;
-        let mats = (0..nmat)
+        let mats: Vec<(String, [u8; 3])> = (0..nmat)
             .map(|_| {
                 let n = r.str();
                 let c = r.bytes(3);
@@ -204,75 +292,346 @@ fn parse(d: &[u8]) -> Rig {
         let ns = r.u16() as usize;
         let mut spots = Vec::with_capacity(ns);
         for _ in 0..ns {
-            let p = r.vec3();
-            let on = vec3(r.i8(), r.i8(), r.i8()).normalize_or_zero();
-            let j = r.bytes(4);
-            let joints = [j[0], j[1], j[2], j[3]];
-            let w = r.bytes(4);
-            let weights = [
-                w[0] as f32 / 255.0,
-                w[1] as f32 / 255.0,
-                w[2] as f32 / 255.0,
-                w[3] as f32 / 255.0,
-            ];
             spots.push(Spot {
-                p,
-                on,
-                joints,
-                weights,
+                p: r.vec3(),
+                on: r.normal(),
+                joints: r.joints(),
+                weights: r.weights(),
+                ink: 1.0,
             });
         }
         let nv = r.u16() as usize;
         let mut verts = Vec::with_capacity(nv);
+        let mut sides = Vec::new();
         for _ in 0..nv {
-            let spot = r.u16();
-            let n = vec3(r.i8(), r.i8(), r.i8()).normalize_or_zero();
-            let mat = r.u8();
-            verts.push(Vert { spot, n, mat });
+            verts.push(Vert {
+                side: side(&mut sides, r.u16(), r.normal()),
+                mat: r.u8(),
+                color: [0; 3],
+                uv: Vec2::ZERO,
+            });
         }
         let ni = r.u32() as usize;
         let idx: Vec<u16> = (0..ni).map(|_| r.u16()).collect();
-        let hull_idx = idx.iter().map(|&i| verts[i as usize].spot).collect();
         models.push(Model {
+            skin: Skin::Materials,
+            hull_idx: hull(&spots, &sides, &verts, &idx),
             name,
             mats,
             spots,
+            sides,
             verts,
             idx,
-            hull_idx,
         });
     }
-    let find = |n: &str| {
-        bones
-            .iter()
-            .position(|b| b.name == n)
-            .unwrap_or_else(|| panic!("characters.bin: no bone {n}"))
-    };
-    let pair = |n: &str| [find(&format!("{n}.L")), find(&format!("{n}.R"))];
-    let ids = Ids {
-        body: find("Body"),
-        hips: find("Hips"),
-        abdomen: find("Abdomen"),
-        torso: find("Torso"),
-        neck: find("Neck"),
-        upper_arm: pair("UpperArm"),
-        lower_arm: pair("LowerArm"),
-        fist: pair("Fist"),
-        upper_leg: pair("UpperLeg"),
-        lower_leg: pair("LowerLeg"),
-        foot: pair("Foot"),
-    };
+    let ids = Ids::of(&bones);
     Rig {
         bones,
         clips,
         models,
         ids,
+        textures: Vec::new(),
     }
+}
+
+/// The number of this spot with this normal, new or not.
+fn side(sides: &mut Vec<(u16, Vec3)>, spot: u16, n: Vec3) -> u16 {
+    let at = sides
+        .iter()
+        .position(|s| s.0 == spot && s.1.dot(n) > 0.9995);
+    at.unwrap_or_else(|| {
+        sides.push((spot, n));
+        sides.len() - 1
+    }) as u16
+}
+
+/// The outline's triangles, over spots (but for those with no width anywhere).
+fn hull(spots: &[Spot], sides: &[(u16, Vec3)], verts: &[Vert], idx: &[u16]) -> Vec<u16> {
+    idx.as_chunks::<3>()
+        .0
+        .iter()
+        .map(|t| t.map(|i| sides[verts[i as usize].side as usize].0))
+        .filter(|t| t.iter().any(|&s| spots[s as usize].ink > 0.0))
+        .flatten()
+        .collect()
+}
+
+/// A character with a skeleton and clips of its own (`tools/build_character.py`); its
+/// first texture is number `first` in `textures()`.
+fn parse_own(d: &'static [u8], first: usize) -> Rig {
+    let mut r = Reader { d, at: 0 };
+    assert_eq!(r.bytes(4), b"TWC3", "character: bad header");
+    let bones: Vec<Bone> = (0..r.u8() as usize)
+        .map(|i| Bone {
+            name: r.str(),
+            parent: r.parent(i),
+            inv_bind: r.mat4(),
+        })
+        .collect();
+    let nb = bones.len();
+    let mut clips = Vec::new();
+    for _ in 0..r.u8() {
+        let name = r.str();
+        let dur = r.f32();
+        let frames = r.u16() as usize;
+        let mut keys = vec![Xf::IDENTITY; frames * nb];
+        for b in 0..nb {
+            let moves = r.u8() != 0;
+            let mut t = Vec3::ZERO;
+            for f in 0..frames {
+                if moves || f == 0 {
+                    t = r.vec3();
+                }
+                keys[f * nb + b].t = t;
+            }
+            for f in 0..frames {
+                let q = Quat::from_xyzw(r.i16(), r.i16(), r.i16(), r.i16());
+                keys[f * nb + b].r = q.normalize();
+            }
+        }
+        clips.push(Clip {
+            name,
+            dur,
+            frames,
+            keys,
+        });
+    }
+    let textures: Vec<&'static [u8]> = (0..r.u8())
+        .map(|_| {
+            r.str();
+            let n = r.u32() as usize;
+            r.bytes(n)
+        })
+        .collect();
+    let mut models = Vec::new();
+    for _ in 0..r.u8() {
+        let name = r.str();
+        let skin = match r.u8() {
+            255 => Skin::Vertices,
+            t => Skin::Texture(first + t as usize),
+        };
+        let spots: Vec<Spot> = (0..r.u16())
+            .map(|_| Spot {
+                p: r.vec3(),
+                on: r.normal(),
+                joints: r.joints(),
+                weights: r.weights(),
+                ink: r.u8() as f32 / 255.0,
+            })
+            .collect();
+        let mut sides = Vec::new();
+        let verts: Vec<Vert> = (0..r.u16())
+            .map(|_| {
+                let side = side(&mut sides, r.u16(), r.normal());
+                let (mut color, mut uv) = ([0; 3], Vec2::ZERO);
+                if skin == Skin::Vertices {
+                    color = std::array::from_fn(|_| r.u8());
+                } else {
+                    uv = crate::mesh::skin_uv(vec2(r.u16() as f32, r.u16() as f32) / 65535.0);
+                }
+                Vert {
+                    side,
+                    mat: 0,
+                    color,
+                    uv,
+                }
+            })
+            .collect();
+        let idx: Vec<u16> = (0..r.u32()).map(|_| r.u16()).collect();
+        models.push(Model {
+            hull_idx: hull(&spots, &sides, &verts, &idx),
+            name,
+            mats: Vec::new(),
+            spots,
+            sides,
+            verts,
+            idx,
+            skin,
+        });
+    }
+    let ids = Ids::of(&bones);
+    Rig {
+        bones,
+        clips,
+        models,
+        ids,
+        textures,
+    }
+}
+
+impl Ids {
+    /// Whichever order the bones are in and whatever others there are.
+    fn of(bones: &[Bone]) -> Ids {
+        let find = |n: &str| {
+            bones
+                .iter()
+                .position(|b| b.name == n)
+                .unwrap_or_else(|| panic!("character: no bone {n}"))
+        };
+        let pair = |n: &str| [find(&format!("{n}.L")), find(&format!("{n}.R"))];
+        Ids {
+            body: find("Body"),
+            hips: find("Hips"),
+            abdomen: find("Abdomen"),
+            torso: find("Torso"),
+            neck: find("Neck"),
+            upper_arm: pair("UpperArm"),
+            lower_arm: pair("LowerArm"),
+            fist: pair("Fist"),
+            upper_leg: pair("UpperLeg"),
+            lower_leg: pair("LowerLeg"),
+            foot: pair("Foot"),
+        }
+    }
+}
+
+/// Every character's texture (PNG files), loaded once with the materials.
+pub fn textures() -> &'static [&'static [u8]] {
+    &zombie().rig.textures
 }
 
 pub fn rig() -> &'static Rig {
     static RIG: OnceLock<Rig> = OnceLock::new();
-    RIG.get_or_init(|| parse(DATA))
+    RIG.get_or_init(|| {
+        let r = parse(DATA);
+        assert!(
+            r.clips.iter().map(|c| c.name.as_str()).eq(clip::NAMES),
+            "characters.bin: clips"
+        );
+        r
+    })
+}
+
+/// How much further than its clips a running zombie's legs swing: they are made for a
+/// shuffle of about 1 m/s.
+const LONG_STEPS: f32 = 2.2;
+
+/// The siege's zombie: a skeleton and clips of its own.
+pub struct Zombie {
+    pub rig: Rig,
+    pub idle: usize,
+    pub walk: usize,
+    pub run: usize,
+    pub attack: usize,
+    pub hit: usize,
+    pub death: usize,
+    pub special: usize,
+    pub emote: usize,
+    pub victory: usize,
+    /// Metres that one round of `[walk, run]` covers with its feet not sliding, at `[no,
+    /// all]` of `LONG_STEPS`.
+    strides: [[f32; 2]; 2],
+    pub near: usize,
+    far: usize,
+    fine: usize,
+}
+
+impl Zombie {
+    pub fn model(&self, d: Detail) -> usize {
+        match d {
+            Detail::Far => self.far,
+            Detail::Near => self.near,
+            Detail::Fine => self.fine,
+        }
+    }
+
+    /// How far walking has turned into running, and how far the legs swing, at `walk` (a
+    /// soldier's walking speed is 1).
+    fn gait(walk: f32) -> (f32, f32) {
+        let ease = |k: f32| {
+            let k = k.clamp(0.0, 1.0);
+            k * k * (3.0 - 2.0 * k)
+        };
+        (ease((walk - 0.15) / 0.4), ease((walk - 0.1) / 0.6))
+    }
+
+    /// Metres that a round of its legs covers at `walk`.
+    pub fn stride(&self, walk: f32) -> f32 {
+        let (run, long) = Self::gait(walk);
+        let s = |c: [f32; 2]| c[0] + (c[1] - c[0]) * long;
+        s(self.strides[0]) * (1.0 - run) + s(self.strides[1]) * run
+    }
+
+    /// The pose at `walk`, `round` (0..1) through a round of its legs.
+    pub fn stepping(&self, walk: f32, round: f32) -> Vec<Xf> {
+        let r = &self.rig;
+        let (run, long) = Self::gait(walk);
+        let mut local = r.sample(self.walk, round * r.clips[self.walk].dur, true);
+        let q = r.sample(self.run, round * r.clips[self.run].dur, true);
+        for (a, q) in local.iter_mut().zip(&q) {
+            *a = Xf {
+                t: a.t.lerp(q.t, run),
+                r: a.r.slerp(q.r, run),
+            };
+        }
+        self.swing(&mut local, long);
+        local
+    }
+
+    /// Swings the legs further out of their place at rest.
+    fn swing(&self, local: &mut [Xf], long: f32) {
+        let rest = &self.rig.clips[self.idle].keys;
+        for b in self.rig.ids.upper_leg {
+            let (axis, angle) = (rest[b].r.inverse() * local[b].r).to_axis_angle();
+            let angle = if angle > PI { angle - TAU } else { angle };
+            let k = 1.0 + (LONG_STEPS - 1.0) * long;
+            local[b].r = rest[b].r * Quat::from_axis_angle(axis, angle * k);
+        }
+    }
+
+    /// Metres a round of clip `c` covers: how fast its foot goes back while it is lowest,
+    /// which is when it stands on the ground.
+    fn measure(&self, c: usize, long: f32) -> f32 {
+        let r = &self.rig;
+        const N: usize = 60;
+        let feet: Vec<Vec3> = (0..=N)
+            .map(|k| {
+                let mut l = r.sample(c, k as f32 / N as f32 * r.clips[c].dur, true);
+                self.swing(&mut l, long);
+                r.globals(&l)[r.ids.foot[0]].t * SCALE
+            })
+            .collect();
+        let ground = feet.iter().map(|f| f.y).fold(f32::MAX, f32::min);
+        // (the foot goes back under a body that stands still)
+        let (mut sum, mut n) = (0.0, 0.0f32);
+        for k in 0..N {
+            let back = feet[k].z - feet[k + 1].z;
+            if back > 0.0 && feet[k].y < ground + 0.012 {
+                (sum, n) = (sum + back, n + 1.0);
+            }
+        }
+        (sum / n.max(1.0) * N as f32).max(0.2)
+    }
+}
+
+pub fn zombie() -> &'static Zombie {
+    static RIG: OnceLock<Zombie> = OnceLock::new();
+    RIG.get_or_init(|| {
+        let rig = parse_own(include_bytes!("../../../assets/characters/zombie.twc"), 0);
+        let clip = |n: &str| {
+            let at = rig.clips.iter().position(|c| c.name == n);
+            at.unwrap_or_else(|| panic!("zombie: no clip {n}"))
+        };
+        let model = |n: &str| rig.models.iter().position(|m| m.name == n);
+        let mut z = Zombie {
+            idle: clip("Idle"),
+            walk: clip("Walk"),
+            run: clip("Run"),
+            attack: clip("Attack"),
+            hit: clip("Hit"),
+            death: clip("Death"),
+            special: clip("IdleSpecial"),
+            emote: clip("Emote"),
+            victory: clip("Victory"),
+            strides: [[1.0; 2]; 2],
+            near: model("Near").expect("zombie: no model"),
+            far: model("Far").unwrap_or(0),
+            fine: model("Fine").unwrap_or(0),
+            rig,
+        };
+        z.strides = [z.walk, z.run].map(|c| [0.0, 1.0].map(|long| z.measure(c, long)));
+        z
+    })
 }
 
 /// Clip numbers (same order as `CLIPS` in the converter).
@@ -320,6 +679,21 @@ impl Rig {
             g.push(x);
         }
         g
+    }
+
+    /// For every vertex of a model: does it hang mostly on one of these bones?
+    #[cfg(test)]
+    pub fn on_bones(&self, model: usize, names: &[&str]) -> Vec<bool> {
+        let md = &self.models[model];
+        let on = |v: &Vert| {
+            let s = &md.spots[md.sides[v.side as usize].0 as usize];
+            let part = |k: usize| {
+                let named = names.contains(&self.bones[s.joints[k] as usize].name.as_str());
+                f32::from(named) * s.weights[k]
+            };
+            (0..4).map(part).sum::<f32>() > 0.5
+        };
+        md.verts.iter().map(on).collect()
     }
 
     fn parent_rot(&self, g: &[Xf], bone: usize) -> Quat {
@@ -388,7 +762,9 @@ impl Rig {
 
     /// Adds a skinned model to `m`. `world` maps model space to the world (scale
     /// included); `colors` gives one colour per material; `outline` is the silhouette
-    /// width in metres (0 = none), drawn in `m.ink` or black.
+    /// width in metres (0 = none), drawn in `m.ink` or black. `tidy`: only the
+    /// character's edge is outlined, not every fold inside it.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &self,
         m: &mut ToonMesh,
@@ -397,60 +773,101 @@ impl Rig {
         world: Mat4,
         colors: &[[u8; 3]],
         outline: f32,
+        light: Light,
+        tidy: bool,
     ) {
+        // (a match for every vertex, not a function pointer: that is not inlined, and made
+        // a zombie half as dear again)
+        let lit = |c, n| match light {
+            Light::Bands => shade(c, n),
+            Light::Bold => shade_bold(c, n),
+            Light::Soft => shade_soft(c, n),
+        };
         let md = &self.models[model];
-        let skin: Vec<Mat4> = g
-            .iter()
-            .zip(&self.bones)
-            .map(|(x, b)| world * x.mat() * b.inv_bind)
-            .collect();
-        // every spot is skinned once; its blended matrix also turns the normals there
-        let spots: Vec<(Mat4, Vec3)> = md
-            .spots
-            .iter()
-            .map(|v| {
-                let mut mm = skin[v.joints[0] as usize] * v.weights[0];
-                for k in 1..4 {
-                    if v.weights[k] > 0.0 {
-                        mm += skin[v.joints[k] as usize] * v.weights[k];
-                    }
+        SCRATCH.with_borrow_mut(
+            |Scratch {
+                 bones,
+                 spots,
+                 sides,
+             }| {
+                bones.clear();
+                bones.extend(
+                    g.iter()
+                        .zip(&self.bones)
+                        .map(|(x, b)| world * x.mat() * b.inv_bind),
+                );
+                // every spot is skinned once; its blended matrix also turns the normals there
+                spots.clear();
+                spots.extend(md.spots.iter().map(|v| {
+                    let first = bones[v.joints[0] as usize];
+                    // (most spots hang on one bone alone)
+                    let mm = if v.weights[0] == 1.0 {
+                        first
+                    } else {
+                        let mut mm = first * v.weights[0];
+                        for k in 1..4 {
+                            if v.weights[k] > 0.0 {
+                                mm += bones[v.joints[k] as usize] * v.weights[k];
+                            }
+                        }
+                        mm
+                    };
+                    (mm, mm.transform_point3(v.p))
+                }));
+                sides.clear();
+                sides.extend(md.sides.iter().map(|&(spot, n)| {
+                    let (mm, p) = &spots[spot as usize];
+                    let n = mm.transform_vector3(n).normalize_or_zero();
+                    (*p, n, lit(WHITE, n))
+                }));
+                let fill = match md.skin {
+                    Skin::Texture(t) => m.skin(t),
+                    _ => &mut m.fill,
+                };
+                fill.add_vertices(
+                    &md.idx,
+                    md.verts.iter().map(|v| {
+                        let (p, n, white) = sides[v.side as usize];
+                        let color = match md.skin {
+                            Skin::Materials => {
+                                let c = colors.get(v.mat as usize).copied();
+                                lit(c.unwrap_or([255, 0, 255]), n)
+                            }
+                            Skin::Vertices => lit(v.color, n),
+                            Skin::Texture(_) => white,
+                        };
+                        Vertex {
+                            position: p,
+                            uv: v.uv,
+                            color,
+                            normal: n.extend(0.0),
+                        }
+                    }),
+                );
+                if outline > 0.0 {
+                    let ink = m.ink.unwrap_or(crate::mesh::OUTLINE);
+                    let ink = [ink[0], ink[1], ink[2], 255];
+                    // (told to the shader by a texture place nothing else has)
+                    let back = if tidy {
+                        vec2(-1.0, OUTLINE_BACK)
+                    } else {
+                        Vec2::ZERO
+                    };
+                    m.outline.add_vertices(
+                        &md.hull_idx,
+                        md.spots.iter().zip(spots.iter()).map(|(v, (mm, p))| {
+                            let out = mm.transform_vector3(v.on).normalize_or_zero();
+                            Vertex {
+                                position: *p + out * (outline * v.ink),
+                                uv: back,
+                                color: ink,
+                                normal: Vec4::ZERO,
+                            }
+                        }),
+                    );
                 }
-                let p = mm.transform_point3(v.p);
-                (mm, p)
-            })
-            .collect();
-        let fill: Vec<Vertex> = md
-            .verts
-            .iter()
-            .map(|v| {
-                let (mm, p) = &spots[v.spot as usize];
-                let n = mm.transform_vector3(v.n).normalize_or_zero();
-                let c = colors.get(v.mat as usize).copied().unwrap_or([255, 0, 255]);
-                Vertex {
-                    position: *p,
-                    uv: Vec2::ZERO,
-                    color: shade(c, n),
-                    normal: n.extend(0.0),
-                }
-            })
-            .collect();
-        m.fill.add_indexed(&fill, &md.idx);
-        if outline > 0.0 {
-            let ink = m.ink.unwrap_or(crate::mesh::OUTLINE);
-            let ink = [ink[0], ink[1], ink[2], 255];
-            let hull: Vec<Vertex> = md
-                .spots
-                .iter()
-                .zip(&spots)
-                .map(|(v, (mm, p))| Vertex {
-                    position: *p + mm.transform_vector3(v.on).normalize_or_zero() * outline,
-                    uv: Vec2::ZERO,
-                    color: ink,
-                    normal: Vec4::ZERO,
-                })
-                .collect();
-            m.outline.add_indexed(&hull, &md.hull_idx);
-        }
+            },
+        );
     }
 }
 
@@ -487,8 +904,121 @@ mod tests {
         }
         for md in &r.models {
             assert!(md.idx.iter().all(|i| (*i as usize) < md.verts.len()));
-            assert!(md.verts.iter().all(|v| (v.spot as usize) < md.spots.len()));
+            assert!(md.sides.iter().all(|s| (s.0 as usize) < md.spots.len()));
             assert!(md.mat("Skin").is_some());
+        }
+    }
+
+    #[test]
+    fn the_zombie_loads() {
+        let z = zombie();
+        let tris = |d| z.rig.models[z.model(d)].idx.len() / 3;
+        assert!(tris(Detail::Far) <= 1100, "{}", tris(Detail::Far));
+        assert!(tris(Detail::Near) <= 4000, "{}", tris(Detail::Near));
+        assert!(tris(Detail::Fine) > 2 * tris(Detail::Near));
+        assert_eq!(textures().len(), 2);
+        for md in &z.rig.models {
+            assert!(md.idx.iter().all(|i| (*i as usize) < md.verts.len()));
+            assert!(md.sides.iter().all(|s| (s.0 as usize) < md.spots.len()));
+            assert!(md
+                .spots
+                .iter()
+                .all(|s| s.joints.iter().all(|j| (*j as usize) < z.rig.bones.len())));
+            // all three are the same zombie: as tall, feet on the ground
+            let y = |f: fn(f32, f32) -> f32, a| md.spots.iter().map(|s| s.p.y).fold(a, f);
+            assert!(y(f32::min, 9.0).abs() < 0.05, "{}", md.name);
+            assert!((y(f32::max, 0.0) - 3.46).abs() < 0.1, "{}", md.name);
+        }
+        // eyes, teeth and nose have no outline, the rest has
+        for d in [Detail::Far, Detail::Near, Detail::Fine] {
+            let s = &z.rig.models[z.model(d)].spots;
+            let bare = s.iter().filter(|s| s.ink == 0.0).count();
+            assert!(bare > 0 && bare < s.len() / 8, "{d:?}: {bare}");
+        }
+    }
+
+    /// A character may have bones that others have not (a backpack, goggles): they load,
+    /// move with their parents and change nothing else.
+    #[test]
+    fn bones_of_its_own() {
+        const FILE: &[u8] = include_bytes!("../../../assets/characters/zombie.twc");
+        let mut r = Reader { d: FILE, at: 4 };
+        let nb = r.u8();
+        let mut names = Vec::new();
+        for i in 0..nb as usize {
+            names.push(r.str());
+            r.parent(i);
+            r.mat4();
+        }
+        let mut more = FILE[..r.at].to_vec();
+        more[4] += 2;
+        for (name, on) in [("Backpack", "Torso"), ("Goggles", "Head")] {
+            more.push(name.len() as u8);
+            more.extend(name.bytes());
+            more.push(names.iter().position(|n| n == on).unwrap() as u8);
+            for v in Mat4::IDENTITY.to_cols_array() {
+                more.extend(v.to_le_bytes());
+            }
+        }
+        let nc = r.u8();
+        more.push(nc);
+        for _ in 0..nc {
+            let from = r.at;
+            r.str();
+            r.f32();
+            let frames = r.u16() as usize;
+            for _ in 0..nb {
+                let places = if r.u8() != 0 { frames } else { 1 };
+                r.bytes(places * 12 + frames * 8);
+            }
+            more.extend(&FILE[from..r.at]);
+            for _ in 0..2 {
+                more.push(0);
+                more.extend([0; 12]);
+                for _ in 0..frames {
+                    more.extend([0, 0, 0, 0, 0, 0, 0xff, 0x7f]);
+                }
+            }
+        }
+        more.extend(&FILE[r.at..]);
+        let own = parse_own(more.leak(), 0);
+        let was = &zombie().rig;
+        assert_eq!(own.bones.len(), was.bones.len() + 2);
+        let c = zombie().attack;
+        let (a, b) = (own.sample(c, 0.3, false), was.sample(c, 0.3, false));
+        let (a, b) = (own.globals(&a), was.globals(&b));
+        assert_eq!(a[own.ids.fist[1]].t, b[was.ids.fist[1]].t);
+        assert_eq!(a[nb as usize].t, a[own.ids.torso].t);
+        assert!(own.bones.iter().any(|b| b.name == "Jaw"));
+    }
+
+    /// A zombie's feet stay where they are put down, and its legs do not blur.
+    #[test]
+    fn a_zombies_feet_do_not_slide() {
+        let z = zombie();
+        // (walking speed is 5.2 m/s; an ordinary zombie goes at 0.86 of it)
+        for walk in [0.2, 0.5, 0.86, 1.2] {
+            let speed = walk * 5.2;
+            let rate = speed / z.stride(walk);
+            const N: usize = 240;
+            let foot = |k: usize| {
+                let l = z.stepping(walk, k as f32 / N as f32);
+                z.rig.globals(&l)[z.rig.ids.foot[0]].t * SCALE
+            };
+            let feet: Vec<Vec3> = (0..=N).map(foot).collect();
+            let low = feet.iter().map(|f| f.y).fold(f32::MAX, f32::min);
+            // how fast a foot near the ground goes over it
+            let slips: Vec<f32> = (0..N)
+                .filter(|&k| feet[k].y < low + 0.012 && feet[k].z > feet[k + 1].z)
+                .map(|k| speed - (feet[k].z - feet[k + 1].z) * N as f32 * rate)
+                .collect();
+            let slip = slips.iter().map(|s| s.abs()).sum::<f32>() / slips.len() as f32;
+            println!("walk {walk}: {rate:.2} rounds/s, slides at {slip:.2} of {speed:.2} m/s");
+            // (the shuffle's own foot speeds up and slows down as it stands, so only starting
+            // and stopping zombies slide a little)
+            let most = if walk < 0.4 { 0.45 } else { 0.1 };
+            assert!(slip < most * speed, "walk {walk}: slides at {slip} m/s");
+            assert!(rate < 4.0, "walk {walk}: {rate} rounds a second");
         }
     }
 

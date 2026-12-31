@@ -194,6 +194,14 @@ pub struct Player {
 }
 
 impl Player {
+    /// Which hitboxes they have.
+    pub fn build(&self) -> toon_shared::ray::Build {
+        match self.arcade.foe {
+            Some(toon_shared::arcade::Foe::Zombie) => toon_shared::ray::Build::Zombie,
+            _ => toon_shared::ray::Build::Soldier,
+        }
+    }
+
     /// How many rounds the gun in hand holds (an extended magazine holds more).
     pub fn mag_cap(&self, base: u16) -> u16 {
         toon_shared::inventory::mag_size(

@@ -6,8 +6,11 @@
 //! Only so many attackers are on the field at once (`SiegeConfig::foes`): a big wave takes
 //! longer, not more of the computer.
 
-use crate::game::{Game, Player, WState};
-use toon_shared::arcade::{count, max_health, wave_size, Card, Foe, SiegeInfo, Twist};
+use crate::game::{Dest, Game, Player, WState};
+use toon_shared::arcade::{
+    count, max_health, wave_size, Card, Foe, SiegeInfo, Twist, CLAW_DAMAGE, CLAW_EVERY, CLAW_REACH,
+    CLAW_STRIKE,
+};
 use toon_shared::lang::t;
 use toon_shared::protocol::S2C;
 use toon_shared::rng::Rng;
@@ -21,6 +24,8 @@ const FIRST_BREAK: f64 = 15.0;
 /// Once everybody has picked, the next wave comes in this many seconds at most.
 const PICKED_BREAK: f64 = 6.0;
 /// Seconds between attackers coming in.
+/// The most attackers at once an admin may ask for (`set siegefoes`).
+pub const FOES_TRIED: usize = 30;
 const SPAWN_EVERY: f64 = 0.35;
 /// With this many left, the squad sees where they are.
 const LAST_ONES: usize = 3;
@@ -46,6 +51,8 @@ pub struct Siege {
     next_spawn: f64,
     /// (Admin) the wave the next siege begins from, asked for before it began (0: the first).
     pub from: u16,
+    /// (Admin) the next wave is to be all zombies.
+    pub horde: bool,
     /// Blasts of cards and bombers waiting to go off: when, where, whose, how strong
     /// (they hurt, but break nothing: every one of them would cost each client a rebuild).
     pub bursts: Vec<(f64, Vec3, u8, f32)>,
@@ -60,12 +67,14 @@ pub fn compose(wave: u16, people: usize, twist: Twist, rng: &mut Rng) -> Vec<Foe
         Twist::Swarm => (n * 3 / 2).min(60),
         Twist::Iron => (n / 3).max(3),
         Twist::Boss => n * 2 / 3,
+        Twist::Zombies => (n * 5 / 4).min(60),
         _ => n,
     };
     let mut out: Vec<Foe> = (0..n)
         .map(|_| match twist {
             Twist::Rush => Foe::Runner,
             Twist::Iron => Foe::Heavy,
+            Twist::Zombies => Foe::Zombie,
             Twist::Fireworks if rng.chance(0.7) => Foe::Bomber,
             Twist::Snipers if rng.chance(0.4) => Foe::Sniper,
             _ => {
@@ -75,6 +84,7 @@ pub fn compose(wave: u16, people: usize, twist: Twist, rng: &mut Rng) -> Vec<Foe
                     15..=24 if wave >= 3 => Foe::Bomber,
                     25..=31 if wave >= 4 => Foe::Sniper,
                     32..=39 if wave >= 6 => Foe::Heavy,
+                    40..=54 if wave >= 2 => Foe::Zombie,
                     _ => Foe::Grunt,
                 }
             }
@@ -105,6 +115,7 @@ pub fn twist_of(wave: u16, rng: &mut Rng) -> Twist {
         Twist::Fireworks,
         Twist::Swarm,
         Twist::Golden,
+        Twist::Zombies,
         Twist::Iron,
     ];
     // (no knights before the squad has cards to face them with)
@@ -150,6 +161,8 @@ fn guns(foe: Foe, wave: u16, rng: &mut Rng) -> Loadout {
         Foe::Sniper => pick(&[W::Svd, W::Mk14], rng),
         Foe::Bomber => pick(&[W::Ksg, W::Bizon], rng),
         Foe::Boss => W::Negev,
+        // (never in its hands: `Player::holstered`)
+        Foe::Zombie => W::Bizon,
     };
     Loadout {
         primary,
@@ -170,10 +183,18 @@ impl Player {
 }
 
 impl Game {
+    /// The most attackers there may be on the field at once.
+    fn siege_most(&self) -> usize {
+        self.siege_foes
+            .unwrap_or_else(|| (self.cfg.siege.foes + 2 * self.people().saturating_sub(1)).min(20))
+    }
+
     /// Attackers on the field at once: fewer in the first waves.
     pub(crate) fn siege_cap(&self) -> usize {
-        let most = self.cfg.siege.foes + 2 * self.people().saturating_sub(1);
-        let most = most.min(20);
+        if let Some(n) = self.siege_foes {
+            return n;
+        }
+        let most = self.siege_most();
         if self.siege.wave == 0 {
             return most.min(4);
         }
@@ -214,7 +235,9 @@ impl Game {
         let (team, bot, back) = (p.team, p.is_bot(), p.arcade.wave == wave);
         if team == Team::Axis {
             let foe = if fighting {
-                self.siege.next_spawn = self.time + SPAWN_EVERY;
+                // (all there before the client's 5 s of warming up are over)
+                let every = if self.bots_parade { 0.1 } else { SPAWN_EVERY };
+                self.siege.next_spawn = self.time + every;
                 self.siege.queue.pop()
             } else {
                 None
@@ -224,6 +247,8 @@ impl Game {
             let w = wave as f32;
             let Some(p) = self.pm(id) else { return };
             p.arcade.foe = foe;
+            p.arcade.claw = None;
+            p.holstered = foe == Some(Foe::Zombie);
             if let Some(foe) = foe {
                 p.next_loadout = Some(l);
                 let mut hp = foe.health() * (0.6 + 0.05 * w).min(2.5);
@@ -265,6 +290,7 @@ impl Game {
         let from = self.siege.from;
         self.siege = Siege {
             wave: from.max(1),
+            horde: self.siege.horde,
             lives: (self.cfg.siege.lives + people.saturating_sub(1)).min(MAX_LIVES),
             ..Default::default()
         };
@@ -355,6 +381,7 @@ impl Game {
 
     pub(crate) fn update_siege(&mut self) {
         self.siege_bursts();
+        self.siege_claws();
         if !self.siege.fighting {
             let picked = self
                 .players
@@ -399,9 +426,18 @@ impl Game {
             }
         }
         let wave = self.siege.wave;
-        let twist = twist_of(wave, &mut self.rng);
+        let twist = if std::mem::take(&mut self.siege.horde) {
+            Twist::Zombies
+        } else {
+            twist_of(wave, &mut self.rng)
+        };
         let people = self.people().max(1);
-        self.siege.queue = compose(wave, people, twist, &mut self.rng);
+        let mut queue = compose(wave, people, twist, &mut self.rng);
+        if let (Some(n), Some(&foe)) = (self.siege_foes, queue.first()) {
+            // (enough of them to keep that many on the field for a while)
+            queue.resize(queue.len().max(n * 3), foe);
+        }
+        self.siege.queue = queue;
         self.siege.twist = twist;
         self.siege.fighting = true;
         self.siege.next_spawn = self.time;
@@ -566,6 +602,36 @@ impl Game {
         }
     }
 
+    /// A zombie next to somebody it sees: the swing begins, and the blow follows it, so
+    /// there is time to step back.
+    pub(crate) fn zombie_swing(&mut self, id: u8) {
+        let time = self.time;
+        let Some(p) = self.pm(id).filter(|p| time >= p.melee_ready) else {
+            return;
+        };
+        p.melee_ready = time + CLAW_EVERY as f64;
+        p.arcade.claw = Some(time + CLAW_STRIKE as f64);
+        self.outbox.push((Dest::All, S2C::Melee { id }, false));
+    }
+
+    fn siege_claws(&mut self) {
+        let time = self.time;
+        for id in 0..self.players.len() as u8 {
+            let Some(p) = self.pm(id) else { continue };
+            if p.arcade.claw.is_none_or(|at| time < at) {
+                continue;
+            }
+            p.arcade.claw = None;
+            if !p.alive {
+                continue;
+            }
+            let eye = p.eye();
+            if let Some(v) = self.melee_target(id, time, CLAW_REACH) {
+                self.damage(v, Some(id), CLAW_DAMAGE, Cause::Knife, false, eye);
+            }
+        }
+    }
+
     fn siege_over(&mut self) {
         let (wave, killed, score) = (self.siege.wave, self.siege.killed, self.siege.score);
         self.siege.fighting = false;
@@ -641,7 +707,7 @@ impl Game {
                 .collect()
         };
         let people = self.people();
-        let most = (self.cfg.siege.foes + 2 * people.saturating_sub(1)).min(20);
+        let most = self.siege_most();
         let want = [self.cfg.siege.squad.saturating_sub(people), most];
         for (t, want) in [Team::Allies, Team::Axis].into_iter().zip(want) {
             let have = of(self, t);

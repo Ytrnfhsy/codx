@@ -1,7 +1,7 @@
 //! Third-person soldiers: an animated character (see `character.rs`) with the aim, the
 //! stance and a gun held in both hands on top of the walk/run cycle.
 
-use crate::character::{clip, rig, Rig, Xf, SCALE};
+use crate::character::{clip, rig, zombie, Detail, Light, Rig, Xf, SCALE};
 use crate::mesh::{trs, ToonMesh};
 use crate::models::{add_gun_ex, fore_grip, gun_mag, muzzle, team_ink};
 use macroquad::prelude::*;
@@ -66,6 +66,9 @@ pub struct SoldierPose {
     pub tilt: Quat,
     /// The weapon put away: no gun, the arms hang and swing with the walk.
     pub bare: bool,
+    pub detail: Detail,
+    /// Just hit: how far through the flinch, 0..1 (0: not).
+    pub flinch: f32,
 }
 
 thread_local! {
@@ -80,6 +83,15 @@ pub fn set_skin(id: u8, skin: u8) {
 
 pub fn skin_of(id: u8) -> u8 {
     SKIN_OF.with(|s| s.borrow()[id as usize])
+}
+
+pub fn is_zombie(id: u8) -> bool {
+    skin_of(id) == toon_shared::skins::ZOMBIE
+}
+
+/// Which hitboxes player `id` has.
+pub fn build_of(id: u8) -> toon_shared::ray::Build {
+    toon_shared::ray::Build::of(skin_of(id))
 }
 
 /// Model index of a skin's character (None for the uniform or if the pack lacks it).
@@ -132,6 +144,9 @@ pub fn colors(model: usize, look: u8) -> Vec<[u8; 3]> {
 
 /// Sleeve and hand colours of a soldier (first-person arms).
 pub fn arm_colors(team: Team, look: u8) -> ([u8; 3], [u8; 3]) {
+    if is_zombie(look) {
+        return ([92, 101, 104], [152, 170, 126]);
+    }
     let model = model_for(team, look);
     let md = &rig().models[model];
     let c = colors(model, look);
@@ -162,8 +177,197 @@ fn bind_dist(r: &Rig, a: usize, b: usize) -> f32 {
     p(a).distance(p(b))
 }
 
+/// How long a blow shows (s): a zombie's is its whole `Attack` clip.
+pub fn melee_time(id: u8) -> f64 {
+    if is_zombie(id) {
+        // (as fast as makes its arms come down when the server's blow lands)
+        let z = zombie();
+        (z.rig.clips[z.attack].dur * toon_shared::arcade::CLAW_STRIKE / ARMS_DOWN) as f64
+    } else {
+        0.4
+    }
+}
+
+/// A flinch lasts this long (s).
+pub const FLINCH: f64 = 0.3;
+
+/// When a zombie's arms have come down in its clip `Attack` (s).
+const ARMS_DOWN: f32 = 0.48;
+
+/// A swinging zombie leans back, and then forward, only this much of its clip `Attack`: its
+/// head has to stay in its hitbox, which does not lean.
+const LEAN: f32 = 0.3;
+const SPINE: [&str; 4] = ["Abdomen", "Torso", "Neck", "Head"];
+
+/// How far a player's legs turn with every metre (radians of `SoldierPose::phase`), at
+/// `walk` of walking speed. A zombie's feet stay where they are put down.
+pub fn phase_per_metre(id: u8, walk: f32) -> f32 {
+    if is_zombie(id) {
+        TAU / zombie().stride(walk)
+    } else {
+        2.2
+    }
+}
+
+/// What a zombie does with nobody to claw at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Act {
+    /// Looks about, scratches itself.
+    Special,
+    Emote,
+    /// The siege is theirs.
+    Victory,
+}
+
+impl Act {
+    fn clip(self) -> usize {
+        let z = zombie();
+        match self {
+            Act::Special => z.special,
+            Act::Emote => z.emote,
+            Act::Victory => z.victory,
+        }
+    }
+    /// How long it takes (s).
+    pub fn time(self) -> f32 {
+        zombie().rig.clips[self.clip()].dur
+    }
+}
+
+/// A zombie: its own skeleton and clips, no gun. `act`: what it does, and for how long
+/// already (over and over). Returns where its hands are.
+pub fn add_zombie(m: &mut ToonMesh, p: &SoldierPose, act: Option<(Act, f32)>) -> Vec3 {
+    let z = zombie();
+    let r = &z.rig;
+    let ids = &r.ids;
+    let mut local = r.sample(z.idle, p.time + p.look as f32 * 0.37, true);
+    let mix = |local: &mut [Xf], to: &[Xf], k: f32| {
+        for (a, b) in local.iter_mut().zip(to) {
+            a.t = a.t.lerp(b.t, k);
+            a.r = a.r.slerp(b.r, k);
+        }
+    };
+    let walk = p.walk.clamp(0.0, 1.4);
+    if walk > 0.01 {
+        let round = (p.phase / TAU + p.look as f32 * 0.31).fract();
+        mix(&mut local, &z.stepping(walk, round), (walk * 8.0).min(1.0));
+    }
+    if let Some((a, t)) = act {
+        let (c, dur) = (a.clip(), a.time());
+        let t = t.max(0.0) % dur;
+        let k = (t.min(dur - t) / 0.25).min(1.0);
+        mix(&mut local, &r.sample(c, t, false), k);
+    }
+    if p.melee > 0.0 {
+        // (the legs walk on)
+        let hit = r.sample(z.attack, p.melee * r.clips[z.attack].dur, false);
+        let k = (p.melee * 8.0).min((1.0 - p.melee) * 5.0).clamp(0.0, 1.0);
+        for (b, bone) in r.bones.iter().enumerate() {
+            let below = ["Bone", "Body", "Hips"].contains(&bone.name.as_str());
+            if !(below || bone.name.contains("Leg") || bone.name.contains("Foot")) {
+                let k = if SPINE.contains(&bone.name.as_str()) {
+                    k * LEAN
+                } else {
+                    k
+                };
+                local[b].r = local[b].r.slerp(hit[b].r, k);
+            }
+        }
+    }
+    if p.flinch > 0.0 {
+        // on top of whatever it is doing
+        let from = r.sample(z.hit, 0.0, false);
+        let to = r.sample(z.hit, p.flinch * r.clips[z.hit].dur, false);
+        for b in 0..local.len() {
+            local[b].r = (local[b].r * from[b].r.inverse() * to[b].r).normalize();
+        }
+    }
+    let mut g = r.globals(&local);
+    bend(r, &mut local, &mut g, ids.neck, -p.pitch * 0.4);
+    let world = zombie_place(p.pos, p.tilt, p.yaw);
+    draw_zombie(m, &g, world, p.outline, p.detail);
+    world.transform_point3((g[ids.fist[0]].t + g[ids.fist[1]].t) * 0.5)
+}
+
+fn zombie_place(pos: Vec3, tilt: Quat, yaw: f32) -> Mat4 {
+    Mat4::from_translation(pos)
+        * Mat4::from_quat(tilt)
+        * trs(Vec3::ZERO, yaw, 0.0, 0.0)
+        * Mat4::from_rotation_y(PI)
+        * Mat4::from_scale(Vec3::splat(SCALE))
+}
+
+/// A zombie that died `age` seconds ago and falls on its back.
+pub fn add_fallen_zombie(m: &mut ToonMesh, pos: Vec3, yaw: f32, age: f32) {
+    let z = zombie();
+    let g = z.rig.globals(&z.rig.sample(z.death, age, false));
+    draw_zombie(
+        m,
+        &g,
+        zombie_place(pos, Quat::IDENTITY, yaw),
+        OUTLINE,
+        Detail::Near,
+    );
+}
+
+fn draw_zombie(m: &mut ToonMesh, g: &[Xf], world: Mat4, outline: f32, detail: Detail) {
+    let z = zombie();
+    let prev = m.ink.replace(crate::mesh::OUTLINE);
+    let light = if detail == Detail::Fine {
+        Light::Soft
+    } else {
+        Light::Bold
+    };
+    z.rig
+        .draw(m, z.model(detail), g, world, &[], outline, light, true);
+    m.ink = prev;
+}
+
+/// Zombies far away, built only now and then and moved along in between: at that distance
+/// nobody sees that their legs move `RATE` times a second and not with every frame.
+#[derive(Default)]
+pub struct Crowd(std::collections::HashMap<u8, Stale>);
+
+struct Stale {
+    tick: i64,
+    pos: Vec3,
+    yaw: f32,
+    detail: Detail,
+    hands: Vec3,
+    mesh: ToonMesh,
+}
+
+impl Crowd {
+    const RATE: f64 = 15.0;
+
+    /// As `add_soldier`, for a zombie further off.
+    pub fn add(&mut self, m: &mut ToonMesh, p: &SoldierPose, now: f64) -> Vec3 {
+        // (each in its own turn, not all in one frame)
+        let tick = (now * Self::RATE + p.look as f64 * 0.37).floor() as i64;
+        let s = self.0.entry(p.look).or_insert_with(|| Stale {
+            tick: i64::MIN,
+            pos: p.pos,
+            yaw: p.yaw,
+            detail: p.detail,
+            hands: p.pos,
+            mesh: ToonMesh::new(),
+        });
+        let turned = (p.yaw - s.yaw + PI).rem_euclid(TAU) - PI;
+        if s.tick != tick || turned.abs() > 0.3 || s.detail != p.detail {
+            s.mesh.clear();
+            s.hands = add_zombie(&mut s.mesh, p, None);
+            (s.tick, s.pos, s.yaw, s.detail) = (tick, p.pos, p.yaw, p.detail);
+        }
+        m.add_moved(&s.mesh, p.pos - s.pos);
+        s.hands + p.pos - s.pos
+    }
+}
+
 /// Builds a soldier. Returns the world-space muzzle position.
 pub fn add_soldier(m: &mut ToonMesh, p: &SoldierPose) -> Vec3 {
+    if is_zombie(p.look) {
+        return add_zombie(m, p, None);
+    }
     let r = rig();
     let ids = &r.ids;
     let model = model_for(p.team, p.look);
@@ -336,7 +540,20 @@ pub fn add_soldier(m: &mut ToonMesh, p: &SoldierPose) -> Vec3 {
         team_ink(p.team)
     };
     let prev_ink = m.ink.replace(ink);
-    r.draw(m, model, &g, world, &colors(model, p.look), p.outline);
+    r.draw(
+        m,
+        model,
+        &g,
+        world,
+        &colors(model, p.look),
+        p.outline,
+        if p.detail == Detail::Fine {
+            Light::Soft
+        } else {
+            Light::Bands
+        },
+        false,
+    );
     if p.has_bomb {
         let back = world * g[ids.torso].mat();
         m.rounded(
@@ -368,9 +585,9 @@ pub struct RagdollJoints {
 
 /// Draws a limp soldier following ragdoll joints.
 pub fn add_ragdoll(m: &mut ToonMesh, team: Team, look: u8, j: &RagdollJoints) {
-    let r = rig();
+    let dead = is_zombie(look);
+    let r = if dead { &zombie().rig } else { rig() };
     let ids = &r.ids;
-    let model = model_for(team, look);
     // body frame: up along the spine, right across the shoulders; the model faces +Z
     let up = (j.chest - j.pelvis).normalize_or(Vec3::Y);
     let right = (j.shoulder[1] - j.shoulder[0]).normalize_or(Vec3::X);
@@ -414,13 +631,27 @@ pub fn add_ragdoll(m: &mut ToonMesh, team: Team, look: u8, j: &RagdollJoints) {
         };
         r.set_global(&mut local, &mut g, ids.foot[s], foot);
     }
+    if dead {
+        draw_zombie(m, &g, world, OUTLINE, Detail::Near);
+        return;
+    }
+    let model = model_for(team, look);
     let ink = if skin_of(look) > 0 {
         crate::mesh::OUTLINE
     } else {
         team_ink(team)
     };
     let prev_ink = m.ink.replace(ink);
-    r.draw(m, model, &g, world, &colors(model, look), OUTLINE);
+    r.draw(
+        m,
+        model,
+        &g,
+        world,
+        &colors(model, look),
+        OUTLINE,
+        Light::Bands,
+        false,
+    );
     m.ink = prev_ink;
 }
 
@@ -453,6 +684,8 @@ mod tests {
                     outline: OUTLINE,
                     tilt: Quat::IDENTITY,
                     bare: false,
+                    detail: Detail::Near,
+                    flinch: 0.0,
                 };
                 add_soldier(&mut m, &pose);
             }
@@ -498,6 +731,8 @@ mod fit {
                 outline: OUTLINE,
                 tilt: Quat::IDENTITY,
                 bare: false,
+                detail: Detail::Near,
+                flinch: 0.0,
             };
             add_soldier(&mut m, &pose);
             let top = m
@@ -507,12 +742,170 @@ mod fit {
                 .flat_map(|c| c.verts.iter())
                 .map(|v| v.position.y)
                 .fold(0.0f32, f32::max);
-            let head = toon_shared::ray::hitboxes(stance)[0].2.y;
+            let head = toon_shared::ray::hitboxes(Default::default(), stance)[0]
+                .2
+                .y;
             assert!(
                 (top - head).abs() < 0.08,
                 "{stance:?}: model {top}, hitbox {head}"
             );
         }
+    }
+
+    fn zombie_pose(walk: f32, detail: Detail) -> SoldierPose {
+        const LOOK: u8 = 247;
+        set_skin(LOOK, toon_shared::skins::ZOMBIE);
+        SoldierPose {
+            pos: Vec3::ZERO,
+            yaw: 0.0,
+            pitch: 0.0,
+            stance: Stance::Stand,
+            team: Team::Axis,
+            weapon: WeaponId::Bizon,
+            look: LOOK,
+            time: 0.4,
+            phase: 1.0,
+            walk,
+            sprint: 0.0,
+            has_bomb: false,
+            melee: 0.0,
+            reload: None,
+            outline: 0.0,
+            tilt: Quat::IDENTITY,
+            bare: true,
+            detail,
+            flinch: 0.0,
+        }
+    }
+
+    /// A zombie's boxes hold nearly all one sees of it, but for its hands and feet,
+    /// standing and running, whichever of its models is drawn.
+    #[test]
+    fn a_zombie_fits_its_hitboxes() {
+        let build = toon_shared::ray::Build::Zombie;
+        let boxes = toon_shared::ray::hitboxes(build, Stance::Stand);
+        for (walk, least) in [(0.0, 0.88), (0.4, 0.88), (1.0, 0.75)] {
+            for detail in [Detail::Far, Detail::Near, Detail::Fine] {
+                let mut m = ToonMesh::new();
+                add_soldier(&mut m, &zombie_pose(walk, detail));
+                let head: Vec<Vec3> = m
+                    .skins
+                    .iter()
+                    .flat_map(|s| &s.1.chunks)
+                    .chain(&m.fill.chunks)
+                    .flat_map(|c| c.verts.iter())
+                    .map(|v| v.position)
+                    .filter(|p| p.y > 0.95)
+                    .collect();
+                assert!(head.len() > 100);
+                let slack = Vec3::splat(0.02);
+                let (_, lo, hi) = boxes[0];
+                let inside = head
+                    .iter()
+                    .filter(|p| p.cmpge(lo - slack).all() && p.cmple(hi + slack).all())
+                    .count() as f32
+                    / head.len() as f32;
+                assert!(inside > least, "{detail:?}, walk {walk}: {inside}");
+            }
+        }
+    }
+
+    /// Its head stays in its hitbox all through a swing, standing and running.
+    #[test]
+    fn a_swinging_zombie_keeps_its_head_in_the_box() {
+        let build = toon_shared::ray::Build::Zombie;
+        let (_, lo, hi) = toon_shared::ray::hitboxes(build, Stance::Stand)[0];
+        let (lo, hi) = (lo - 0.02, hi + 0.02);
+        let on_head = zombie().rig.on_bones(zombie().near, &["Head", "Jaw"]);
+        for walk in [0.0, 0.86] {
+            for step in 0..=20 {
+                let mut pose = zombie_pose(walk, Detail::Near);
+                pose.melee = step as f32 / 20.0;
+                let mut m = ToonMesh::new();
+                add_soldier(&mut m, &pose);
+                let all = m.skins[0].1.chunks.iter().flat_map(|c| &c.verts);
+                let head: Vec<Vec3> = all
+                    .zip(&on_head)
+                    .filter(|(_, on)| **on)
+                    .map(|(v, _)| v.position)
+                    .collect();
+                let hit = |p: &&Vec3| p.cmpge(lo).all() && p.cmple(hi).all();
+                let inside = head.iter().filter(hit).count() as f32 / head.len() as f32;
+                assert!(inside > 0.84, "walk {walk}, {}: {inside}", pose.melee);
+            }
+        }
+    }
+
+    /// The arms are down on the victim when the server's blow lands.
+    #[test]
+    fn claws_come_down_with_the_blow() {
+        let hands = |t: f32| {
+            let mut pose = zombie_pose(0.0, Detail::Far);
+            pose.melee = t / melee_time(pose.look) as f32;
+            add_soldier(&mut ToonMesh::new(), &pose)
+        };
+        let strike = toon_shared::arcade::CLAW_STRIKE;
+        let (up, down) = (hands(strike - 0.1), hands(strike));
+        assert!(up.y > down.y + 0.4, "{up} {down}");
+        assert!(down.z < -0.35, "{down}");
+    }
+
+    /// What a crowd costs the processor (docs/PERF.md): run by hand, in release.
+    #[test]
+    #[ignore]
+    fn zombie_cost() {
+        for k in 0..20 {
+            set_skin(200 + k, toon_shared::skins::ZOMBIE);
+        }
+        for (name, detail, outline) in [
+            ("near, outlined", Detail::Near, OUTLINE),
+            ("far, outlined", Detail::Far, OUTLINE),
+            ("far, no outline", Detail::Far, 0.0),
+            ("fine (lobby)", Detail::Fine, OUTLINE),
+        ] {
+            let mut pose = zombie_pose(0.7, detail);
+            pose.outline = outline;
+            let mut m = ToonMesh::new();
+            let mut best = f64::MAX;
+            let mut tris = 0;
+            for _ in 0..200 {
+                m = ToonMesh::new();
+                let t = std::time::Instant::now();
+                for k in 0..20 {
+                    pose.phase = k as f32;
+                    add_soldier(&mut m, &pose);
+                }
+                best = best.min(t.elapsed().as_secs_f64() * 1000.0);
+            }
+            let skins = m.skins.iter().flat_map(|s| &s.1.chunks);
+            for c in m.fill.chunks.iter().chain(&m.outline.chunks).chain(skins) {
+                tris += c.idx.len() / 3;
+            }
+            println!("20 zombies, {name}: {best:.2} ms, {tris} triangles");
+        }
+        // the same far away, as the game draws them: 240 frames at 60 a second
+        let (mut crowd, mut m) = (Crowd::default(), ToonMesh::new());
+        let mut pose = zombie_pose(0.7, Detail::Far);
+        pose.outline = OUTLINE;
+        let mut all: Vec<f64> = (0..240)
+            .map(|f| {
+                m.clear();
+                let t = std::time::Instant::now();
+                for k in 0..20 {
+                    pose.look = 200 + k;
+                    crowd.add(&mut m, &pose, f as f64 / 60.0);
+                }
+                t.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        for k in 0..20 {
+            set_skin(200 + k, 0);
+        }
+        all.sort_by(f64::total_cmp);
+        println!(
+            "20 zombies, far crowd: median {:.2} ms, worst {:.2} ms",
+            all[120], all[238]
+        );
     }
 }
 
@@ -559,6 +952,8 @@ mod smooth {
                     outline: OUTLINE,
                     tilt: Quat::IDENTITY,
                     bare: false,
+                    detail: Detail::Near,
+                    flinch: 0.0,
                 };
                 let muzzle = add_soldier(&mut m, &pose);
                 prev.push(muzzle);

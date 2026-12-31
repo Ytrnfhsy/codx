@@ -50,9 +50,45 @@ impl HitZone {
     }
 }
 
+/// What a body is like: which hitboxes it has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Build {
+    #[default]
+    Soldier,
+    /// A siege's zombie: always upright, its head nearly twice a soldier's from the front.
+    Zombie,
+}
+
+impl Build {
+    /// By the look a player is shown with (`skins`).
+    pub fn of(skin: u8) -> Build {
+        if skin == crate::skins::ZOMBIE {
+            Build::Zombie
+        } else {
+            Build::Soldier
+        }
+    }
+}
+
 /// Local-space hitboxes (model faces -Z) for a stance. They follow the character models:
 /// a big round head on a small body.
-pub fn hitboxes(stance: Stance) -> [(HitZone, Vec3, Vec3); 3] {
+pub fn hitboxes(build: Build, stance: Stance) -> [(HitZone, Vec3, Vec3); 3] {
+    if build == Build::Zombie {
+        // (the head from where it is thrown back to where it hangs in a run)
+        return [
+            (
+                HitZone::Head,
+                vec3(-0.44, 0.9, -0.58),
+                vec3(0.44, 1.86, 0.34),
+            ),
+            (
+                HitZone::Torso,
+                vec3(-0.28, 0.35, -0.22),
+                vec3(0.28, 0.9, 0.22),
+            ),
+            (HitZone::Legs, vec3(-0.28, 0.0, -0.2), vec3(0.28, 0.35, 0.2)),
+        ];
+    }
     match stance {
         Stance::Stand => [
             (
@@ -106,7 +142,7 @@ pub fn ray_player(
     d: Vec3,
     pos: Vec3,
     yaw: f32,
-    stance: Stance,
+    (build, stance): (Build, Stance),
     max_dist: f32,
 ) -> Option<(f32, HitZone)> {
     let inv_rot = Quat::from_rotation_y(-yaw);
@@ -125,7 +161,7 @@ pub fn ray_player(
     }
     let inv = vec3(1.0 / ld.x, 1.0 / ld.y, 1.0 / ld.z);
     let mut best: Option<(f32, HitZone)> = None;
-    for (zone, mn, mx) in hitboxes(stance) {
+    for (zone, mn, mx) in hitboxes(build, stance) {
         if let Some((t, _)) = ray_aabb(lo, inv, mn, mx) {
             if t <= max_dist && best.is_none_or(|(bt, _)| t < bt) {
                 best = Some((t, zone));
@@ -188,7 +224,7 @@ mod tests {
             vec3(0.0, 0.0, -1.0),
             pos,
             0.0,
-            Stance::Stand,
+            (Build::Soldier, Stance::Stand),
             100.0,
         )
         .unwrap();
@@ -198,7 +234,7 @@ mod tests {
             vec3(0.0, 0.0, -1.0),
             pos,
             1.3,
-            Stance::Stand,
+            (Build::Soldier, Stance::Stand),
             100.0,
         )
         .unwrap();
@@ -209,7 +245,7 @@ mod tests {
             vec3(0.0, 0.0, -1.0),
             pos,
             0.0,
-            Stance::Stand,
+            (Build::Soldier, Stance::Stand),
             100.0
         )
         .is_none());
@@ -219,7 +255,7 @@ mod tests {
             vec3(0.0, -1.0, 0.0),
             pos,
             0.0,
-            Stance::Prone,
+            (Build::Soldier, Stance::Prone),
             100.0,
         )
         .unwrap();
@@ -261,5 +297,28 @@ mod smoke_tests {
         assert_eq!(smoke_radius(-1.0), 0.0);
         assert_eq!(smoke_radius(SMOKE_TIME + 1.0), 0.0);
         assert!(smoke_radius(0.3) < smoke_radius(SMOKE_GROW));
+    }
+
+    /// A zombie's cheek, which a soldier has not, is its head; its chest is where a
+    /// soldier's belly is.
+    #[test]
+    fn a_zombie_is_mostly_head() {
+        let shot = |build, x, y| {
+            ray_player(
+                vec3(x, y, 0.0),
+                vec3(0.0, 0.0, -1.0),
+                vec3(0.0, 0.0, -10.0),
+                0.0,
+                (build, Stance::Stand),
+                100.0,
+            )
+            .map(|h| h.1)
+        };
+        assert_eq!(shot(Build::Soldier, 0.4, 1.3), None);
+        assert_eq!(shot(Build::Zombie, 0.4, 1.3), Some(HitZone::Head));
+        assert_eq!(shot(Build::Soldier, 0.0, 1.0), Some(HitZone::Torso));
+        assert_eq!(shot(Build::Zombie, 0.0, 1.0), Some(HitZone::Head));
+        assert_eq!(shot(Build::Zombie, 0.0, 0.6), Some(HitZone::Torso));
+        assert_eq!(shot(Build::Zombie, 0.0, 0.2), Some(HitZone::Legs));
     }
 }

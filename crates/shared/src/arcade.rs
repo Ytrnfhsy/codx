@@ -184,7 +184,22 @@ pub enum Foe {
     Bomber,
     /// Every fifth wave.
     Boss,
+    /// Unarmed: walks up to the nearest of the squad and claws at them.
+    Zombie,
 }
+
+/// What a zombie's claws do, before the wave's strength.
+pub const CLAW_DAMAGE: f32 = 45.0;
+/// From the swing (which everybody sees) to the blow, and from one swing to the next (s).
+pub const CLAW_STRIKE: f32 = 0.4;
+pub const CLAW_EVERY: f32 = 1.4;
+/// A zombie swings at somebody this close (m), and its blow reaches this far.
+pub const CLAW_START: f32 = 2.0;
+pub const CLAW_REACH: f32 = 2.3;
+/// It comes no closer than this (m): its big head must not fill its victim's whole view.
+pub const CLAW_STOP: f32 = 1.8;
+/// Its head is easy to hit: this instead of the gun's own multiplier.
+pub const ZOMBIE_HEAD: f32 = 1.5;
 
 impl Foe {
     pub fn name(self) -> &'static str {
@@ -195,6 +210,7 @@ impl Foe {
             Foe::Sniper => t("Ельф-снайпер", "Elf sniper"),
             Foe::Bomber => t("Гоблін-підривник", "Goblin bomber"),
             Foe::Boss => t("ЗОЛОТИЙ ЛИЦАР", "THE GOLDEN KNIGHT"),
+            Foe::Zombie => crate::skins::name(crate::skins::ZOMBIE),
         }
     }
 
@@ -207,6 +223,7 @@ impl Foe {
             Foe::Sniper => 7,
             Foe::Bomber => 6,
             Foe::Boss => 5,
+            Foe::Zombie => crate::skins::ZOMBIE,
         }
     }
 
@@ -217,6 +234,7 @@ impl Foe {
             Foe::Heavy => 320.0,
             Foe::Sniper => 80.0,
             Foe::Boss => 1400.0,
+            Foe::Zombie => 130.0,
         }
     }
 
@@ -226,6 +244,7 @@ impl Foe {
             Foe::Runner => 1.2,
             Foe::Heavy => 0.72,
             Foe::Boss => 0.82,
+            Foe::Zombie => 0.86,
             _ => 1.0,
         }
     }
@@ -233,7 +252,7 @@ impl Foe {
     /// Score for killing it.
     pub fn points(self) -> i32 {
         match self {
-            Foe::Grunt => 0,
+            Foe::Grunt | Foe::Zombie => 0,
             Foe::Runner | Foe::Sniper | Foe::Bomber => 5,
             Foe::Heavy => 15,
             Foe::Boss => 100,
@@ -259,6 +278,8 @@ pub enum Twist {
     /// Double score.
     Golden,
     Boss,
+    /// Zombies only, and more of them.
+    Zombies,
 }
 
 impl Twist {
@@ -272,6 +293,7 @@ impl Twist {
             Twist::Swarm => t("РІЙ", "SWARM"),
             Twist::Golden => t("ЗОЛОТА ХВИЛЯ: очки ×2", "GOLDEN WAVE: score ×2"),
             Twist::Boss => t("БОС", "BOSS"),
+            Twist::Zombies => t("НАВАЛА ЗОМБІ", "ZOMBIE HORDE"),
         }
     }
 }

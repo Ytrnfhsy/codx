@@ -222,6 +222,9 @@ pub struct Game {
     pub sab: Sab,
     pub br: crate::br::BrState,
     pub siege: crate::siege::Siege,
+    /// (Admin, for measuring) this many attackers at once instead of `siege_most`, from a
+    /// wave's first seconds on. Neither saved nor taken from the config.
+    pub siege_foes: Option<usize>,
     pub dom: crate::dom::Dom,
     pub rotation_idx: usize,
     pub outbox: Vec<(Dest, S2C, bool)>,
@@ -264,6 +267,9 @@ pub struct Game {
     pub everyone_watches: bool,
     /// (Testing, `bots passive on`) bots walk and do their jobs but never shoot or throw.
     pub bots_passive: bool,
+    /// (Measuring, `bots parade on`) the enemy's bots march in rows in front of the first
+    /// person playing, who always spawns at the same place: every run draws the same.
+    pub bots_parade: bool,
     pub next_housekeeping: f64,
     pub match_started: bool,
     /// Route searches bots may still make this tick.
@@ -347,6 +353,7 @@ impl Game {
             sab,
             br: Default::default(),
             siege: Default::default(),
+            siege_foes: None,
             dom: Default::default(),
             rotation_idx: 0,
             outbox: Vec::new(),
@@ -370,6 +377,7 @@ impl Game {
             kicked: Vec::new(),
             everyone_watches: false,
             bots_passive: false,
+            bots_parade: false,
             next_housekeeping: 0.0,
             match_started: false,
             path_budget: 0,

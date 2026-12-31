@@ -84,6 +84,7 @@ pub const HELP: &str = "Команди:
   down <id|ім'я|mate> [here|<id|ім'я>] — збити гравця (бота із загону; mate — першого напарника) і покласти пораненим поруч
   bring <id|ім'я|mate> [метри] — поставити гравця (mate — свого напарника) за N м (типово 3) перед тим, хто ввів команду (мінус — позаду)
   bots passive on|off        — боти ходять, але не стріляють і не кидають гранат
+  bots parade on|off         — ворожі боти рядами перед гравцем, нікого не чіпають (для замірів FPS)
   plant here                 — бомбу закладено на найближчій точці (Саботаж)
   give gun <зброя> [here|<id|ім'я>] — зброю в руки, з набоями (королівська битва: у вільну руку, якщо є)
   give sight <0..4> [here|<id|ім'я>] — приціл на зброю в руках (королівська битва)
@@ -96,7 +97,7 @@ pub const HELP: &str = "Команди:
   tune [movement|weapons|<зброя>]           — показати параметри руху/зброї
   tune <шлях> <значення>     — змінити: tune movement.sprint_speed 8; tune negev.rpm 850
   tune reset [movement|<зброя>|all]         — повернути заводські значення
-  set <ключ> <значення>      — scorelimit, timelimit, siegelives, sabtime, rounds, bombtimer, planttime,
+  set <ключ> <значення>      — scorelimit, timelimit, siegelives, siegefoes (0 — як завжди), sabtime, rounds, bombtimer, planttime,
                                defusetime, ff, autobalance, maxplayers, brmaxplayers (королівська
                                битва), password, name, motd,
                                botskill (0..1 або easy/normal/hard/veteran), spawnprotect (секунди),
@@ -271,6 +272,35 @@ fn testing(g: &mut Game, caller: Option<u8>, line: &str) -> Option<String> {
             match g.p(v) {
                 Some(p) if p.downed => format!("{} поранений поруч", p.name),
                 _ => "Не вдалося збити (у загоні має стояти ще хтось)".into(),
+            }
+        }
+        "bots"
+            if rest
+                .first()
+                .is_some_and(|w| w.eq_ignore_ascii_case("parade")) =>
+        {
+            let on = match rest.get(1).map(|w| w.to_lowercase()).as_deref() {
+                Some("on") => true,
+                Some("off") => false,
+                _ => return Some("Використання: bots parade on|off".into()),
+            };
+            // (and the others keep out of it)
+            (g.bots_parade, g.bots_passive) = (on, on);
+            // (whoever came in before the command stands somewhere else)
+            let here: Vec<u8> = g
+                .players
+                .iter()
+                .flatten()
+                .filter(|p| on && !p.is_bot() && p.alive)
+                .map(|p| p.id)
+                .collect();
+            for id in here {
+                g.spawn_player(id, false);
+            }
+            if on {
+                "Ворожі боти стоять рядами перед гравцем (для замірів)".into()
+            } else {
+                "Боти знову б'ються".into()
             }
         }
         "bots"
@@ -961,7 +991,7 @@ pub fn exec_as(g: &mut Game, caller: Option<u8>, line: &str) -> String {
         }
         "wave" => {
             let Some(n) = args.next().and_then(|v| v.parse::<u16>().ok()) else {
-                return "Використання: wave <1..99> — наступна хвиля облоги".into();
+                return "Використання: wave <1..99> [zombies] — наступна хвиля облоги".into();
             };
             let n = n.clamp(1, 99);
             use toon_shared::protocol::MatchState;
@@ -974,6 +1004,7 @@ pub fn exec_as(g: &mut Game, caller: Option<u8>, line: &str) -> String {
                 // (not begun yet: it begins from there)
                 g.siege.from = n;
             }
+            g.siege.horde = args.next() == Some("zombies");
             format!("Далі хвиля {n}")
         }
         "endround" | "endmatch" => {
@@ -1221,6 +1252,13 @@ fn set_var(g: &mut Game, key: &str, v: &str) -> String {
         },
         "siegelives" => match num {
             Ok(n) if (0.0..=9.0).contains(&n) => g.cfg.siege.lives = n as u8,
+            _ => return bad(),
+        },
+        "siegefoes" => match num {
+            Ok(0.0) => g.siege_foes = None,
+            Ok(n) if (2.0..=crate::siege::FOES_TRIED as f32).contains(&n) => {
+                g.siege_foes = Some(n as usize)
+            }
             _ => return bad(),
         },
         "sabtime" => match num {

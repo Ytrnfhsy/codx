@@ -821,6 +821,7 @@ async fn menu_frame(app: &mut App, input: &FrameInput) -> Flow {
                 clock::now() as f32,
                 menu.turn,
                 menu.zoom,
+                lobby::mode(menu, settings) == "siege",
             );
         }
         let mut ui = ui::Ui {

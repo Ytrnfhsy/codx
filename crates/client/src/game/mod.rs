@@ -10,7 +10,7 @@ pub mod netq;
 pub use net::playing_elsewhere;
 mod ping;
 mod replay;
-mod snapshot;
+pub(crate) mod snapshot;
 mod spectate;
 mod weapons;
 
@@ -61,6 +61,8 @@ pub struct Remote {
     pub death_time: Option<f64>,
     pub muzzle: Vec3,
     pub melee_t: f64,
+    /// When a shot of ours last struck them (a zombie flinches).
+    pub flinch_t: f64,
     pub step_acc: f32,
     /// When we first saw this player reloading.
     pub reload_since: Option<f64>,
@@ -675,6 +677,8 @@ pub struct GameClient {
     kicked_until: f64,
     pub shake: f32,
     pub frame_mesh: ToonMesh,
+    /// Zombies far away (`soldier::Crowd`).
+    pub crowd: crate::soldier::Crowd,
     pub fx_mesh: MeshBuilder,
     pub leave: Option<Leave>,
     pub rejoin: Rejoin,
@@ -1053,6 +1057,7 @@ impl GameClient {
             kicked_until: 0.0,
             shake: 0.0,
             frame_mesh: ToonMesh::new(),
+            crowd: Default::default(),
             fx_mesh: MeshBuilder::new(),
             leave: None,
             rejoin: Rejoin::default(),

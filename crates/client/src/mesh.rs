@@ -36,6 +36,33 @@ pub fn shade(c: [u8; 3], n: Vec3) -> [u8; 4] {
     ]
 }
 
+/// A smooth light with deep, bluish shade: the zombies in the game.
+pub fn shade_bold(c: [u8; 3], n: Vec3) -> [u8; 4] {
+    let wrap = (n.dot(LIGHT_DIR.normalize()) * 0.5 + 0.5).clamp(0.0, 1.0);
+    let k = 0.56 + 0.60 * wrap * wrap;
+    let sky = [0.90, 0.98, 1.10];
+    let f = |i: usize| {
+        let v = c[i] as f32 * k * (1.0 + (sky[i] - 1.0) * (1.0 - wrap));
+        v.min(255.0) as u8
+    };
+    [f(0), f(1), f(2), 255]
+}
+
+/// The same light without bands, a little from the sky and along the edges: characters
+/// shown up close (the lobby).
+pub fn shade_soft(c: [u8; 3], n: Vec3) -> [u8; 4] {
+    let wrap = (n.dot(LIGHT_DIR.normalize()) * 0.5 + 0.5).clamp(0.0, 1.0);
+    // (the lobby's cameras look along +Z)
+    let edge = (1.0 - n.z.abs()).powi(4) * n.y.max(0.0);
+    let k = 0.55 + 0.5 * wrap * wrap;
+    let sky = [0.94, 0.98, 1.08];
+    let f = |i: usize| {
+        let v = c[i] as f32 * k * (1.0 + (sky[i] - 1.0) * (1.0 - wrap)) + 38.0 * edge;
+        v.min(255.0) as u8
+    };
+    [f(0), f(1), f(2), 255]
+}
+
 /// One lit vertex (`flat_color`: unlit and unshadowed, for outlines and glows).
 fn vert(p: Vec3, wn: Vec3, color: [u8; 3], alpha: u8, flat_color: bool) -> Vertex {
     let mut col = if flat_color {
@@ -439,6 +466,32 @@ impl MeshBuilder {
         }
     }
 
+    /// `add_indexed` straight into the chunk, for a mesh made on the spot.
+    pub fn add_vertices(&mut self, idx: &[u16], verts: impl ExactSizeIterator<Item = Vertex>) {
+        if verts.len() <= CHUNK_VERTS && idx.len() <= CHUNK_INDICES {
+            let c = self.chunk_with(verts.len(), idx.len());
+            let base = c.verts.len() as u16;
+            c.verts.extend(verts);
+            c.idx.extend(idx.iter().map(|i| base + i));
+        } else {
+            let verts: Vec<Vertex> = verts.collect();
+            self.add_indexed(&verts, idx);
+        }
+    }
+
+    /// All of `other`, moved by `by`.
+    pub fn add_moved(&mut self, other: &MeshBuilder, by: Vec3) {
+        for ch in other.chunks.iter().filter(|c| !c.verts.is_empty()) {
+            self.add_vertices(
+                &ch.idx,
+                ch.verts.iter().map(|v| Vertex {
+                    position: v.position + by,
+                    ..*v
+                }),
+            );
+        }
+    }
+
     /// Submits all chunks with the currently bound material.
     pub fn draw(&self) {
         self.draw_tex(None);
@@ -499,6 +552,8 @@ pub struct ToonMesh {
     /// Flat ground paint (roads, pads), a few millimetres over its own height (paint over
     /// paint lies a little higher in the map itself).
     pub decals: MeshBuilder,
+    /// Characters with a texture, by its number (`character::textures`).
+    pub skins: Vec<(usize, MeshBuilder)>,
     /// Level of detail for spheres (1 = coarse … 5+ = smooth).
     pub detail: u32,
     /// Outline colour override (characters get a team-coloured silhouette).
@@ -506,6 +561,34 @@ pub struct ToonMesh {
 }
 
 pub const OUTLINE: [u8; 3] = [24, 22, 30];
+
+/// A place in a character's texture as the shader is told it: apart from the detail tiles
+/// (from 1 up) and outlines (-1).
+pub fn skin_uv(uv: Vec2) -> Vec2 {
+    vec2(-2.0 - uv.x, uv.y)
+}
+
+/// A picture for characters, with smaller copies of it for the distance (mipmaps), which
+/// macroquad's own textures have not: without them its details glitter as they move.
+#[allow(unsafe_code)]
+fn skin_texture(png: &[u8]) -> Texture2D {
+    use miniquad::{MipmapFilterMode, TextureParams};
+    let img = Image::from_file_with_format(png, Some(ImageFormat::Png)).expect("character texture");
+    // SAFETY: on the main thread, as for `quad_gl`
+    let ctx = unsafe { get_internal_gl() }.quad_context;
+    let id = ctx.new_texture_from_data_and_format(
+        &img.bytes,
+        TextureParams {
+            width: img.width as u32,
+            height: img.height as u32,
+            mipmap_filter: MipmapFilterMode::Linear,
+            allocate_mipmaps: true,
+            ..Default::default()
+        },
+    );
+    ctx.texture_generate_mipmaps(id);
+    Texture2D::from_miniquad_texture(id)
+}
 
 /// The thin light outline round what the use key would take (half see-through).
 pub const TARGET_INK: [u8; 4] = [255, 246, 214, 165];
@@ -574,6 +657,27 @@ impl ToonMesh {
         self.fill.clear();
         self.outline.clear();
         self.decals.clear();
+        for (_, m) in &mut self.skins {
+            m.clear();
+        }
+    }
+    /// The part that wears a character's texture number `t`.
+    pub fn skin(&mut self, t: usize) -> &mut MeshBuilder {
+        let at = self.skins.iter().position(|s| s.0 == t);
+        let at = at.unwrap_or_else(|| {
+            self.skins.push((t, MeshBuilder::new()));
+            self.skins.len() - 1
+        });
+        &mut self.skins[at].1
+    }
+    /// All of `other`, moved by `by`.
+    pub fn add_moved(&mut self, other: &ToonMesh, by: Vec3) {
+        self.fill.add_moved(&other.fill, by);
+        self.outline.add_moved(&other.outline, by);
+        self.decals.add_moved(&other.decals, by);
+        for (t, m) in &other.skins {
+            self.skin(*t).add_moved(m, by);
+        }
     }
     /// Box plus outline of width `w` (0 = no outline).
     pub fn boxed(&mut self, m: &Mat4, half: Vec3, color: [u8; 3], w: f32) {
@@ -653,6 +757,8 @@ pub struct Materials {
     /// Detail texture atlas (see `textures.rs`).
     pub atlas: Texture2D,
     white: Texture2D,
+    /// The characters' own textures (`character::textures`).
+    skins: Vec<Texture2D>,
 }
 
 const VS: &str = r#"#version 100
@@ -664,7 +770,7 @@ varying lowp vec4 color;
 varying highp float fogd;
 varying highp vec3 vWorld;
 varying mediump vec3 vN;
-varying mediump vec2 vTile;
+varying highp vec2 vTile;
 varying highp vec3 vShadow;
 // x: how much thinner the haze is here (high above the camera), y: time, z: how much
 // this point lies towards the sun as seen from the camera (water glints there)
@@ -707,6 +813,11 @@ void main() {
         float d = length(to);
         nearer = -to / max(d, 0.001) * min(d * d * 0.0004 * (-normal.w), d * 0.3);
     }
+    if (texcoord.x < -0.5 && texcoord.x > -1.5) {
+        // a character's outline moved back along the line of sight: it stays where it is on
+        // the screen but no longer pokes out through a nose, a mouth or a fold of clothes
+        wp.xyz += normalize(wp.xyz - CamPos) * texcoord.y;
+    }
     if (Push > 0.0) {
         float d = length(wp.xyz - CamPos);
         wp.xyz += normal.xyz * (Grow * d);
@@ -740,7 +851,7 @@ varying lowp vec4 color;
 varying highp float fogd;
 varying highp vec3 vWorld;
 varying mediump vec3 vN;
-varying mediump vec2 vTile;
+varying highp vec2 vTile;
 varying highp vec3 vShadow;
 varying mediump vec3 vMisc;
 uniform sampler2D Texture;
@@ -761,7 +872,10 @@ float occluder(vec2 uv) {
 
 void main() {
     vec3 col = color.rgb;
-    if (vTile.x > 0.5 && Params.y > 0.5) {
+    if (vTile.x < -1.5) {
+        // a character's own texture (`skin_uv`)
+        col *= texture2D(Texture, vec2(-2.0 - vTile.x, vTile.y)).rgb;
+    } else if (vTile.x > 0.5 && Params.y > 0.5) {
         // triplanar detail texture from the 4x4 atlas, faded out with distance
         vec3 an = abs(vN);
         vec2 p = an.y > an.x && an.y > an.z ? vWorld.xz : (an.x > an.z ? vWorld.zy : vWorld.xy);
@@ -868,7 +982,7 @@ precision mediump float;
 varying lowp vec4 color;
 varying highp float fogd;
 varying highp vec3 vWorld;
-varying mediump vec2 vTile;
+varying highp vec2 vTile;
 varying mediump vec3 vMisc;
 uniform vec4 FogColor;
 uniform vec2 FogRange;
@@ -1186,6 +1300,10 @@ impl Materials {
             depth,
             atlas: crate::textures::detail_atlas(),
             white,
+            skins: crate::character::textures()
+                .iter()
+                .map(|t| skin_texture(t))
+                .collect(),
         };
         m.set_lighting(&Lighting {
             shadow: None,
@@ -1259,6 +1377,9 @@ impl Materials {
         gl_use_material(&self.world);
         m.fill.draw_tex(Some(&self.atlas));
         m.decals.draw_tex(Some(&self.atlas));
+        for (t, skin) in m.skins.iter().filter(|s| !s.1.is_empty()) {
+            skin.draw_tex(Some(&self.skins[*t]));
+        }
         gl_use_default_material();
     }
 }

@@ -674,14 +674,19 @@ impl GameClient {
             && self.state != MatchState::PostMatch
             && self.overlay == Overlay::None
         {
-            if let Some((killer, cause, _)) = &self.death_info {
+            if let Some((killer, cause, by)) = &self.death_info {
                 let text = if killer.is_empty() {
                     tr!("Ти загинув ({})", "You died ({})", cause.name())
                 } else {
                     tr!(
                         "Тебе вбив {killer} — {}",
                         "Killed by {killer} — {}",
-                        cause.name()
+                        if by.is_some_and(crate::soldier::is_zombie) {
+                            // (a blow is a knife's to the server)
+                            toon_shared::skins::name(toon_shared::skins::ZOMBIE)
+                        } else {
+                            cause.name()
+                        }
                     )
                 };
                 ui.centered(&text, cx, h * 0.62, 26, TEXT);

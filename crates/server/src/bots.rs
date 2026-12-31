@@ -346,6 +346,8 @@ struct BotView {
     time: f64,
     team: Team,
     skydiving: bool,
+    /// A zombie: no gun, only claws.
+    claws: bool,
     eye: Vec3,
     pos: Vec3,
     yaw: f32,
@@ -386,9 +388,48 @@ struct BotPlan {
 }
 
 impl Game {
+    /// An enemy bot's place in the parade (`Game::bots_parade`): rows of six from 6 m on,
+    /// swaying at a walk. False: this bot takes no part.
+    fn parade(&mut self, id: u8) -> bool {
+        let mut all = self.players.iter().flatten();
+        let Some(person) = all.find(|p| !p.is_bot() && p.alive && p.team.is_playing()) else {
+            return false;
+        };
+        let (team, from, yaw) = (person.team, person.body.pos, person.yaw);
+        let foe = |p: &&crate::game::Player| p.alive && p.is_bot() && p.team != team;
+        if self.p(id).filter(foe).is_none() {
+            return false;
+        }
+        let rank = self
+            .players
+            .iter()
+            .flatten()
+            .filter(foe)
+            .filter(|p| p.id < id)
+            .count();
+        let (f, r) = yaw_basis(yaw);
+        let t = self.time as f32 * 1.5 + (rank / 6) as f32;
+        let side = (rank % 6) as f32 * 2.0 - 5.0 + t.sin() * 1.5;
+        let mut pos = from + f * (6.0 + 3.0 * (rank / 6) as f32) + r * side;
+        let above = pos + vec3(0.0, 1.5, 0.0);
+        pos.y = self.world.floor_below(above, 4.0).unwrap_or(from.y);
+        if let Some(p) = self.pm(id) {
+            p.body.pos = pos;
+            p.body.vel = r * (t.cos() * 2.25);
+            p.body.on_ground = true;
+            p.body.stance = Stance::Stand;
+            p.flags = flags::ON_GROUND;
+            (p.yaw, p.pitch) = (wrap_angle(yaw + std::f32::consts::PI), 0.0);
+        }
+        true
+    }
+
     pub fn update_bot(&mut self, id: u8, dt: f32) {
         let time = self.time;
         let active = matches!(self.state, MatchState::Warmup | MatchState::Playing);
+        if self.bots_parade && self.parade(id) {
+            return;
+        }
         let Some(p) = self.pm(id) else { return };
         if !p.alive {
             return;
@@ -443,6 +484,8 @@ impl Game {
         if fighting {
             use_key = false;
         }
+        // (claws: straight at them, never mind the shooting)
+        let fighting = fighting && !v.claws;
 
         let (ads, fire_dirs) = self.bot_shoot(
             id,
@@ -477,7 +520,9 @@ impl Game {
         self.bot_apply(id, bot, &v, &inp, (yaw, pitch), use_key, fire_dirs, dt);
         // the use key held: on what the shared choice picks (`interact`)
         self.bot_use(id, use_key);
-        self.bot_pick_gun(id, &v, target, dist_to_target);
+        if !v.claws {
+            self.bot_pick_gun(id, &v, target, dist_to_target);
+        }
         let BotView {
             mag,
             reserve,
@@ -543,6 +588,7 @@ impl Game {
             time,
             team,
             skydiving,
+            claws: me.arcade.foe == Some(toon_shared::arcade::Foe::Zombie),
             eye,
             pos,
             yaw,
@@ -868,6 +914,16 @@ impl Game {
             ballistic,
             ..
         } = *v;
+        if v.claws {
+            let near = target.map_or(f32::MAX, |t| vec2(t.1.x - eye.x, t.1.z - eye.z).length());
+            if near <= toon_shared::arcade::CLAW_START
+                && aim_err_angle < 0.6
+                && time - bot.seen_at > sk.reaction as f64
+            {
+                self.zombie_swing(id);
+            }
+            return (false, None);
+        }
         let (mut yaw, mut pitch) = (*yaw_io, *pitch_io);
         // ---- shooting (with real spread and recoil, like players)
         let mut ads = false;
@@ -1245,6 +1301,14 @@ impl Game {
         }
         if time < bot.detour_until {
             move_dir = (move_dir + vec3(bot.strafe, 0.0, -bot.strafe) * 0.8).normalize_or_zero();
+        }
+        if v.claws {
+            let near = target.is_some_and(|t| {
+                vec2(t.1.x - pos.x, t.1.z - pos.z).length() < toon_shared::arcade::CLAW_STOP
+            });
+            if near {
+                move_dir = Vec3::ZERO;
+            }
         }
 
         // stuck detection

@@ -6,7 +6,7 @@ use toon_shared::ballistics::{trace_path, Ballistics, Path};
 use toon_shared::consts::*;
 use toon_shared::lang::{pick, t};
 use toon_shared::protocol::{MatchState, ShotFx, S2C};
-use toon_shared::ray::{ray_player, ray_sphere, HitZone};
+use toon_shared::ray::{ray_player, ray_sphere, Build, HitZone};
 use toon_shared::tr;
 use toon_shared::weapons::{Cause, Killstreak, Nade, WeaponId};
 use toon_shared::{look_dir, Mode, Team};
@@ -224,7 +224,7 @@ impl Game {
                 continue;
             }
             let (pos, yaw, stance) = p.rewound(when.0 + along as f64 * when.1);
-            if let Some((dist, zone)) = ray_player(o, d, pos, yaw, stance, best) {
+            if let Some((dist, zone)) = ray_player(o, d, pos, yaw, (p.build(), stance), best) {
                 if dist < best {
                     best = dist;
                     hit = Hit::Player(p.id, dist, zone);
@@ -592,7 +592,11 @@ impl Game {
             }
             match hit {
                 Hit::Player(v, _, zone) => {
-                    let dmg = base * zone.mult(def.head_mult);
+                    let head = match self.players[v as usize].as_ref().map(|p| p.build()) {
+                        Some(Build::Zombie) => toon_shared::arcade::ZOMBIE_HEAD,
+                        _ => def.head_mult,
+                    };
+                    let dmg = base * zone.mult(head);
                     if !counted.contains(&(bl.owner, bl.shot)) {
                         counted.push((bl.owner, bl.shot));
                     }
@@ -1124,6 +1128,7 @@ impl Game {
             return;
         }
         let Some(p) = self.pm(a) else { return };
+        let build = p.build();
         let m = &mut p.ms;
         m.headshots += headshot as u16;
         m.best_streak = m.best_streak.max(p.streak);
@@ -1140,7 +1145,8 @@ impl Game {
             }
         }
         match cause {
-            Cause::Knife => m.knife_kills += 1,
+            // (a zombie has claws, not a knife)
+            Cause::Knife => m.knife_kills += (build == Build::Soldier) as u16,
             Cause::Grenade
             | Cause::Fire
             | Cause::Airstrike
@@ -1696,13 +1702,23 @@ impl Game {
         }
         p.melee_ready = time + MELEE_COOLDOWN as f64;
         let eye = p.eye();
-        let feet = p.body.pos;
         // (where the attacker saw the others when they struck, like a shot)
         let seen = time - p.rewind(max_rewind);
+        let target = self.melee_target(id, seen, MELEE_RANGE);
+        self.outbox.push((Dest::All, S2C::Melee { id }, false));
+        if let Some(v) = target {
+            self.damage(v, Some(id), MELEE_DAMAGE, Cause::Knife, false, eye);
+        }
+    }
+
+    /// Who a blow struck now, reaching `reach` metres, would land on, everybody being where they were at `seen`.
+    pub(crate) fn melee_target(&self, id: u8, seen: f64, reach: f32) -> Option<u8> {
+        let p = self.p(id)?;
+        let eye = p.eye();
+        let feet = p.body.pos;
         let fwd = look_dir(p.yaw, 0.0);
         let ff = self.cfg.friendly_fire;
-        let target = self
-            .players
+        self.players
             .iter()
             .flatten()
             .filter(|o| o.alive && o.id != id && (ff || !self.allied_ids(id, o.id)))
@@ -1714,7 +1730,7 @@ impl Game {
                 let d = flat.length();
                 // (a body with a broken position is nobody to stab)
                 if !d.is_finite()
-                    || d > MELEE_RANGE
+                    || d > reach
                     || (pos.y - feet.y).abs() > MELEE_HEIGHT
                     || d > 0.3 && flat.dot(fwd) < 0.5 * d
                     || !self.world.line_of_sight(eye, c)
@@ -1723,11 +1739,8 @@ impl Game {
                 }
                 Some((o.id, d))
             })
-            .min_by(|a, b| a.1.total_cmp(&b.1));
-        self.outbox.push((Dest::All, S2C::Melee { id }, false));
-        if let Some((v, _)) = target {
-            self.damage(v, Some(id), MELEE_DAMAGE, Cause::Knife, false, eye);
-        }
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|t| t.0)
     }
 
     pub fn use_killstreak(&mut self, id: u8, target: Option<[f32; 2]>, pilot: bool) {

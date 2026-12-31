@@ -12,3 +12,26 @@ python3 -I tools/convert_characters.py <pack>/glTF assets/characters/characters.
 
 The script keeps the models and clips listed at its top, welds duplicate vertices and gives
 the bare feet a boot material. The game loads it in `crates/client/src/character.rs`.
+
+## The zombie
+
+`zombie.twc` is the zombie of the siege mode: a skeleton, clips and texture of its own. The owner
+of the project supplied it as two `.glb` files (not in the repository): `zombie_low.glb` for the
+battle and `zombie.glb` for the lobby. The game's file is generated from them:
+
+```
+python3 -I tools/build_character.py assets/characters/zombie.twc \
+    --near zombie_low.glb --fine zombie.glb --far 1000 --texture 512 \
+    --grade 1.4,1.1 --no-ink '#e2d8bd,#45443c,#ece3cf'
+```
+
+It holds three models: `Near` (3705 triangles, texture 512x512), `Fine` (14 737 triangles, texture
+1024x1024, the lobby only) and `Far` (999 triangles made from `Near`, coloured by its vertices).
+Eyes, teeth and nose (`--no-ink`: parts of these colours) get no outline.
+
+## Another character with a skeleton of its own
+
+The same script takes any `.glb` with one skeleton and one texture, of however many meshes.
+`crates/client/src/character.rs` (`parse_own`) finds bones by their names. These must be there:
+`Body`, `Hips`, `Abdomen`, `Torso`, `Neck` and, with `.L` and `.R`, `UpperArm`, `LowerArm`, `Fist`,
+`UpperLeg`, `LowerLeg`, `Foot`. Any others (`Jaw`, `Backpack`, `Goggles`) are moved by the clips.

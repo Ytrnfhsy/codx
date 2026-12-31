@@ -36,6 +36,15 @@ pub(super) fn covered_need(needs: impl Iterator<Item = f32>) -> Option<f32> {
     Some(v[k])
 }
 
+/// How much of `len` seconds has gone by, 0..1 (0 before and after).
+pub(crate) fn part(since: f64, len: f64) -> f32 {
+    if since < len {
+        (since / len).clamp(0.0, 1.0) as f32
+    } else {
+        0.0
+    }
+}
+
 impl GameClient {
     /// Server time we render remote players at.
     pub fn render_time(&self) -> f64 {
@@ -163,6 +172,7 @@ impl GameClient {
                 death_time: None,
                 muzzle: Vec3::from_array(p.pos),
                 melee_t: -10.0,
+                flinch_t: -10.0,
                 step_acc: 0.0,
                 reload_since: None,
                 vel: Vec3::ZERO,
@@ -498,6 +508,7 @@ impl GameClient {
                 chute: 0,
                 tilt,
                 bare: self.holstered,
+                flinch: 0.0,
             });
         }
         let _ = now;
@@ -521,16 +532,13 @@ impl GameClient {
                 phase: r.phase,
                 walk: r.walk,
                 sprint: r.sprint,
-                melee: if now - r.melee_t < 0.4 {
-                    ((now - r.melee_t) as f32 / 0.4).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                },
+                melee: part(now - r.melee_t, crate::soldier::melee_time(*id)),
                 reload: r.reload_since.map(|t| (now - t) as f32),
                 protected: r.protected,
                 chute: r.chute,
                 tilt: Quat::IDENTITY,
                 bare: r.holstered,
+                flinch: part(now - r.flinch_t, crate::soldier::FLINCH),
             })
             .collect()
     }
@@ -620,7 +628,7 @@ impl GameClient {
                     0.0
                 };
                 r.sprint += (sprint - r.sprint) * (dt * 7.0).min(1.0);
-                r.phase += moved * 2.2;
+                r.phase += moved * crate::soldier::phase_per_metre(*id, r.walk);
                 if r.alive
                     && !r.silent
                     && r.flags & flags::ON_GROUND != 0
@@ -659,7 +667,13 @@ impl GameClient {
                 from: None,
             });
             let _ = weapon;
-            let r = Ragdoll::new(pos, yaw, stance, vel, team, blow, &mut self.rng);
+            let r = Ragdoll::new(pos, yaw, stance, vel, team, blow, &mut self.rng).falling(
+                id,
+                pos,
+                yaw,
+                blow,
+                &self.world,
+            );
             self.add_ragdoll(id, r);
         }
     }

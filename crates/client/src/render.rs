@@ -1,5 +1,6 @@
 //! 3D rendering of a frame: sky, level, characters, entities, effects and the first-person weapon.
 
+use crate::character::Detail;
 use crate::game::GameClient;
 use crate::mesh::{trs, Materials, ToonMesh};
 use crate::models;
@@ -40,6 +41,8 @@ pub struct Actor {
     pub tilt: Quat,
     /// The weapon put away: drawn with empty hands.
     pub bare: bool,
+    /// How far through a flinch, 0..1.
+    pub flinch: f32,
 }
 
 /// Everything the first-person weapon animation needs.
@@ -47,6 +50,12 @@ pub struct Actor {
 const LOOT_DRAW: f32 = 80.0;
 /// How wide the outline round what the use key would take is, in pixels.
 const GLOW_PX: f32 = 1.75;
+
+/// A body whose middle is this far (m) out of the picture is not drawn: more than its own
+/// size, for its shadow and its gun.
+const OFFSCREEN: f32 = 2.8;
+/// From here on (m, without a scope) a zombie is its simple model.
+const FAR_CROWD: f32 = 16.0;
 
 pub struct VmState {
     pub weapon: WeaponId,
@@ -94,6 +103,17 @@ pub struct View {
 }
 
 impl View {
+    /// Whether any of a ball of radius `r` about `p` may be in the picture.
+    pub fn sees(&self, p: Vec3, r: f32) -> bool {
+        let m = self.matrix;
+        let (x, y, w) = (m.row(0), m.row(1), m.row(3));
+        // the sides of the view; each plane's normal is not of unit length
+        [w + x, w - x, w + y, w - y, w].iter().all(|q| {
+            let n = q.truncate();
+            n.dot(p) + q.w >= -r * n.length()
+        })
+    }
+
     /// World → screen pixels (None if behind the camera).
     pub fn project(&self, p: Vec3) -> Option<Vec2> {
         let c = self.matrix * p.extend(1.0);
@@ -976,8 +996,32 @@ pub fn render_world(
             _ => None,
         })
         .collect();
+    // a siege ends only one way: the zombies still there celebrate
+    let won = (g.mode == toon_shared::Mode::Siege && kc.is_none())
+        .then_some(g.match_end.as_ref())
+        .flatten()
+        .map(|e| (now - e.2) as f32);
+    // (a scope brings them closer)
+    let zoom = (view.fovy * 0.5).tan() / (75f32.to_radians() * 0.5).tan();
     for a in &actors {
+        // nothing of them in the picture: not a bone is worth moving
+        let downed = kc.is_none() && g.remotes.get(&a.id).is_some_and(|r| r.downed);
+        if a.chute == 0 && !downed && !view.sees(a.pos + Vec3::Y, OFFSCREEN) {
+            let f = look_dir(a.yaw, a.pitch);
+            muzzles.push((
+                a.id,
+                a.pos + vec3(0.0, a.stance.height() * 0.65, 0.0) + f * 0.8,
+            ));
+            continue;
+        }
         let has_bomb = a.flags & flags::HAS_BOMB != 0;
+        let dist = a.pos.distance(view.pos);
+        let far = dist * zoom > FAR_CROWD;
+        let outline = if far && !settings.outlines && soldier::is_zombie(a.id) {
+            0.0
+        } else {
+            soldier::outline_at(dist)
+        };
         let pose = SoldierPose {
             pos: a.pos,
             yaw: a.yaw,
@@ -993,9 +1037,11 @@ pub fn render_world(
             has_bomb,
             melee: a.melee,
             reload: a.reload,
-            outline: soldier::outline_at(a.pos.distance(view.pos)),
+            outline,
             tilt: a.tilt,
             bare: a.bare,
+            detail: if far { Detail::Far } else { Detail::Near },
+            flinch: a.flinch,
         };
         // a squadmate seen through walls (battle royale only, where the player turned it
         // on): built once, into the frame and as a silhouette in their colour (not right
@@ -1038,6 +1084,14 @@ pub fn render_world(
                 }
                 muzzle
             }
+            None if soldier::is_zombie(a.id) => match won {
+                Some(t) => {
+                    let t = t + a.id as f32 * 0.7;
+                    soldier::add_zombie(&mut m, &pose, Some((soldier::Act::Victory, t)))
+                }
+                None if far => g.crowd.add(&mut m, &pose, now),
+                None => soldier::add_soldier(&mut m, &pose),
+            },
             None => soldier::add_soldier(&mut m, &pose),
         };
         // knocked down: the shield they hold up in front
@@ -1246,6 +1300,8 @@ pub fn render_viewmodel(
     target: Option<RenderTarget>,
 ) {
     let vm = match &g.killcam {
+        // (a zombie carries no gun)
+        Some(k) if soldier::is_zombie(k.info.killer) => return,
         Some(k) if !k.scoped() => {
             let mut vm = k.vm_state(&g.tuning);
             (vm.sleeve, vm.hand) = g.vm_colors(k.info.killer, k.team);
@@ -1721,6 +1777,8 @@ pub fn draw_model_gallery(mats: &Materials) {
             outline: soldier::OUTLINE,
             tilt: Quat::IDENTITY,
             bare: false,
+            detail: Detail::Near,
+            flinch: 0.0,
         };
         soldier::add_soldier(&mut m, &pose);
     }
@@ -1824,6 +1882,8 @@ pub fn draw_soldier_preview(
             outline: soldier::OUTLINE,
             tilt: Quat::IDENTITY,
             bare: false,
+            detail: Detail::Fine,
+            flinch: 0.0,
         },
     );
     mats.draw_toon(&m);
@@ -1864,8 +1924,16 @@ pub fn lobby_screen_pos(p: Vec3, zoom: f32) -> Vec2 {
 
 /// The battle royale lobby: the players (look id, character) standing on their podiums
 /// over a darkened view of the island.
-/// `turn`: how far our own character is turned round by the player.
-pub fn draw_lobby_scene(mats: &Materials, cast: &[(u8, u8)], t: f32, turn: f32, zoom: f32) {
+/// `turn`: how far our own character is turned round by the player; `horde`: a siege is
+/// chosen, and those it is against come up behind.
+pub fn draw_lobby_scene(
+    mats: &Materials,
+    cast: &[(u8, u8)],
+    t: f32,
+    turn: f32,
+    zoom: f32,
+    horde: bool,
+) {
     // the island behind, dimmed, with a warm light from below
     draw_rectangle(
         0.0,
@@ -1924,7 +1992,63 @@ pub fn draw_lobby_scene(mats: &Materials, cast: &[(u8, u8)], t: f32, turn: f32, 
                 outline: soldier::OUTLINE,
                 tilt: Quat::IDENTITY,
                 bare: false,
+                detail: Detail::Fine,
+                flinch: 0.0,
             },
+        );
+    }
+    // (behind the squad, in the places it leaves free)
+    let spots = [(-1.35, 1.2, 0.25), (1.35, 1.2, -0.2)];
+    for (k, &(x, z, yaw)) in spots.iter().enumerate().skip(cast.len().max(1) - 1) {
+        if !horde {
+            break;
+        }
+        const HORDE: u8 = 248;
+        let look = HORDE + k as u8;
+        soldier::set_skin(look, toon_shared::skins::ZOMBIE);
+        for (y, half, c) in [(-0.45, 0.52, [92, 84, 70]), (-0.59, 0.58, [52, 50, 46])] {
+            m.fill.add_box(
+                &Mat4::from_translation(vec3(x, y, z)),
+                vec3(half, 0.07, half),
+                c,
+            );
+        }
+        // now and then one of them reaches for us
+        let t = (t + k as f32 * 9.0).rem_euclid(18.0);
+        let swing = (t - 1.0) / soldier::melee_time(look) as f32;
+        // and in between it looks about, or does something of its own
+        let act = [(soldier::Act::Special, 5.0), (soldier::Act::Emote, 13.0)]
+            .into_iter()
+            .map(|(a, from)| (a, t - from))
+            .find(|(a, since)| (0.0..a.time()).contains(since));
+        soldier::add_zombie(
+            &mut m,
+            &SoldierPose {
+                pos: vec3(x, -0.38, z),
+                yaw,
+                pitch: 0.0,
+                stance: Stance::Stand,
+                team: Team::Axis,
+                weapon: WeaponId::Uar15,
+                look,
+                time: t + k as f32 * 1.1,
+                phase: 0.0,
+                walk: 0.0,
+                sprint: 0.0,
+                has_bomb: false,
+                melee: if (0.0..1.0).contains(&swing) {
+                    swing
+                } else {
+                    0.0
+                },
+                reload: None,
+                outline: soldier::OUTLINE * 0.6,
+                tilt: Quat::IDENTITY,
+                bare: true,
+                detail: Detail::Fine,
+                flinch: 0.0,
+            },
+            act,
         );
     }
     mats.draw_toon(&m);
