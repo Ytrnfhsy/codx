@@ -906,7 +906,8 @@ mod tests {
         assert_eq!(r.clips.len(), clip::NAMES.len());
         // the two soldiers and every battle royale character
         let pack = (1..toon_shared::skins::count()).filter(|k| !toon_shared::skins::own_body(*k));
-        assert_eq!(r.models.len(), 2 + pack.clone().count());
+        // (and those already replaced, until the last one is and the file goes)
+        assert!(r.models.len() >= 2 + pack.clone().count());
         for k in pack {
             let name = toon_shared::skins::model(k).unwrap();
             assert!(r.models.iter().any(|m| m.name == name), "{name} missing");

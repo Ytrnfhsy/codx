@@ -19,6 +19,9 @@ impl Game {
         p.skin = 1 + self
             .rng
             .below(toon_shared::skins::ZOMBIE_PLAYER as usize - 1) as u8;
+        if toon_shared::skins::own_body(p.skin) {
+            p.skin += 1;
+        }
         let class = DEFAULT_CLASSES[self.rng.below(DEFAULT_CLASSES.len())].1;
         p.loadout = class;
         p.has_loadout = true;

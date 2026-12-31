@@ -508,6 +508,19 @@ fn an_armed_zombie_shoots() {
     assert!(least < full, "not a shot");
 }
 
+/// Bots are the pack's characters only, whatever has been replaced in between.
+#[test]
+fn bots_have_no_bodies_of_their_own() {
+    use toon_shared::skins;
+    let (mut g, _) = game(MapId::Depot, Mode::Tdm, 0);
+    for _ in 0..200 {
+        let id = g.add_bot().expect("no room");
+        let skin = g.p(id).unwrap().skin;
+        assert!((1..skins::ZOMBIE_PLAYER).contains(&skin) && !skins::own_body(skin));
+        g.players[id as usize] = None;
+    }
+}
+
 /// In a siege the squad's people are seen as the characters they picked, with those
 /// characters' hitboxes; bots of the squad and every uniformed mode stay as they were.
 #[test]
