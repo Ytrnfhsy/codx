@@ -14,8 +14,13 @@ use toon_shared::Team;
 pub const CROUCH_DROP: f32 = 0.2;
 /// The same for bodies of their own: their legs are shorter.
 const OWN_CROUCH_DROP: f32 = 0.15;
+/// How high somebody lying down is over the ground (m).
+const PRONE_LIFT: f32 = 0.16;
 /// How far a big head is thrown back to look ahead from the ground (radians).
 const PRONE_LOOK: f32 = 0.45;
+/// The same two for the rogue: the purse on the belt would sink into the ground, and the
+/// hood stand up over the cover they lie behind.
+const ROGUE_PRONE: (f32, f32) = (0.2, 0.15);
 /// Gait cycles per walk-phase cycle (the phase turns 2.2 rad per metre). The chibi legs
 /// are short, so matching their stride exactly would play the clips several times too
 /// fast; the feet slide a little instead and the steps stay calm.
@@ -163,6 +168,7 @@ pub fn colors(model: usize, look: u8) -> Vec<[u8; 3]> {
 pub fn arm_colors(team: Team, look: u8) -> ([u8; 3], [u8; 3]) {
     match skin_of(look) {
         toon_shared::skins::SURVIVOR => return ([128, 112, 88], [240, 187, 161]),
+        toon_shared::skins::ROGUE => return ([62, 60, 88], [235, 182, 162]),
         s if toon_shared::skins::own_body(s) => return ([92, 101, 104], [152, 170, 126]),
         _ => {}
     }
@@ -467,14 +473,19 @@ pub fn add_soldier(m: &mut ToonMesh, p: &SoldierPose) -> Vec3 {
         * Mat4::from_translation(-p.pos)
         * trs(p.pos, p.yaw, 0.0, 0.0);
     let mut lean = 0.0;
+    let (over_ground, prone_look) = match skin_of(p.look) {
+        toon_shared::skins::ROGUE => ROGUE_PRONE,
+        _ => (PRONE_LIFT, PRONE_LOOK),
+    };
     match p.stance {
         Stance::Crouch => {
             local[ids.body].t.y -= if own { OWN_CROUCH_DROP } else { CROUCH_DROP } / SCALE;
             lean = 0.35;
         }
         Stance::Prone => {
-            root =
-                root * Mat4::from_translation(vec3(0.0, 0.16, 0.75)) * Mat4::from_rotation_x(-1.5);
+            root = root
+                * Mat4::from_translation(vec3(0.0, over_ground, 0.75))
+                * Mat4::from_rotation_x(-1.5);
         }
         Stance::Stand => {}
     }
@@ -526,7 +537,7 @@ pub fn add_soldier(m: &mut ToonMesh, p: &SoldierPose) -> Vec3 {
         0.0
     };
     let prone_look = if own && p.stance == Stance::Prone {
-        PRONE_LOOK
+        prone_look
     } else {
         0.0
     };
@@ -913,12 +924,14 @@ mod fit {
     }
 
     /// Every part of a big body stays in its hitbox standing, crouching and lying, with a
-    /// gun in its hands.
+    /// gun in its hands (but for the rogue's clothes: the collar, the coat and the purse on
+    /// the belt are wider than the body in them).
     #[test]
     fn a_big_body_fits_its_hitboxes_in_every_stance() {
         for skin in [
             toon_shared::skins::ZOMBIE_PLAYER,
             toon_shared::skins::SURVIVOR,
+            toon_shared::skins::ROGUE,
         ] {
             fits_in_every_stance(skin);
         }
@@ -928,7 +941,7 @@ mod fit {
         let b = crate::character::body(skin);
         let on = |names: &[&str]| b.rig.on_bones(b.near, names);
         let parts = [
-            on(&["Head", "Jaw"]),
+            on(&["Head", "Jaw", "HoodTip"]),
             on(&["Body", "Hips", "Abdomen", "Torso"]),
         ];
         for stance in [Stance::Stand, Stance::Crouch, Stance::Prone] {
@@ -943,6 +956,9 @@ mod fit {
                 let all = || m.skins[0].1.chunks.iter().flat_map(|c| &c.verts);
                 assert!(all().all(|v| v.position.y > -0.08), "under the ground");
                 for (part, (zone, lo, hi)) in parts.iter().zip(boxes) {
+                    let clothes = skin == toon_shared::skins::ROGUE
+                        && zone == toon_shared::ray::HitZone::Torso;
+                    let least = if clothes { 0.6 } else { 0.85 };
                     let (lo, hi) = (lo - 0.03, hi + 0.03);
                     let (mut inside, mut n) = (0, 0);
                     for (v, _) in all().zip(part).filter(|x| *x.1) {
@@ -952,7 +968,7 @@ mod fit {
                     }
                     let k = inside as f32 / n as f32;
                     println!("{stance:?} {walk} {time} {zone:?}: {k:.2}");
-                    assert!(k > 0.85, "{skin} {stance:?} {walk} {zone:?}: {k}");
+                    assert!(k > least, "{skin} {stance:?} {walk} {zone:?}: {k}");
                 }
             }
         }
@@ -1010,6 +1026,7 @@ mod fit {
             ("Pirate", 1),
             ("Zombie", toon_shared::skins::ZOMBIE_PLAYER),
             ("Survivor", toon_shared::skins::SURVIVOR),
+            ("Rogue", toon_shared::skins::ROGUE),
         ] {
             let mut pose = zombie_pose(0.7, Detail::Near);
             set_skin(pose.look, skin);
