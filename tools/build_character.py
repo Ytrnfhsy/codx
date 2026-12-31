@@ -3,14 +3,15 @@
 
 Usage: python3 -I tools/build_character.py OUT.twc --near low.glb [--fine high.glb]
            [--far TRIANGLES] [--texture PIXELS] [--fine-texture PIXELS]
-           [--grade SATURATION,GAIN] [--no-ink '#rrggbb,...']
+           [--grade SATURATION,GAIN] [--keep-hue] [--no-ink '#rrggbb,...']
 
 * the skeleton is the .glb's own: any bones, in any order, by their names; the clips are the
   first file's, resampled at 30 frames a second;
 * all the meshes of a .glb become one model with one texture (they must share the image);
 * `--far` adds a model of about so many triangles, coloured by its vertices (a crowd in the
   distance needs no texture);
-* `--grade` makes the colours livelier; `--no-ink` names colours of small parts (eyes, teeth)
+* `--grade` makes the colours livelier; with `--keep-hue` those too bright for it stay their own
+  hue (light skin would turn yellow: its red is at the top already); `--no-ink` names colours of small parts (eyes, teeth)
   that get no outline: a part is what hangs together by its triangles.
 
 The format (little endian) is read by `parse` in crates/client/src/character.rs. Needs numpy
@@ -268,6 +269,7 @@ def main():
     a.add_argument("--texture", type=int, default=1024)
     a.add_argument("--fine-texture", type=int, default=1024)
     a.add_argument("--grade", default="1,1")
+    a.add_argument("--keep-hue", action="store_true")
     a.add_argument("--no-ink", default="")
     a = a.parse_args()
     saturation, gain = map(float, a.grade.split(","))
@@ -278,7 +280,10 @@ def main():
         col = sample(np.asarray(raw).astype(float), glb.mesh()[2])
         img = np.asarray(raw.resize((size, size), Image.LANCZOS) if raw.width != size else raw).astype(float)
         grey = (img @ [0.3, 0.59, 0.11])[:, :, None]
-        img = np.clip((grey + (img - grey) * saturation) * gain * ROOM, 0, 255)
+        img = (grey + (img - grey) * saturation) * gain * ROOM
+        if a.keep_hue:
+            img = img / np.maximum(img.max(2, keepdims=True) / 255, 1)
+        img = np.clip(img, 0, 255)
         f = io.BytesIO()
         Image.fromarray(np.rint(img).astype("u1")).save(f, "PNG", optimize=True)
         return img, col, f.getvalue()

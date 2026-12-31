@@ -487,7 +487,11 @@ impl Ids {
 
 /// Every character's texture (PNG files), loaded once with the materials.
 pub fn textures() -> &'static [&'static [u8]] {
-    &zombie().rig.textures
+    static ALL: OnceLock<Vec<&'static [u8]>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let all = [zombie(), survivor()].map(|b| b.rig.textures.clone());
+        all.concat()
+    })
 }
 
 pub fn rig() -> &'static Rig {
@@ -506,12 +510,13 @@ pub fn rig() -> &'static Rig {
 /// shuffle of about 1 m/s.
 const LONG_STEPS: f32 = 2.2;
 
-/// The siege's zombie: a skeleton and clips of its own.
-pub struct Zombie {
+/// A character with a skeleton, clips and textures of its own (`skins::own_body`).
+pub struct Body {
     pub rig: Rig,
     pub idle: usize,
     pub walk: usize,
     pub run: usize,
+    /// (`Idle` for those without the clip: only zombies claw)
     pub attack: usize,
     pub hit: usize,
     pub death: usize,
@@ -526,7 +531,7 @@ pub struct Zombie {
     fine: usize,
 }
 
-impl Zombie {
+impl Body {
     pub fn model(&self, d: Detail) -> usize {
         match d {
             Detail::Far => self.far,
@@ -604,34 +609,54 @@ impl Zombie {
     }
 }
 
-pub fn zombie() -> &'static Zombie {
-    static RIG: OnceLock<Zombie> = OnceLock::new();
-    RIG.get_or_init(|| {
-        let rig = parse_own(include_bytes!("../../../assets/characters/zombie.twc"), 0);
-        let clip = |n: &str| {
-            let at = rig.clips.iter().position(|c| c.name == n);
-            at.unwrap_or_else(|| panic!("zombie: no clip {n}"))
-        };
+/// The body of a character that has one of its own (any other `skin`: the zombie's).
+pub fn body(skin: u8) -> &'static Body {
+    match skin {
+        toon_shared::skins::SURVIVOR => survivor(),
+        _ => zombie(),
+    }
+}
+
+pub fn zombie() -> &'static Body {
+    static BODY: OnceLock<Body> = OnceLock::new();
+    BODY.get_or_init(|| {
+        const FILE: &[u8] = include_bytes!("../../../assets/characters/zombie.twc");
+        Body::new(parse_own(FILE, 0))
+    })
+}
+
+fn survivor() -> &'static Body {
+    static BODY: OnceLock<Body> = OnceLock::new();
+    BODY.get_or_init(|| {
+        const FILE: &[u8] = include_bytes!("../../../assets/characters/survivor.twc");
+        Body::new(parse_own(FILE, zombie().rig.textures.len()))
+    })
+}
+
+impl Body {
+    fn new(rig: Rig) -> Body {
+        let find = |n: &str| rig.clips.iter().position(|c| c.name == n);
+        let clip = |n: &str| find(n).unwrap_or_else(|| panic!("character: no clip {n}"));
         let model = |n: &str| rig.models.iter().position(|m| m.name == n);
-        let mut z = Zombie {
+        let mut z = Body {
             idle: clip("Idle"),
             walk: clip("Walk"),
             run: clip("Run"),
-            attack: clip("Attack"),
+            attack: find("Attack").unwrap_or(clip("Idle")),
             hit: clip("Hit"),
             death: clip("Death"),
             special: clip("IdleSpecial"),
             emote: clip("Emote"),
             victory: clip("Victory"),
             strides: [[1.0; 2]; 2],
-            near: model("Near").expect("zombie: no model"),
+            near: model("Near").expect("character: no model"),
             far: model("Far").unwrap_or(0),
             fine: model("Fine").unwrap_or(0),
             rig,
         };
         z.strides = [z.walk, z.run].map(|c| [0.0, 1.0].map(|long| z.measure(c, long)));
         z
-    })
+    }
 }
 
 /// Clip numbers (same order as `CLIPS` in the converter).
@@ -911,13 +936,17 @@ mod tests {
     }
 
     #[test]
-    fn the_zombie_loads() {
-        let z = zombie();
+    fn bodies_of_their_own_load() {
+        body_loads(zombie(), 3.46);
+        body_loads(survivor(), 3.28);
+    }
+
+    fn body_loads(z: &Body, tall: f32) {
         let tris = |d| z.rig.models[z.model(d)].idx.len() / 3;
         assert!(tris(Detail::Far) <= 1100, "{}", tris(Detail::Far));
-        assert!(tris(Detail::Near) <= 4000, "{}", tris(Detail::Near));
+        assert!(tris(Detail::Near) <= 4500, "{}", tris(Detail::Near));
         assert!(tris(Detail::Fine) > 2 * tris(Detail::Near));
-        assert_eq!(textures().len(), 2);
+        assert_eq!(textures().len(), 4);
         for md in &z.rig.models {
             assert!(md.idx.iter().all(|i| (*i as usize) < md.verts.len()));
             assert!(md.sides.iter().all(|s| (s.0 as usize) < md.spots.len()));
@@ -925,10 +954,10 @@ mod tests {
                 .spots
                 .iter()
                 .all(|s| s.joints.iter().all(|j| (*j as usize) < z.rig.bones.len())));
-            // all three are the same zombie: as tall, feet on the ground
+            // all three are the same character: as tall, feet on the ground
             let y = |f: fn(f32, f32) -> f32, a| md.spots.iter().map(|s| s.p.y).fold(a, f);
             assert!(y(f32::min, 9.0).abs() < 0.05, "{}", md.name);
-            assert!((y(f32::max, 0.0) - 3.46).abs() < 0.1, "{}", md.name);
+            assert!((y(f32::max, 0.0) - tall).abs() < 0.1, "{}", md.name);
         }
         // eyes, teeth and nose have no outline, the rest has
         for d in [Detail::Far, Detail::Near, Detail::Fine] {
@@ -993,10 +1022,15 @@ mod tests {
         assert!(own.bones.iter().any(|b| b.name == "Jaw"));
     }
 
-    /// A zombie's feet stay where they are put down, and its legs do not blur.
+    /// Feet stay where they are put down, and legs do not blur.
     #[test]
-    fn a_zombies_feet_do_not_slide() {
-        let z = zombie();
+    fn feet_do_not_slide() {
+        feet_stay(zombie());
+        feet_stay(survivor());
+    }
+
+    fn feet_stay(z: &Body) {
+        println!("strides {:?}", z.strides);
         // (walking speed is 5.2 m/s; an ordinary zombie goes at 0.86 of it)
         for walk in [0.2, 0.5, 0.86, 1.2] {
             let speed = walk * 5.2;

@@ -2,7 +2,7 @@
 //! models from the character pack (`assets/characters`), by name.
 
 /// (model name in the pack, Ukrainian name, English name)
-pub const SKINS: [(&str, &str, &str); 12] = [
+pub const SKINS: [(&str, &str, &str); 13] = [
     ("", "Солдат", "Soldier"),
     ("Pirate_Male", "Пірат", "Pirate"),
     ("Ninja_Male", "Ніндзя", "Ninja"),
@@ -15,10 +15,13 @@ pub const SKINS: [(&str, &str, &str); 12] = [
     ("Worker_Male", "Селянин", "Peasant"),
     ("Wizard", "Чарівник", "Wizard"),
     ("", "Зомбі", "Zombie"),
+    ("", "Вцілілий", "Survivor"),
 ];
 
 /// A player dressed up as a zombie.
 pub const ZOMBIE_PLAYER: u8 = 11;
+/// A survivor in goggles, with a backpack.
+pub const SURVIVOR: u8 = 12;
 /// Looks nobody can pick: a siege's zombies, with claws and with a gun.
 pub const ZOMBIE: u8 = 100;
 pub const ZOMBIE_GUNNER: u8 = 101;
@@ -26,7 +29,7 @@ pub const ZOMBIE_GUNNER: u8 = 101;
 /// Whether this character has a model, a skeleton and hitboxes of its own (the others
 /// share the pack's).
 pub fn own_body(skin: u8) -> bool {
-    matches!(skin, ZOMBIE_PLAYER | ZOMBIE | ZOMBIE_GUNNER)
+    matches!(skin, ZOMBIE_PLAYER | SURVIVOR | ZOMBIE | ZOMBIE_GUNNER)
 }
 
 pub fn count() -> u8 {

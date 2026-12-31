@@ -342,7 +342,7 @@ impl Ragdoll {
     pub fn draw(&self, m: &mut ToonMesh, look: u8, now: f32, team: Team) {
         let sink = ((self.age - (LIFETIME - 1.5)) / 1.5).clamp(0.0, 1.0) * 0.7;
         if let Some((pos, yaw)) = self.fall {
-            soldier::add_fallen_zombie(m, pos - Vec3::Y * sink, yaw, self.age);
+            soldier::add_fallen(m, look, pos - Vec3::Y * sink, yaw, self.age);
             return;
         }
         let p: [Vec3; N] = std::array::from_fn(|i| self.p[i] - vec3(0.0, sink, 0.0));

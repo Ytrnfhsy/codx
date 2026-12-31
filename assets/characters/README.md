@@ -29,6 +29,19 @@ It holds three models: `Near` (3705 triangles, texture 512x512), `Fine` (14 737 
 1024x1024, the lobby only) and `Far` (999 triangles made from `Near`, coloured by its vertices).
 Eyes, teeth and nose (`--no-ink`: parts of these colours) get no outline.
 
+## The survivor
+
+`survivor.twc` was made the same way from the owner's `survivor2_low.glb` and `survivor2.glb`:
+
+```
+python3 -I tools/build_character.py assets/characters/survivor.twc \
+    --near survivor2_low.glb --fine survivor2.glb --far 1000 --texture 512 \
+    --grade 1.3,1.1 --keep-hue --no-ink '#3a3836'
+```
+
+`Near` has 4490 triangles, `Fine` 15 440, `Far` 999. It has no clip `Attack` (only a siege's zombies
+claw), and two bones more: `Backpack` and `Goggles`.
+
 ## Another character with a skeleton of its own
 
 The same script takes any `.glb` with one skeleton and one texture, of however many meshes.
