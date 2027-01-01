@@ -68,6 +68,8 @@ pub struct MenuState {
     pub followed: Option<u64>,
     /// Our character in the lobby: turned round, the camera brought closer, a drag.
     pub turn: f32,
+    /// When the podiums were last drawn (s).
+    pub stood: f32,
     pub zoom: f32,
     pub drag: Option<Vec2>,
     /// Where «Back» leads from the host, browser and settings pages.
@@ -116,6 +118,7 @@ impl MenuState {
             nothing_found: None,
             followed: None,
             turn: 0.0,
+            stood: 0.0,
             zoom: 0.0,
             drag: None,
             back: Page::Lobby,

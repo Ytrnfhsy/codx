@@ -11,6 +11,7 @@ use crate::mesh::{shade, shade_bold, shade_soft, ToonMesh};
 use macroquad::models::Vertex;
 use macroquad::prelude::*;
 use std::f32::consts::{PI, TAU};
+use std::ops::Range;
 use std::sync::OnceLock;
 
 const DATA: &[u8] = include_bytes!("../../../assets/characters/characters.bin");
@@ -85,7 +86,34 @@ enum Skin {
     Vertices,
     /// Number in `textures()`.
     Texture(usize),
+    /// One colour per vertex, and no light falls on it: it glows.
+    Glow,
 }
+
+/// A piece of a model that is seen at times and at times not.
+struct Part {
+    /// Its triangles in `idx` and in `hull_idx`.
+    idx: Range<usize>,
+    hull: Range<usize>,
+    /// Whether it is seen as a rule, and when it is the other way round: in which clip,
+    /// from what second to what second.
+    seen: bool,
+    except: Vec<(usize, Range<f32>)>,
+}
+
+impl Part {
+    fn seen(&self, at: Moment) -> bool {
+        let turned = |(c, t): (usize, f32)| {
+            let mut e = self.except.iter();
+            e.any(|(clip, time)| *clip == c && time.contains(&t))
+        };
+        self.seen != at.is_some_and(turned)
+    }
+}
+
+/// The clip being played and how many seconds of it have passed; None for everything that
+/// is not a clip played for show (all fighting).
+pub type Moment = Option<(usize, f32)>;
 
 pub struct Model {
     pub name: String,
@@ -98,6 +126,8 @@ pub struct Model {
     idx: Vec<u16>,
     /// Triangles over spots (the outline hull).
     hull_idx: Vec<u16>,
+    /// (one after another, all the triangles)
+    parts: Vec<Part>,
     skin: Skin,
     /// Its number in `shapes`, for the graphics card to bend it.
     shape: usize,
@@ -110,6 +140,9 @@ struct Scratch {
     spots: Vec<(Mat4, Vec3)>,
     /// Place, normal, light on white.
     sides: Vec<(Vec3, Vec3, [u8; 4])>,
+    /// Triangles of the parts that are seen.
+    idx: Vec<u16>,
+    hull_idx: Vec<u16>,
 }
 
 thread_local! {
@@ -131,7 +164,7 @@ pub enum Light {
 const OUTLINE_BACK: f32 = 0.2;
 
 /// Most bones a character bent by the graphics card may have.
-pub const MAX_BONES: usize = 26;
+pub const MAX_BONES: usize = 27;
 
 /// What the light falls on where a texture has the colour: it brightens by up to 255 / 220,
 /// which `tools/build_character.py` left room for.
@@ -206,6 +239,8 @@ pub struct Rig {
     pub ids: Ids,
     /// (PNG files)
     textures: Vec<&'static [u8]>,
+    /// The bone from which what glows lights up the rest.
+    pub light: Option<usize>,
 }
 
 struct Reader<'a> {
@@ -348,9 +383,16 @@ fn parse(d: &[u8]) -> Rig {
         }
         let ni = r.u32() as usize;
         let idx: Vec<u16> = (0..ni).map(|_| r.u16()).collect();
+        let hull_idx = hull(&spots, &sides, &verts, &idx);
         models.push(Model {
             skin: Skin::Materials,
-            hull_idx: hull(&spots, &sides, &verts, &idx),
+            parts: vec![Part {
+                idx: 0..idx.len(),
+                hull: 0..hull_idx.len(),
+                seen: true,
+                except: Vec::new(),
+            }],
+            hull_idx,
             shape: usize::MAX,
             name,
             mats,
@@ -367,6 +409,7 @@ fn parse(d: &[u8]) -> Rig {
         models,
         ids,
         textures: Vec::new(),
+        light: None,
     }
 }
 
@@ -396,7 +439,7 @@ fn hull(spots: &[Spot], sides: &[(u16, Vec3)], verts: &[Vert], idx: &[u16]) -> V
 /// first texture is number `first` in `textures()`.
 fn parse_own(d: &'static [u8], first: usize, shape: usize) -> Rig {
     let mut r = Reader { d, at: 0 };
-    assert_eq!(r.bytes(4), b"TWC3", "character: bad header");
+    assert_eq!(r.bytes(4), b"TWC4", "character: bad header");
     let bones: Vec<Bone> = (0..r.u8() as usize)
         .map(|i| Bone {
             name: r.str(),
@@ -444,6 +487,7 @@ fn parse_own(d: &'static [u8], first: usize, shape: usize) -> Rig {
         let name = r.str();
         let skin = match r.u8() {
             255 => Skin::Vertices,
+            254 => Skin::Glow,
             t => Skin::Texture(first + t as usize),
         };
         let spots: Vec<Spot> = (0..r.u16())
@@ -460,7 +504,7 @@ fn parse_own(d: &'static [u8], first: usize, shape: usize) -> Rig {
             .map(|_| {
                 let side = side(&mut sides, r.u16(), r.normal());
                 let (mut color, mut uv) = ([0; 3], Vec2::ZERO);
-                if skin == Skin::Vertices {
+                if matches!(skin, Skin::Vertices | Skin::Glow) {
                     color = std::array::from_fn(|_| r.u8());
                 } else {
                     uv = crate::mesh::skin_uv(vec2(r.u16() as f32, r.u16() as f32) / 65535.0);
@@ -474,8 +518,27 @@ fn parse_own(d: &'static [u8], first: usize, shape: usize) -> Rig {
             })
             .collect();
         let idx: Vec<u16> = (0..r.u32()).map(|_| r.u16()).collect();
+        let mut hull_idx = Vec::new();
+        let mut from = 0;
+        let parts = (0..r.u8())
+            .map(|_| {
+                let range = from..from + r.u32() as usize;
+                from = range.end;
+                let ink = hull_idx.len();
+                hull_idx.extend(hull(&spots, &sides, &verts, &idx[range.clone()]));
+                Part {
+                    idx: range,
+                    hull: ink..hull_idx.len(),
+                    seen: r.u8() != 0,
+                    except: (0..r.u8())
+                        .map(|_| (r.u8() as usize, r.f32()..r.f32()))
+                        .collect(),
+                }
+            })
+            .collect();
         models.push(Model {
-            hull_idx: hull(&spots, &sides, &verts, &idx),
+            hull_idx,
+            parts,
             name,
             mats: Vec::new(),
             spots,
@@ -487,12 +550,14 @@ fn parse_own(d: &'static [u8], first: usize, shape: usize) -> Rig {
         });
     }
     let ids = Ids::of(&bones);
+    let light = Some(r.u8() as usize).filter(|b| *b < nb);
     Rig {
         bones,
         clips,
         models,
         ids,
         textures,
+        light,
     }
 }
 
@@ -575,22 +640,46 @@ pub struct Body {
     pub near: usize,
     far: usize,
     fine: usize,
-    /// A thing it has to play with (a coin, a drone), and for every clip whether it does:
-    /// the thing's bone goes somewhere then. In the others it is not drawn.
-    prop: Option<(usize, Vec<bool>)>,
+    /// What is seen only in some of its clips, and then only for a while (a coin, a drone,
+    /// its bones in an electric shock).
+    extras: Vec<usize>,
     pub looks: Looks,
 }
 
 impl Body {
-    /// The thing it plays with in this clip.
-    pub fn prop(&self, clip: usize) -> Option<usize> {
-        let (model, plays) = self.prop.as_ref()?;
-        plays[clip].then_some(*model)
+    /// The extra things to draw at this moment.
+    pub fn extras(&self, at: Moment) -> impl Iterator<Item = usize> + '_ {
+        let seen = move |m: &usize| self.rig.models[*m].parts.iter().any(|p| p.seen(at));
+        self.extras.iter().copied().filter(seen)
     }
 
-    /// Whether it has a thing to play with at all.
-    pub fn plays(&self) -> bool {
-        self.prop.is_some()
+    /// Whether it has something extra to show (in this clip; in any).
+    pub fn shows(&self, clip: Option<usize>) -> bool {
+        let mut parts = self.extras.iter().flat_map(|m| &self.rig.models[*m].parts);
+        parts.any(|p| p.except.iter().any(|e| clip.is_none_or(|c| c == e.0)))
+    }
+
+    /// When something of it glows in this clip (s).
+    fn glows(&self, clip: usize) -> impl Iterator<Item = &Range<f32>> {
+        let models = self.extras.iter().map(|m| &self.rig.models[*m]);
+        let parts = models
+            .filter(|m| m.skin == Skin::Glow)
+            .flat_map(|m| &m.parts);
+        let times = parts.flat_map(|p| &p.except);
+        times.filter(move |e| e.0 == clip).map(|e| &e.1)
+    }
+
+    /// How strongly it lights up what is near (0 to 1). It comes on and goes off gently
+    /// and does not flicker: flashes harm some people.
+    pub fn glow(&self, at: Moment) -> f32 {
+        let Some((clip, t)) = at else { return 0.0 };
+        let k = |g: &Range<f32>| ((t - g.start) / 0.15).min((g.end - t) / 0.3);
+        self.glows(clip).map(k).fold(0.0, f32::max).min(1.0)
+    }
+
+    /// Whether something began to glow between these two seconds of a clip.
+    pub fn sparks(&self, clip: usize, from: f32, to: f32) -> bool {
+        self.glows(clip).any(|g| from < g.start && g.start <= to)
     }
 
     pub fn model(&self, d: Detail) -> usize {
@@ -691,7 +780,7 @@ pub struct Looks {
 const PRONE: (f32, f32) = (0.16, 0.45);
 
 /// (the zombie first: it is also the siege's)
-const KINDS: [Kind; 4] = [
+const KINDS: [Kind; 5] = [
     Kind {
         skin: toon_shared::skins::ZOMBIE_PLAYER,
         file: include_bytes!("../../../assets/characters/zombie.twc"),
@@ -724,6 +813,15 @@ const KINDS: [Kind; 4] = [
         looks: Looks {
             arms: ([44, 50, 74], [226, 172, 150]),
             prone: PRONE,
+        },
+    },
+    Kind {
+        skin: toon_shared::skins::ELECTRO,
+        file: include_bytes!("../../../assets/characters/electro.twc"),
+        looks: Looks {
+            arms: ([36, 72, 118], [196, 146, 92]),
+            // (so that the tools on the belt do not sink into the ground)
+            prone: (0.2, 0.34),
         },
     },
 ];
@@ -772,16 +870,9 @@ impl Body {
             near: model("Near").expect("character: no model"),
             far: model("Far").unwrap_or(0),
             fine: model("Fine").unwrap_or(0),
-            prop: model("Prop").map(|m| {
-                let b = rig.models[m].spots[0].joints[0] as usize;
-                let goes = |c: &Clip| {
-                    let at = |k: &[Xf]| k[b].t;
-                    let keys = c.keys.chunks(rig.bones.len());
-                    keys.clone()
-                        .any(|k| at(k).distance(at(&c.keys)) * SCALE > 0.01)
-                };
-                (m, rig.clips.iter().map(goes).collect())
-            }),
+            extras: (0..rig.models.len())
+                .filter(|m| rig.models[*m].parts.iter().all(|p| !p.seen))
+                .collect(),
             looks,
             rig,
         };
@@ -933,6 +1024,7 @@ impl Rig {
         outline: f32,
         light: Light,
         tidy: bool,
+        at: Moment,
     ) {
         // (a match for every vertex, not a function pointer: that is not inlined, and made
         // a zombie half as dear again)
@@ -941,8 +1033,15 @@ impl Rig {
             Light::Bold => shade_bold(c, n),
             Light::Soft => shade_soft(c, n),
         };
+        let near = m.glow;
+        let glowing = |c: [u8; 4], p: Vec3, n: Vec3| match near {
+            Some((at, k)) => crate::mesh::glowing(c, p, n, at, k),
+            None => c,
+        };
         let md = &self.models[model];
-        if let (true, Skin::Texture(texture), Light::Bold) = (m.gpu_bones, md.skin, light) {
+        let whole = md.parts.iter().all(|p| p.seen(at));
+        let gpu = m.gpu_bones && whole;
+        if let (true, Skin::Texture(texture), Light::Bold) = (gpu, md.skin, light) {
             let mut bones = [Vec4::ZERO; 3 * MAX_BONES];
             let all = g.iter().zip(&self.bones);
             for (rows, (x, b)) in bones.as_chunks_mut::<3>().0.iter_mut().zip(all) {
@@ -964,7 +1063,20 @@ impl Rig {
                  bones,
                  spots,
                  sides,
+                 idx: some,
+                 hull_idx: some_hull,
              }| {
+                // (the vertices of what is not seen stay: no triangle needs them)
+                let (mut idx, mut hull_idx) = (&md.idx, &md.hull_idx);
+                if !whole {
+                    some.clear();
+                    some_hull.clear();
+                    for p in md.parts.iter().filter(|p| p.seen(at)) {
+                        some.extend(&md.idx[p.idx.clone()]);
+                        some_hull.extend(&md.hull_idx[p.hull.clone()]);
+                    }
+                    (idx, hull_idx) = (some, some_hull);
+                }
                 bones.clear();
                 bones.extend(
                     g.iter()
@@ -993,14 +1105,14 @@ impl Rig {
                 sides.extend(md.sides.iter().map(|&(spot, n)| {
                     let (mm, p) = &spots[spot as usize];
                     let n = mm.transform_vector3(n).normalize_or_zero();
-                    (*p, n, lit(WHITE, n))
+                    (*p, n, glowing(lit(WHITE, n), *p, n))
                 }));
                 let fill = match md.skin {
                     Skin::Texture(t) => m.skin(t),
                     _ => &mut m.fill,
                 };
                 fill.add_vertices(
-                    &md.idx,
+                    idx,
                     md.verts.iter().map(|v| {
                         let (p, n, white) = sides[v.side as usize];
                         let color = match md.skin {
@@ -1008,18 +1120,24 @@ impl Rig {
                                 let c = colors.get(v.mat as usize).copied();
                                 lit(c.unwrap_or([255, 0, 255]), n)
                             }
-                            Skin::Vertices => lit(v.color, n),
+                            Skin::Vertices => glowing(lit(v.color, n), p, n),
+                            Skin::Glow => [v.color[0], v.color[1], v.color[2], 255],
                             Skin::Texture(_) => white,
                         };
                         Vertex {
                             position: p,
                             uv: v.uv,
                             color,
-                            normal: n.extend(0.0),
+                            // (without a normal there is no shadow on it either)
+                            normal: if md.skin == Skin::Glow {
+                                Vec4::ZERO
+                            } else {
+                                n.extend(0.0)
+                            },
                         }
                     }),
                 );
-                if outline > 0.0 {
+                if outline > 0.0 && !hull_idx.is_empty() {
                     let ink = m.ink.unwrap_or(crate::mesh::OUTLINE);
                     let ink = [ink[0], ink[1], ink[2], 255];
                     // (told to the shader by a texture place nothing else has)
@@ -1029,7 +1147,7 @@ impl Rig {
                         Vec2::ZERO
                     };
                     m.outline.add_vertices(
-                        &md.hull_idx,
+                        hull_idx,
                         md.spots.iter().zip(spots.iter()).map(|(v, (mm, p))| {
                             let out = mm.transform_vector3(v.on).normalize_or_zero();
                             Vertex {
@@ -1092,6 +1210,7 @@ mod tests {
         body_loads(body(toon_shared::skins::SURVIVOR), 3.28);
         body_loads(body(toon_shared::skins::ROGUE), 3.27);
         body_loads(body(toon_shared::skins::CYBER), 3.27);
+        body_loads(body(toon_shared::skins::ELECTRO), 3.26);
         for k in KINDS {
             assert!(toon_shared::skins::own_body(k.skin));
         }
@@ -1121,7 +1240,7 @@ mod tests {
         assert!(tris(Detail::Far) <= 1100, "{}", tris(Detail::Far));
         assert!(tris(Detail::Near) <= 4500, "{}", tris(Detail::Near));
         assert!(tris(Detail::Fine) > 2 * tris(Detail::Near));
-        for md in z.rig.models.iter().filter(|m| m.name != "Prop") {
+        for md in z.rig.models.iter().filter(|m| m.parts[0].seen) {
             assert!(md.idx.iter().all(|i| (*i as usize) < md.verts.len()));
             assert!(md.sides.iter().all(|s| (s.0 as usize) < md.spots.len()));
             assert!(md

@@ -790,6 +790,7 @@ async fn menu_frame(app: &mut App, input: &FrameInput) -> Flow {
         server,
         focus,
         grabbed,
+        audio,
         ..
     } = app;
     let FrameInput {
@@ -817,10 +818,16 @@ async fn menu_frame(app: &mut App, input: &FrameInput) -> Flow {
         }
         if menu.page == menu::Page::Lobby {
             let _p = toon_shared::prof::scope("  menu: lobby podiums");
+            let now = clock::now() as f32;
+            let before = std::mem::replace(&mut menu.stood, now);
+            // (only our own is heard, and nothing that went by while we were elsewhere)
+            if now - before < 0.5 && soldier::Act::crackles(settings.skin, before, now) {
+                audio.play(audio::Sfx::Zap, 0.5);
+            }
             render::draw_lobby_scene(
                 mats,
                 &lobby::cast(menu, settings),
-                clock::now() as f32,
+                now,
                 menu.turn,
                 menu.zoom,
                 lobby::mode(menu, settings) == "siege",

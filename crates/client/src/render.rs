@@ -1989,15 +1989,18 @@ pub fn draw_lobby_scene(
     for (k, &(look, skin)) in cast.iter().take(LOBBY_SPOTS.len()).enumerate() {
         let (x, z) = LOBBY_SPOTS[k];
         let pos = vec3(x, 0.0, z);
+        // (whoever has something to play with takes it out now and then)
+        let act = soldier::Act::in_lobby(skin, t + k as f32 * 7.0);
         // the podium
+        let top = if k == 0 {
+            [235, 190, 60]
+        } else {
+            [70, 90, 130]
+        };
         m.fill.add_box(
             &Mat4::from_translation(pos + vec3(0.0, -0.12, 0.0)),
             vec3(0.6, 0.12, 0.6),
-            if k == 0 {
-                [235, 190, 60]
-            } else {
-                [70, 90, 130]
-            },
+            soldier::shone_on(top, skin, act),
         );
         m.fill.add_box(
             &Mat4::from_translation(pos + vec3(0.0, -0.3, 0.0)),
@@ -2007,8 +2010,6 @@ pub fn draw_lobby_scene(
         soldier::set_skin(look, skin);
         // each stands a little differently, turned a bit towards the middle
         let turn = x * 0.12 + (t * 0.4 + k as f32).sin() * 0.06 + if k == 0 { turn } else { 0.0 };
-        // (whoever has something to play with takes it out now and then)
-        let act = soldier::Act::in_lobby(skin, t + k as f32 * 7.0);
         soldier::add_acting(
             &mut m,
             &SoldierPose {
