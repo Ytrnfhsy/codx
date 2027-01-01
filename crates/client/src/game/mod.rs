@@ -1361,6 +1361,11 @@ impl GameClient {
         }
     }
 
+    /// What a team is called: by the character it is made of this match.
+    pub fn side_called(&self, team: Team) -> &'static str {
+        toon_shared::skins::side_name(team, self.gs.sides)
+    }
+
     /// A team's colour as we see it (see [`Self::seen_team`]).
     pub fn tcol(&self, team: Team) -> Color {
         crate::models::team_color(self.seen_team(team))

@@ -62,3 +62,74 @@ pub fn model(skin: u8) -> Option<&'static str> {
         .map(|s| s.0)
         .filter(|m| !m.is_empty())
 }
+
+/// Characters that whole teams are made of, in the modes with two teams: everybody of a
+/// team looks the same, and the other team is another character. Those with bodies of
+/// their own only, so that both teams have the same hitboxes.
+/// (character, Ukrainian plural and its genitive, English plural)
+pub const SIDES: [(u8, &str, &str, &str); 5] = [
+    (ZOMBIE_PLAYER, "Зомбі", "Зомбі", "Zombies"),
+    (SURVIVOR, "Вцілілі", "Вцілілих", "Survivors"),
+    (ROGUE, "Плути", "Плутів", "Rogues"),
+    (CYBER, "Кібери", "Кіберів", "Cybers"),
+    (ELECTRO, "Електрики", "Електриків", "Electricians"),
+];
+
+/// Who plays against whom: the characters of the two teams (0: soldiers in uniform).
+pub type Sides = [u8; 2];
+
+fn side(
+    team: crate::Team,
+    sides: Sides,
+) -> Option<&'static (u8, &'static str, &'static str, &'static str)> {
+    let skin = sides.get(team.index())?;
+    SIDES.iter().find(|s| s.0 == *skin)
+}
+
+/// The character `team` is made of (0: soldiers in uniform).
+pub fn side_skin(team: crate::Team, sides: Sides) -> u8 {
+    sides.get(team.index()).copied().unwrap_or(0)
+}
+
+/// What `team` is called: by its character, or as soldiers.
+pub fn side_name(team: crate::Team, sides: Sides) -> &'static str {
+    side(team, sides).map_or_else(|| team.name(), |s| crate::lang::t(s.1, s.3))
+}
+
+/// The same after "for" and "against" (Ukrainian has another form of it there).
+pub fn side_name_of(team: crate::Team, sides: Sides) -> &'static str {
+    side(team, sides).map_or_else(|| team.name(), |s| crate::lang::t(s.2, s.3))
+}
+
+/// Two different characters for a match, and not the two of the one before.
+pub fn draw_sides(rng: &mut crate::rng::Rng, last: Sides) -> Sides {
+    loop {
+        let a = rng.below(SIDES.len());
+        let b = (a + 1 + rng.below(SIDES.len() - 1)) % SIDES.len();
+        let new = [SIDES[a].0, SIDES[b].0];
+        if new != last && new != [last[1], last[0]] {
+            return new;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn teams_are_never_the_same_character() {
+        let mut rng = crate::rng::Rng::new(3);
+        let (mut last, mut seen) = ([0; 2], std::collections::BTreeSet::new());
+        for _ in 0..2000 {
+            let new = draw_sides(&mut rng, last);
+            assert!(new[0] != new[1] && new.iter().all(|s| own_body(*s)));
+            let pair = |s: Sides| (s[0].min(s[1]), s[0].max(s[1]));
+            assert_ne!(pair(new), pair(last), "twice in a row");
+            seen.insert(new);
+            last = new;
+        }
+        // every pair comes, on either side
+        assert_eq!(seen.len(), SIDES.len() * (SIDES.len() - 1));
+    }
+}

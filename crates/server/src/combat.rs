@@ -224,9 +224,14 @@ impl Game {
                 continue;
             }
             let (pos, yaw, stance) = p.rewound(when.0 + along as f64 * when.1);
-            if let Some((dist, zone)) =
-                ray_player(o, d, pos, yaw, (p.build(self.mode), stance), best)
-            {
+            if let Some((dist, zone)) = ray_player(
+                o,
+                d,
+                pos,
+                yaw,
+                (p.build(self.mode, self.sides), stance),
+                best,
+            ) {
                 if dist < best {
                     best = dist;
                     hit = Hit::Player(p.id, dist, zone);
@@ -596,7 +601,7 @@ impl Game {
                 Hit::Player(v, _, zone) => {
                     let head = match self.players[v as usize]
                         .as_ref()
-                        .map(|p| p.build(self.mode))
+                        .map(|p| p.build(self.mode, self.sides))
                     {
                         Some(Build::Big) => toon_shared::arcade::BIG_HEAD,
                         _ => def.head_mult,

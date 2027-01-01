@@ -218,6 +218,9 @@ fn play_with(
     cfg.threads = threads;
     let mut g = Game::new(cfg);
     g.rng = Rng::new(seed);
+    // (and the pair drawn by the clock in `new`: the next one is never the same as it)
+    g.sides_rng = Rng::new(seed ^ 1);
+    g.sides = [0; 2];
     g.everyone_watches = everyone_watches;
     g.change_map(map, mode);
     let mut human = human.then(|| {

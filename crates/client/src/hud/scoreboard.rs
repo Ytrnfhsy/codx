@@ -120,7 +120,7 @@ impl GameClient {
             let y = top + 80.0;
             let c = self.tcol(*team);
             ui.bold(
-                &format!("{}  {}", team.name(), self.scores[team.index()]),
+                &format!("{}  {}", self.side_called(*team), self.scores[team.index()]),
                 x,
                 y,
                 18,

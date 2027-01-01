@@ -489,8 +489,11 @@ fn an_armed_zombie_shoots() {
     let (mut g, me, z) = with_foe(Foe::Gunner, 9.0);
     let p = g.p(z).unwrap();
     assert!(!p.holstered);
-    assert_eq!(p.look(Mode::Siege), toon_shared::skins::ZOMBIE_GUNNER);
-    assert_eq!(p.build(Mode::Siege), toon_shared::ray::Build::Big);
+    assert_eq!(
+        p.look(Mode::Siege, g.sides),
+        toon_shared::skins::ZOMBIE_GUNNER
+    );
+    assert_eq!(p.build(Mode::Siege, g.sides), toon_shared::ray::Build::Big);
     let full = p.weapon().mag;
     let mut least = full;
     for _ in 0..(12.0 / TICK_DT) as usize {
@@ -522,7 +525,8 @@ fn bots_have_no_bodies_of_their_own() {
 }
 
 /// In a siege the squad's people are seen as the characters they picked, with those
-/// characters' hitboxes; bots of the squad and every uniformed mode stay as they were.
+/// characters' hitboxes; bots of the squad are soldiers, and in the modes with two teams
+/// everybody is what their team is.
 #[test]
 fn a_picked_character_is_seen_in_a_siege() {
     use toon_shared::{ray::Build, skins};
@@ -530,14 +534,14 @@ fn a_picked_character_is_seen_in_a_siege() {
     g.handle(me, C2S::SetSkin(skins::ZOMBIE_PLAYER));
     run(&mut g, 1.0);
     let p = g.p(me).unwrap();
-    assert_eq!(p.look(Mode::Siege), skins::ZOMBIE_PLAYER);
-    assert_eq!(p.build(Mode::Siege), Build::Big);
-    assert_eq!(p.look(Mode::Br), skins::ZOMBIE_PLAYER);
-    assert_eq!(p.look(Mode::Tdm), 0);
-    assert_eq!(p.build(Mode::Tdm), Build::Soldier);
+    assert_eq!(p.look(Mode::Siege, g.sides), skins::ZOMBIE_PLAYER);
+    assert_eq!(p.build(Mode::Siege, g.sides), Build::Big);
+    assert_eq!(p.look(Mode::Br, g.sides), skins::ZOMBIE_PLAYER);
+    let teams = [skins::CYBER, skins::ROGUE];
+    assert_eq!(p.look(Mode::Tdm, teams), skins::CYBER);
     for b in g.players.iter().flatten().filter(|p| p.is_bot()) {
         if b.team == Team::Allies {
-            assert_eq!(b.look(Mode::Siege), 0);
+            assert_eq!(b.look(Mode::Siege, g.sides), 0);
         }
     }
     // the looks of attackers cannot be asked for
@@ -551,7 +555,7 @@ fn a_zombie_walks_up_and_claws_but_never_shoots() {
     let (mut g, me, z) = with_zombie(1.2);
     let p = g.p(z).unwrap();
     assert!(p.holstered);
-    assert_eq!(p.build(Mode::Siege), toon_shared::ray::Build::Big);
+    assert_eq!(p.build(Mode::Siege, g.sides), toon_shared::ray::Build::Big);
     let (mut swung, mut hurt) = (None, None);
     for k in 0..(8.0 / TICK_DT) as usize {
         g.tick(TICK_DT);
@@ -593,4 +597,33 @@ fn a_step_back_saves_from_the_claws() {
     }
     assert!(g.p(z).unwrap().arcade.claw.is_none());
     assert_eq!(g.p(me).unwrap().hp, 500.0);
+}
+
+/// Two teams: all of one the same character, all of the other another one, with that
+/// character's hitboxes; the clients are told, and the next match has other characters.
+#[test]
+fn a_team_is_made_of_one_character() {
+    use toon_shared::{ray::Build, skins};
+    for mode in [Mode::Tdm, Mode::Sab, Mode::Gun, Mode::Dom] {
+        let (mut g, me) = game(MapId::Depot, mode, 7);
+        let sides = g.sides;
+        assert!(sides[0] != sides[1] && g.settings().sides == sides);
+        // (whatever they picked for themselves)
+        g.handle(me, C2S::SetSkin(skins::ROGUE));
+        run(&mut g, 1.0);
+        for p in g.players.iter().flatten().filter(|p| p.team.is_playing()) {
+            assert_eq!(p.look(mode, sides), sides[p.team.index()]);
+            assert_eq!(p.build(mode, sides), Build::Big);
+        }
+        g.outbox.clear();
+        g.change_map(MapId::Depot, mode);
+        assert!(g.sides != sides && g.sides != [sides[1], sides[0]]);
+        let told = g.outbox.iter().find_map(|o| match &o.1 {
+            S2C::MapChange { settings, .. } => Some(settings.sides),
+            _ => None,
+        });
+        assert_eq!(told, Some(g.sides));
+    }
+    let (g, _) = game(MapId::Depot, Mode::Siege, 0);
+    assert_eq!(g.sides, [0; 2]);
 }

@@ -122,7 +122,7 @@ impl Game {
     /// playing (in which squad) or watching.
     pub fn side_name(&self, p: &Player) -> String {
         if self.mode != Mode::Br || !p.team.is_playing() {
-            return p.team.name().to_string();
+            return self.side_called(p.team).to_string();
         }
         if p.squad != 0 {
             toon_shared::tr!("загін {}", "squad {}", p.squad)
@@ -222,13 +222,41 @@ impl Game {
             }
         }
         let (mode, map, round) = (self.mode, self.map.id, self.round);
-        self.center_all(
-            || match mode {
-                Mode::Sab => tr!("{} — раунд {round}", "{} — round {round}", mode.name()),
-                _ => format!("{} — {}", mode.name(), map.name()),
-            },
-            pre as f32,
-        );
+        let sided = self.sides != [0; 2];
+        let text = || match mode {
+            Mode::Sab => tr!("{} — раунд {round}", "{} — round {round}", mode.name()),
+            _ if sided => mode.name().to_string(),
+            _ => format!("{} — {}", mode.name(), map.name()),
+        };
+        if !sided {
+            return self.center_all(text, pre as f32);
+        }
+        // everybody is told whom they play for, and against whom
+        let sides = self.sides;
+        let side = |t| toon_shared::skins::side_name_of(t, sides);
+        for team in [Team::Allies, Team::Axis, Team::Spectator] {
+            self.say(Dest::Team(team), || {
+                let (a, b) = match team {
+                    Team::Axis => (Team::Axis, Team::Allies),
+                    _ => (Team::Allies, Team::Axis),
+                };
+                let who = if team.is_playing() {
+                    tr!(
+                        "ти за {} проти {}",
+                        "you are with the {} against the {}",
+                        side(a),
+                        side(b)
+                    )
+                } else {
+                    let first = toon_shared::skins::side_name(a, sides);
+                    tr!("{first} проти {}", "{first} against {}", side(b))
+                };
+                S2C::Center {
+                    text: format!("{}: {who}", text()),
+                    secs: pre as f32,
+                }
+            });
+        }
     }
 
     pub fn reset_bomb(&mut self) {
@@ -263,8 +291,14 @@ impl Game {
         }
         self.state = MatchState::PostMatch;
         self.state_end = self.time + self.cfg.postmatch_time as f64;
+        let sides = self.sides;
         let text = || match winner {
-            Some(t) => tr!("{} перемагають! {}", "{} win! {}", t.name(), pick(reason)),
+            Some(t) => tr!(
+                "{} перемагають! {}",
+                "{} win! {}",
+                toon_shared::skins::side_name(t, sides),
+                pick(reason)
+            ),
             None => tr!("Нічия! {}", "Draw! {}", pick(reason)),
         };
         self.logf(format!(
@@ -392,6 +426,7 @@ impl Game {
             self.wreck = toon_shared::destruct::Wreck::new(&self.map);
         }
         self.mode = mode;
+        self.draw_sides();
         self.state = MatchState::Warmup;
         self.match_started = false;
         self.scores = [0, 0];
@@ -484,7 +519,7 @@ impl Game {
             } else {
                 p.loadout.primary
             },
-            skin: p.skin,
+            skin: p.look(self.mode, self.sides),
             damage: p.br_dmg.round(),
             revives: p.ms.revives,
             place: places.rank.get(&p.id).copied().unwrap_or(0),

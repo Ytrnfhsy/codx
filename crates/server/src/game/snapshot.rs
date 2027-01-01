@@ -248,7 +248,7 @@ impl Game {
                 },
             weapon: p.weapon().id,
             flags: f,
-            skin: p.look(self.mode),
+            skin: p.look(self.mode, self.sides),
             squad: p.squad,
         }
     }

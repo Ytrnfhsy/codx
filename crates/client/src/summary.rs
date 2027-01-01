@@ -422,7 +422,7 @@ impl GameClient {
                     m.weapon.def().name()
                 )
             } else {
-                format!("{} · {}", m.team.name(), m.weapon.def().name())
+                format!("{} · {}", self.side_called(m.team), m.weapon.def().name())
             };
             let lw = ui.width(&line, fs(18.0), false);
             ui.text(&line, mx + (mw - lw) / 2.0, my + 622.0 * k, fs(18.0), MUTED);

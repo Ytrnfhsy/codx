@@ -5,7 +5,7 @@
 A multiplayer first-person shooter that plays like **Call of Duty 4: Modern Warfare**
 (22 guns from a pistol to an RPG and a bow, killstreaks, aiming down sights, sprinting, crouching and lying prone, grenades,
 the knife, health that comes back, a minimap with a radar), but with **cartoon** graphics: big
-heads, bright helmets in the team's colour, black outlines and toon lighting.
+heads, black outlines and toon lighting.
 
 Written in **Rust**: a native client on [macroquad](https://github.com/not-fl3/macroquad)
 (OpenGL 2 / GLES 2, so it runs even on old integrated graphics) and an authoritative
@@ -42,10 +42,16 @@ Modes:
   two take it half as fast again, three twice as fast. Each point you hold gives 1 point every
   5 s; 120 points win, or being ahead when the time (12 min) is up. The points show at the top of
   the screen, in the world through walls, and on the minimap.
+* **Two teams, two characters.** In team deathmatch, Sabotage, Gun Game and Domination all of a team are
+  the same character and the other team is another one: now zombies against survivors, now cybers
+  against electricians. The server draws the pair for every match (not the same twice in a row), and
+  it stays to its end. The teams are called so too, and at the start of a round the screen says whom
+  you are with and against. Both have the same hitboxes. The character picked in the lobby does not
+  count here.
 * **Team deathmatch (TDM)**: two teams; the first to reach the kill limit (75 by default), or
   the one with more kills when time runs out, wins.
 * **Sabotage**: as in CoD4, one neutral bomb in the middle of the map. Either team picks it up
-  and carries it to the **enemy** site (A is the Marines' base, B OpFor's). Planting takes 5 s,
+  and carries it to the **enemy** site (A is the first team's base, B the second's). Planting takes 5 s,
   the bomb timer is 30 s (the round clock stops meanwhile), and the defenders can defuse it
   (5 s), after which the bomb is theirs. A bomb on the ground (its carrier died) can be picked
   up by **either** team. When the round time runs out it goes to **overtime** (sudden death):
@@ -593,11 +599,11 @@ And a few **easter eggs** are hidden on the Island. We will not say where: go an
 * **Characters**: animated cartoon soldiers from the Quaternius pack (CC0): a big head in a
   helmet, walking, running and breathing in place, body and head follow the aim, the hands hold
   the gun (IK), the knees bend when crouching, the chest is raised when lying down. Skinning on
-  the CPU with the toon light "baked" in, so even a weak GPU only draws coloured triangles. Each
-  team has its own uniform, skin tones differ, and each soldier has an **outline in the team's
-  colour** that gets thicker with distance. The colours are relative: your side is always blue,
-  the enemy always red, whichever side you play (on the models, sleeves, name tags, the kill
-  feed, the table; spectators see the real colours of the sides). Ragdolls move the same model.
+  the CPU with the toon light "baked" in, so even a weak GPU only draws coloured triangles. The
+  teams differ by their characters (see "Modes"); the outline is dark for everybody and gets
+  thicker with distance. Colours are left only in what is written: your side is always blue,
+  the enemy always red, whichever side you play (name tags, the kill feed, the score, the
+  table; spectators see the real colours of the sides). Ragdolls move the same model.
   The hitboxes fit the models (there is a test).
 * **Guns**: each of the 22 has a recognisable outline (the Fort-221 and KSG bullpups, the KSG's
   twin tubes, the Bizon's helical magazine, the slanted Vector, the huge muzzle brakes of the

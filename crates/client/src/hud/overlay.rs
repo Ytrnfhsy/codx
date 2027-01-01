@@ -205,7 +205,7 @@ impl GameClient {
                 let count = |t: Team| self.scoreboard.iter().filter(|r| r.team == t).count();
                 let (a, b) = (count(Team::Allies), count(Team::Axis));
                 if ui.button_colored(
-                    &format!("{} ({a})", Team::Allies.name()),
+                    &format!("{} ({a})", self.side_called(Team::Allies)),
                     x + 24.0,
                     y + 100.0,
                     pw - 48.0,
@@ -215,7 +215,7 @@ impl GameClient {
                     self.join_team(Some(Team::Allies));
                 }
                 if ui.button_colored(
-                    &format!("{} ({b})", Team::Axis.name()),
+                    &format!("{} ({b})", self.side_called(Team::Axis)),
                     x + 24.0,
                     y + 160.0,
                     pw - 48.0,

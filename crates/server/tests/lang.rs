@@ -33,6 +33,7 @@ fn messages_come_in_each_players_language() {
     let uk = join(7001, "Тарас", Lang::Uk);
     let en = join(7002, "John", Lang::En);
     g.outbox.clear();
+    g.sides = [toon_shared::skins::CYBER, toon_shared::skins::ROGUE];
     g.end_match(Some(Team::Allies), ("Час вийшов", "Time is up"));
     let text_for = |id: u8| {
         g.outbox.iter().find_map(|(d, m, _)| match (d, m) {
@@ -40,8 +41,8 @@ fn messages_come_in_each_players_language() {
             _ => None,
         })
     };
-    assert_eq!(text_for(uk).unwrap(), "Морпіхи перемагають! Час вийшов");
-    assert_eq!(text_for(en).unwrap(), "Marines win! Time is up");
+    assert_eq!(text_for(uk).unwrap(), "Кібери перемагають! Час вийшов");
+    assert_eq!(text_for(en).unwrap(), "Cybers win! Time is up");
 
     // a refusal is in the newcomer's language too
     let err = g

@@ -970,6 +970,8 @@ pub struct GameSettings {
     /// this mode (in a battle royale only for one alive in a running round; 0: not at all),
     /// on top of the half minute it waits for a silent connection.
     pub reconnect: f32,
+    /// The characters the two teams are made of this match (`skins::SIDES`).
+    pub sides: crate::skins::Sides,
 }
 
 /// Server → client.

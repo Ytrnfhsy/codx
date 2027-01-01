@@ -194,9 +194,9 @@ pub struct Player {
 }
 
 impl Player {
-    /// The character they are seen as (`skins`): their own where nobody is told apart by
-    /// a uniform; in a siege the people's, and what kind of attacker each is.
-    pub fn look(&self, mode: Mode) -> u8 {
+    /// The character they are seen as (`skins`): their own where there are no teams; in a
+    /// siege the people's, and what kind of attacker each is; else their team's.
+    pub fn look(&self, mode: Mode, sides: toon_shared::skins::Sides) -> u8 {
         match mode {
             Mode::Siege => match self.arcade.foe {
                 Some(f) => f.skin(),
@@ -204,13 +204,13 @@ impl Player {
                 None => 0,
             },
             m if m.solo() => self.skin,
-            _ => 0,
+            _ => toon_shared::skins::side_skin(self.team, sides),
         }
     }
 
     /// Which hitboxes they have: those of the character everybody sees.
-    pub fn build(&self, mode: Mode) -> toon_shared::ray::Build {
-        toon_shared::ray::Build::of(self.look(mode))
+    pub fn build(&self, mode: Mode, sides: toon_shared::skins::Sides) -> toon_shared::ray::Build {
+        toon_shared::ray::Build::of(self.look(mode, sides))
     }
 
     /// How many rounds the gun in hand holds (an extended magazine holds more).

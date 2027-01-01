@@ -135,6 +135,11 @@ impl Mode {
             Mode::Dom => "dom",
         }
     }
+    /// Two teams told apart by their characters (`skins::SIDES`). In a siege everybody
+    /// keeps their own, and the attackers' tell what they are.
+    pub fn sided(self) -> bool {
+        !matches!(self, Mode::Br | Mode::Siege)
+    }
     /// Everyone fights everyone (no teams).
     pub fn solo(self) -> bool {
         self == Mode::Br

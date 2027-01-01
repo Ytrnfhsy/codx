@@ -195,6 +195,10 @@ pub struct Game {
     pub time: f64,
     pub tick: u32,
     pub rng: Rng,
+    /// The characters the two teams are made of (`skins::SIDES`; 0: soldiers in uniform).
+    pub sides: toon_shared::skins::Sides,
+    /// (of their own, so as not to change how a seeded match goes)
+    pub sides_rng: Rng,
     pub grenades: Vec<Grenade>,
     pub vehicles: Vec<crate::vehicles::Vehicle>,
     pub fires: Vec<Fire>,
@@ -332,6 +336,8 @@ impl Game {
             time: 0.0,
             tick: 0,
             rng: seed.map_or_else(Rng::from_time, Rng::new),
+            sides: [0; 2],
+            sides_rng: seed.map_or_else(Rng::from_time, |s| Rng::new(s ^ 0x51de5)),
             grenades: Vec::new(),
             vehicles: Vec::new(),
             fires: Vec::new(),
@@ -383,6 +389,7 @@ impl Game {
             path_budget: 0,
             cfg_path: None,
         };
+        g.draw_sides();
         g.arcade_reset();
         g.logf(format!("Карта: {} ({})", g.map.name, g.mode.name()));
         g
@@ -498,6 +505,20 @@ impl Game {
             .filter(|p| p.team == t)
             .count()
     }
+    /// Other characters for the next match's teams (none where there are no such teams).
+    pub(crate) fn draw_sides(&mut self) {
+        self.sides = if self.mode.sided() {
+            toon_shared::skins::draw_sides(&mut self.sides_rng, self.sides)
+        } else {
+            [0; 2]
+        };
+    }
+
+    /// What a team is called this match.
+    pub fn side_called(&self, team: Team) -> &'static str {
+        toon_shared::skins::side_name(team, self.sides)
+    }
+
     pub fn settings(&self) -> GameSettings {
         GameSettings {
             score_limit: match self.mode {
@@ -521,6 +542,7 @@ impl Game {
                 Mode::Br => self.cfg.reconnect.br,
                 _ => self.cfg.reconnect.team,
             },
+            sides: self.sides,
         }
     }
     /// Applies new tuning live and pushes it to every client.

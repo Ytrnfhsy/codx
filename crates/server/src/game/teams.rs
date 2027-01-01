@@ -128,6 +128,7 @@ impl Game {
         }
         self.send(id, S2C::TeamSet(team));
         let br = self.mode == Mode::Br;
+        let sides = self.sides;
         if notify {
             self.say(Dest::All, || S2C::Chat {
                 from: String::new(),
@@ -139,7 +140,7 @@ impl Game {
                         toon_shared::tr!("{name} дивиться", "{name} watches")
                     }
                 } else {
-                    format!("{name} → {}", team.name())
+                    format!("{name} → {}", toon_shared::skins::side_name(team, sides))
                 },
                 team_only: false,
             });
