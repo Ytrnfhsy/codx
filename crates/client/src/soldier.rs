@@ -14,13 +14,8 @@ use toon_shared::Team;
 pub const CROUCH_DROP: f32 = 0.2;
 /// The same for bodies of their own: their legs are shorter.
 const OWN_CROUCH_DROP: f32 = 0.15;
-/// How high somebody lying down is over the ground (m).
+/// How high a soldier lying down is over the ground (m).
 const PRONE_LIFT: f32 = 0.16;
-/// How far a big head is thrown back to look ahead from the ground (radians).
-const PRONE_LOOK: f32 = 0.45;
-/// The same two for the rogue: the purse on the belt would sink into the ground, and the
-/// hood stand up over the cover they lie behind.
-const ROGUE_PRONE: (f32, f32) = (0.2, 0.22);
 /// Gait cycles per walk-phase cycle (the phase turns 2.2 rad per metre). The chibi legs
 /// are short, so matching their stride exactly would play the clips several times too
 /// fast; the feet slide a little instead and the steps stay calm.
@@ -115,7 +110,12 @@ pub fn own_body(id: u8) -> bool {
 
 /// That skeleton and model.
 fn body_of(id: u8) -> Option<&'static Body> {
-    own_body(id).then(|| crate::character::body(skin_of(id)))
+    own(skin_of(id))
+}
+
+/// The same of a character.
+fn own(skin: u8) -> Option<&'static Body> {
+    toon_shared::skins::own_body(skin).then(|| crate::character::body(skin))
 }
 
 /// Which hitboxes player `id` has.
@@ -173,11 +173,9 @@ pub fn colors(model: usize, look: u8) -> Vec<[u8; 3]> {
 
 /// Sleeve and hand colours of a soldier (first-person arms).
 pub fn arm_colors(team: Team, look: u8) -> ([u8; 3], [u8; 3]) {
-    match skin_of(look) {
-        toon_shared::skins::SURVIVOR => return ([128, 112, 88], [240, 187, 161]),
-        toon_shared::skins::ROGUE => return ([62, 60, 88], [235, 182, 162]),
-        s if toon_shared::skins::own_body(s) => return ([92, 101, 104], [152, 170, 126]),
-        _ => {}
+    let skin = skin_of(look);
+    if toon_shared::skins::own_body(skin) {
+        return crate::character::body(skin).looks.arms;
     }
     let model = model_for(team, look);
     let md = &rig().models[model];
@@ -242,8 +240,9 @@ pub fn phase_per_metre(id: u8, walk: f32) -> f32 {
 pub enum Act {
     /// A zombie looks about and scratches itself, the rogue tosses a coin.
     Special,
+    /// The cyber's drone flies about.
     Emote,
-    /// The siege is theirs.
+    /// The siege is theirs, or the match.
     Victory,
 }
 
@@ -259,6 +258,26 @@ impl Act {
     pub fn time(self, skin: u8) -> f32 {
         let b = crate::character::body(skin);
         b.rig.clips[self.clip(b)].dur
+    }
+
+    /// What character `skin` does in the lobby after `t` seconds there: every 20 s, if it
+    /// has a thing to play with, `Special`, or `Emote` in turn if that is where it plays.
+    pub fn in_lobby(skin: u8, t: f32) -> Option<(Act, f32)> {
+        const EVERY: f32 = 20.0;
+        let b = own(skin).filter(|b| b.plays())?;
+        let round = (t / EVERY).floor();
+        let emotes = b.prop(b.emote).is_some() && round.rem_euclid(2.0) == 0.0;
+        let a = if emotes { Act::Emote } else { Act::Special };
+        let since = t - round * EVERY - 8.0;
+        (0.0..a.time(skin)).contains(&since).then_some((a, since))
+    }
+
+    /// What the best of the match does on the stand: cheers, and holds the gun in between.
+    pub fn on_stand(skin: u8, t: f32) -> Option<(Act, f32)> {
+        own(skin)?;
+        let a = Act::Victory;
+        let since = t.rem_euclid(a.time(skin) + 3.0);
+        (since < a.time(skin)).then_some((a, since))
     }
 }
 
@@ -494,10 +513,7 @@ pub fn add_acting(m: &mut ToonMesh, p: &SoldierPose, act: Option<(Act, f32)>) ->
         * Mat4::from_translation(-p.pos)
         * trs(p.pos, p.yaw, 0.0, 0.0);
     let mut lean = 0.0;
-    let (over_ground, prone_look) = match skin_of(p.look) {
-        toon_shared::skins::ROGUE => ROGUE_PRONE,
-        _ => (PRONE_LIFT, PRONE_LOOK),
-    };
+    let (over_ground, prone_look) = body.map_or((PRONE_LIFT, 0.0), |b| b.looks.prone);
     match p.stance {
         Stance::Crouch => {
             local[ids.body].t.y -= if own { OWN_CROUCH_DROP } else { CROUCH_DROP } / SCALE;
@@ -557,7 +573,7 @@ pub fn add_acting(m: &mut ToonMesh, p: &SoldierPose, act: Option<(Act, f32)>) ->
     } else {
         0.0
     };
-    let prone_look = if own && p.stance == Stance::Prone {
+    let prone_look = if p.stance == Stance::Prone {
         prone_look
     } else {
         0.0
@@ -654,7 +670,7 @@ pub fn add_acting(m: &mut ToonMesh, p: &SoldierPose, act: Option<(Act, f32)>) ->
     let prev_ink = m.ink.replace(ink);
     if let Some(b) = body {
         draw_body(m, b, &g, world, p.outline, p.detail, ink);
-        if let (Some(prop), Some((Act::Special, _))) = (b.prop, act) {
+        if let Some(prop) = act.and_then(|(a, _)| b.prop(a.clip(b))) {
             r.draw(m, prop, &g, world, &[], p.outline, Light::Soft, true);
         }
     } else {
@@ -959,11 +975,7 @@ mod fit {
     /// the belt are wider than the body in them).
     #[test]
     fn a_big_body_fits_its_hitboxes_in_every_stance() {
-        for skin in [
-            toon_shared::skins::ZOMBIE_PLAYER,
-            toon_shared::skins::SURVIVOR,
-            toon_shared::skins::ROGUE,
-        ] {
+        for skin in (0..toon_shared::skins::count()).filter(|s| toon_shared::skins::own_body(*s)) {
             fits_in_every_stance(skin);
         }
     }
@@ -1005,26 +1017,68 @@ mod fit {
         }
     }
 
-    /// The coin is there only while it is tossed, with the gun put away.
+    /// The coin is there only while it is tossed, the drone only while it flies, and the
+    /// gun is put away meanwhile.
     #[test]
-    fn the_rogue_tosses_a_coin() {
-        let skin = toon_shared::skins::ROGUE;
-        let mut pose = zombie_pose(0.0, Detail::Fine);
-        (pose.look, pose.bare) = (243, false);
-        set_skin(pose.look, skin);
-        let drawn = |act| {
+    fn things_are_there_only_while_played_with() {
+        use toon_shared::skins::{CYBER, ROGUE, SURVIVOR};
+        let drawn = |skin, act| {
+            let mut pose = zombie_pose(0.0, Detail::Fine);
+            (pose.look, pose.bare) = (243, false);
+            set_skin(pose.look, skin);
             let mut m = ToonMesh::new();
             add_acting(&mut m, &pose, act);
-            let n = |b: &crate::mesh::MeshBuilder| b.chunks.iter().map(|c| c.verts.len()).sum();
-            let coin: usize = m.skins.iter().map(|s| n(&s.1)).sum::<usize>();
-            (coin, n(&m.fill))
+            let chunks = |b: &crate::mesh::MeshBuilder| {
+                let all = b.chunks.iter().flat_map(|c| &c.verts);
+                all.map(|v| v.position).collect::<Vec<_>>()
+            };
+            let body: Vec<Vec3> = m.skins.iter().flat_map(|s| chunks(&s.1)).collect();
+            (body, chunks(&m.fill).len())
         };
-        let (body, gun) = drawn(None);
-        assert!(gun > 0);
-        let half = Act::Special.time(skin) / 2.0;
-        assert_eq!(drawn(Some((Act::Emote, half))), (body, 0));
-        let (with_coin, gun) = drawn(Some((Act::Special, half)));
-        assert!(with_coin > body && gun == 0);
+        let all = [Act::Special, Act::Emote, Act::Victory];
+        for (skin, plays) in [
+            (ROGUE, &all[..1]),
+            (CYBER, &all[1..]),
+            (SURVIVOR, &all[..0]),
+        ] {
+            let (body, gun) = drawn(skin, None);
+            assert!(gun > 0);
+            for act in all {
+                let (with, gun) = drawn(skin, Some((act, act.time(skin) / 2.0)));
+                assert_eq!(gun, 0, "{skin} {act:?}");
+                assert_eq!(
+                    with.len() > body.len(),
+                    plays.contains(&act),
+                    "{skin} {act:?}"
+                );
+            }
+        }
+        // the drone comes out of the back, up over the head, and hides there again
+        let drone = |t| {
+            let n = drawn(CYBER, None).0.len();
+            let d = drawn(CYBER, Some((Act::Emote, t))).0.split_off(n);
+            d.iter().sum::<Vec3>() / d.len() as f32
+        };
+        let (home, out, back) = (drone(0.1), drone(3.9), drone(4.9));
+        assert!(home.y < 0.8 && back.distance(home) < 0.05, "{home} {back}");
+        assert!(out.y > 1.8, "{out}");
+    }
+
+    /// The lobby: the rogue tosses the coin every time, the cyber has the drone out every
+    /// other time, whoever has no thing of their own stands with the gun.
+    #[test]
+    fn what_they_do_in_the_lobby() {
+        use toon_shared::skins::{CYBER, ROGUE, SURVIVOR};
+        let acts = |skin| {
+            let at = |k| Act::in_lobby(skin, k as f32 * 20.0 + 10.0).map(|a| a.0);
+            [0, 1, 2].map(at)
+        };
+        let (s, e) = (Some(Act::Special), Some(Act::Emote));
+        assert_eq!(acts(ROGUE), [s, s, s]);
+        assert_eq!(acts(CYBER), [e, s, e]);
+        assert_eq!(acts(SURVIVOR), [None; 3]);
+        assert_eq!(acts(2), [None; 3]);
+        assert!(Act::in_lobby(CYBER, 2.0).is_none() && Act::on_stand(2, 1.0).is_none());
     }
 
     /// The arms are down on the victim when the server's blow lands.
@@ -1076,10 +1130,11 @@ mod fit {
         }
         // armed players: a pack's character and a body of its own
         for (name, skin) in [
-            ("Pirate", 1),
+            ("Ninja", 2),
             ("Zombie", toon_shared::skins::ZOMBIE_PLAYER),
             ("Survivor", toon_shared::skins::SURVIVOR),
             ("Rogue", toon_shared::skins::ROGUE),
+            ("Cyber", toon_shared::skins::CYBER),
         ] {
             let mut pose = zombie_pose(0.7, Detail::Near);
             set_skin(pose.look, skin);

@@ -3,7 +3,7 @@
 # of them before the camera with empty hands, every preset, taking turns (A B B A), so that
 # a computer that warms up or is busy for a moment does not favour either.
 #   tools/skin-ab.sh [OUT_DIR] [SECS]           about 4 minutes with 15 s a run
-#   A=9 B=8 tools/skin-ab.sh                    the characters (`skins.rs`): the survivor, the rogue
+#   A=9 B=1 tools/skin-ab.sh                    the characters (`skins.rs`): the survivor, the cyber
 #   PRESETS="low high" FOES=30 tools/skin-ab.sh
 # The game must be closed; nothing else should run. Your saved settings are not changed.
 set -u
@@ -12,7 +12,7 @@ SECS=${2:-15}
 BIN=${BIN:-target/release/toon-warfare}
 FOES=${FOES:-20}
 A=${A:-9}
-B=${B:-8}
+B=${B:-1}
 mkdir -p "$OUT"
 run() { # preset skin number
     local name=$1-skin$2-$3

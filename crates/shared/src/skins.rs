@@ -4,7 +4,7 @@
 /// (model name in the pack, Ukrainian name, English name)
 pub const SKINS: [(&str, &str, &str); 12] = [
     ("", "Солдат", "Soldier"),
-    ("Pirate_Male", "Пірат", "Pirate"),
+    ("", "Кібер", "Cyber"),
     ("Ninja_Male", "Ніндзя", "Ninja"),
     ("Ninja_Sand", "Бандит", "Bandit"),
     ("Knight_Male", "Лицар", "Knight"),
@@ -21,6 +21,8 @@ pub const SKINS: [(&str, &str, &str); 12] = [
 pub const ZOMBIE_PLAYER: u8 = 11;
 /// A survivor in goggles, with a backpack.
 pub const SURVIVOR: u8 = 9;
+/// A hacker in headphones, with a drone.
+pub const CYBER: u8 = 1;
 /// A rogue in a hood and a cloak.
 pub const ROGUE: u8 = 8;
 /// Looks nobody can pick: a siege's zombies, with claws and with a gun.
@@ -32,7 +34,7 @@ pub const ZOMBIE_GUNNER: u8 = 101;
 pub fn own_body(skin: u8) -> bool {
     matches!(
         skin,
-        ZOMBIE_PLAYER | SURVIVOR | ROGUE | ZOMBIE | ZOMBIE_GUNNER
+        ZOMBIE_PLAYER | SURVIVOR | ROGUE | CYBER | ZOMBIE | ZOMBIE_GUNNER
     )
 }
 
