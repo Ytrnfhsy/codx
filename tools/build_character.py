@@ -4,6 +4,7 @@
 Usage: python3 -I tools/build_character.py OUT.twc --near low.glb [--fine high.glb]
            [--far TRIANGLES] [--texture PIXELS] [--fine-texture PIXELS]
            [--grade SATURATION,GAIN] [--keep-hue] [--no-ink '#rrggbb,...'] [--prop MESH]
+           [--light BONE]
 
 * the skeleton is the .glb's own: any bones, in any order, by their names; the clips are the
   first file's, resampled at 30 frames a second;
@@ -13,8 +14,14 @@ Usage: python3 -I tools/build_character.py OUT.twc --near low.glb [--fine high.g
 * `--grade` makes the colours livelier; with `--keep-hue` those too bright for it stay their own
   hue (light skin would turn yellow: its red is at the top already); `--no-ink` names colours of small parts (eyes, teeth)
   that get no outline: a part is what hangs together by its triangles;
-* `--prop` names a mesh that is a thing of its own (a coin to toss), not a part of the body: it
-  becomes the model `Prop`, from the finest file, and is in no other.
+* which meshes are seen when is the .glb's to say: a mesh with `only_in_clips` in its `extras`
+  becomes a model of its own, from the finest file, and is in no other; `visibility` in the
+  `extras` of a clip gives the seconds in which it is `shown`, and those in which a mesh of the
+  body is `hidden`;
+* `--prop` names a mesh whose file does not say so (a coin to toss): it is seen in the clips where
+  its bone goes somewhere;
+* a mesh whose material has no texture glows in that material's colour; `--light` names the bone
+  from which it lights up what is near.
 
 The format (little endian) is read by `parse` in crates/client/src/character.rs. Needs numpy
 and pillow, and for `--far` scipy and fast_simplification.
@@ -49,6 +56,7 @@ class Glb:
         n = struct.unpack_from("<I", d, 12)[0]
         self.g, self.buf = json.loads(d[20:20 + n]), d[28 + n:]
         self.nodes = self.g["nodes"]
+        self.skinned = {x["name"]: x for x in self.nodes if "mesh" in x and "skin" in x}
         self.parent = {c: i for i, x in enumerate(self.nodes) for c in x.get("children", [])}
         skins = {x["skin"] for x in self.nodes if "skin" in x}
         assert len(skins) == 1, f"{path}: {len(skins)} skeletons"
@@ -67,6 +75,45 @@ class Glb:
         self.inv = [to_units @ inv[joints.index(j)] @ np.linalg.inv(to_units) for j in order]
         for j in order:
             assert np.allclose(self.nodes[j].get("scale", 1), 1, atol=1e-3), "scaled bones"
+        # {(seen as a rule, when it is the other way round): names of meshes}
+        self.body, self.extras = {}, {}
+        for name in self.skinned:
+            seen, when = self.seen(name)
+            (self.body if seen else self.extras).setdefault((seen, when), []).append(name)
+
+    def seen(self, name):
+        """Whether a mesh is seen as a rule, and the exceptions: (clip, from, to)."""
+        extras, clips = self.skinned[name].get("extras", {}), self.g["animations"]
+        if name == self.prop:
+            joint = self.old[int(self.acc(self.primitives(name)[0]["attributes"]["JOINTS_0"])[0, 0])]
+            return False, tuple((k, 0.0, 1e9) for k, a in enumerate(clips) if self.goes(a, joint))
+        seen, when = "only_in_clips" not in extras, []
+        for k, a in enumerate(clips):
+            mine = a.get("extras", {}).get("visibility", {}).get(name, {})
+            assert set(mine) <= {"hidden" if seen else "shown"}, f"{name}: {mine}"
+            spans = [s for v in mine.values() for s in v]
+            if not seen and a["name"] in extras["only_in_clips"]:
+                spans = spans or [(0.0, 1e9)]
+            when += [(k, float(a), float(b)) for a, b in spans]
+        return seen, tuple(when)
+
+    def goes(self, clip, joint):
+        """Whether a bone goes somewhere in a clip (more than 1 cm), not only turns."""
+        for c in clip["channels"]:
+            if c["target"]["node"] == joint and c["target"]["path"] == "translation":
+                v = self.acc(clip["samplers"][c["sampler"]]["output"])
+                return np.linalg.norm(v - v[0], axis=1).max() > 0.01
+        return False
+
+    def primitives(self, name):
+        return self.g["meshes"][self.skinned[name]["mesh"]]["primitives"]
+
+    def glow(self, names):
+        """The colour of meshes without a texture (None: they have one)."""
+        mats = [self.g["materials"][p["material"]] for n in names for p in self.primitives(n)]
+        bare = ["baseColorTexture" not in m["pbrMetallicRoughness"] for m in mats]
+        assert all(bare) or not any(bare), f"{names}: some glow, some do not"
+        return np.rint(np.array(mats[0]["emissiveFactor"]) * 255).astype(int) if bare[0] else None
 
     def view(self, i):
         v = self.g["bufferViews"][i]
@@ -88,33 +135,31 @@ class Glb:
         used = set()
         for m in self.g["meshes"]:
             for p in m["primitives"]:
-                x = self.g["materials"][p["material"]]["pbrMetallicRoughness"]["baseColorTexture"]
-                used.add(self.g["textures"][x["index"]]["source"])
+                x = self.g["materials"][p["material"]]["pbrMetallicRoughness"].get("baseColorTexture")
+                if x:
+                    used.add(self.g["textures"][x["index"]]["source"])
         assert len(used) == 1, "one texture for the whole character, please"
         d, _ = self.view(self.g["images"][used.pop()]["bufferView"])
         return Image.open(io.BytesIO(d)).convert("RGB")
 
-    def mesh(self, prop=None):
-        """All the skinned meshes as one, or only the one named `prop`."""
-        P, N, U, J, W, T, base = [], [], [], [], [], [], 0
+    def mesh(self, groups):
+        """Meshes as one, group after group; the last thing returned is every vertex's group."""
+        P, N, U, J, W, T, G, base = [], [], [], [], [], [], [], 0
         lut = np.array([self.joints.index(j) for j in self.old])
-        for x in self.nodes:
-            if "mesh" not in x or "skin" not in x:
-                continue
-            name = self.g["meshes"][x["mesh"]]["name"]
-            if name != prop if prop else name == self.prop:
-                continue
-            for p in self.g["meshes"][x["mesh"]]["primitives"]:
+        for group, names in enumerate(groups):
+            for p in (p for n in names for p in self.primitives(n)):
                 at = p["attributes"]
                 P.append(self.acc(at["POSITION"]) / SCALE)
                 N.append(unit(self.acc(at["NORMAL"])))
-                U.append(self.acc(at["TEXCOORD_0"]))
+                U.append(self.acc(at["TEXCOORD_0"]) if "TEXCOORD_0" in at else np.zeros((len(P[-1]), 2)))
                 J.append(lut[self.acc(at["JOINTS_0"]).astype(int)])
                 W.append(self.acc(at["WEIGHTS_0"]))
                 T.append(self.acc(p["indices"]).astype(int).reshape(-1, 3) + base)
+                G.append(np.full(len(P[-1]), group))
                 base += len(P[-1])
         w = np.vstack(W)
-        return [np.vstack(x) for x in (P, N, U, J)] + [w / w.sum(1, keepdims=True), np.vstack(T)]
+        return ([np.vstack(x) for x in (P, N, U, J)] + [w / w.sum(1, keepdims=True), np.vstack(T)]
+                + [np.concatenate(G)])
 
     def clips(self):
         out = []
@@ -153,9 +198,9 @@ class Glb:
         return out
 
 
-def weld(pos):
-    """Vertices in one place are one spot: (a vertex of each spot, the spot of each vertex)."""
-    first, spot = np.unique(np.rint(pos * 1e4).astype(int), axis=0, return_index=True, return_inverse=True)[1:]
+def weld(pos, group):
+    """Vertices of a group in one place are one spot: (a vertex of each spot, the spot of each vertex)."""
+    first, spot = np.unique(np.c_[group, np.rint(pos * 1e4).astype(int)], axis=0, return_index=True, return_inverse=True)[1:]
     return first, spot.ravel()
 
 
@@ -193,8 +238,13 @@ def bare(col, spot, tri, colours):
     return out
 
 
-def model(name, texture, pos, on, joints, weights, ink, vspot, vnormal, skin, tri):
-    """`skin`: a place in the texture for every vertex, or (texture 255) its colour."""
+GLOW, COLOURS = 254, 255
+
+
+def model(name, texture, pos, on, joints, weights, ink, vspot, vnormal, skin, tri, parts):
+    """`skin`: a place in the texture for every vertex, or (`GLOW`, `COLOURS`) its colour.
+
+    `parts`: [(how many of the triangles, seen as a rule, the exceptions)], in their order."""
     assert len(vspot) < 65536
     out = text(name) + struct.pack("<BH", texture, len(pos))
     w = np.rint(weights * 255).astype(int)
@@ -203,8 +253,12 @@ def model(name, texture, pos, on, joints, weights, ink, vspot, vnormal, skin, tr
         out += struct.pack("<3f3b4B4BB", *p, *n, *j, *k, i)
     out += struct.pack("<H", len(vspot))
     for s, n, c in zip(vspot, np.rint(vnormal * 127).astype(int), skin):
-        out += struct.pack("<H3b", s, *n) + (struct.pack("<3B", *c) if texture == 255 else struct.pack("<2H", *c))
+        out += struct.pack("<H3b", s, *n) + (struct.pack("<3B", *c) if texture >= GLOW else struct.pack("<2H", *c))
     out += struct.pack("<I", tri.size) + np.asarray(tri, "<u2").tobytes()
+    assert sum(p[0] for p in parts) == len(tri)
+    out += struct.pack("<B", len(parts))
+    for n, seen, when in parts:
+        out += struct.pack("<IBB", n * 3, seen, len(when)) + b"".join(struct.pack("<B2f", *w) for w in when)
     print(f"{name}: {len(tri)} triangles, {len(pos)} spots, {len(vspot)} vertices, {(np.array(ink) == 0).sum()} bare spots")
     return out
 
@@ -215,20 +269,37 @@ def spot_normals(spot, nrm):
     return unit(on)
 
 
-def textured(name, texture, glb, col, colours, prop=None):
-    pos, nrm, uv, joints, weights, tri = glb.mesh(prop)
+def whole(name, texture, glb, groups, col=None, colours=(), img=None):
+    """A model of these groups of meshes as they are; with `col`, some of it may have no outline.
+
+    With `img`, it does without the texture if colours by its vertices look the same (a few
+    plain colours from a corner of the texture: what is next to them there would get mixed in,
+    in the smaller copies for the distance)."""
+    pos, nrm, uv, joints, weights, tri, group = glb.mesh(groups.values())
     assert uv.min() >= 0 and uv.max() <= 1, "a texture that repeats"
-    first, spot = weld(pos)
-    ink = np.where(not prop and bare(col, spot, tri, colours), 0, 255) * np.ones(len(first), int)
-    return model(name, texture, pos[first], spot_normals(spot, nrm), joints[first], weights[first], ink,
-                 spot, nrm, np.rint(uv * 65535).astype(int), tri)
+    first, spot = weld(pos, group)
+    glow = glb.glow([n for names in groups.values() for n in names])
+    ink = np.full(len(first), 0 if glow is not None else 255)
+    if col is not None:
+        ink[bare(col, spot, tri, colours)] = 0
+    skin = np.rint(uv * 65535).astype(int)
+    if glow is not None:
+        texture, skin = GLOW, np.tile(glow, (len(pos), 1))
+    elif img is not None:
+        own = sample(img, uv)
+        if np.abs(own[tri].mean(1) - sample(img, uv[tri].mean(1))).max() < 12:
+            texture, skin = COLOURS, np.rint(own).astype(int)
+            print(f"{name}: coloured by its vertices")
+    return model(name, texture, pos[first], spot_normals(spot, nrm), joints[first],
+                 weights[first], ink, spot, nrm, skin, tri,
+                 [((group[tri[:, 0]] == k).sum(), *g) for k, g in enumerate(groups)])
 
 
 def simple(name, triangles, glb, img, col, colours):
     import fast_simplification
     from scipy.spatial import cKDTree
-    pos, nrm, uv, joints, weights, tri = glb.mesh()
-    first, spot = weld(pos)
+    pos, nrm, uv, joints, weights, tri, group = glb.mesh(glb.body.values())
+    first, spot = weld(pos, group * 0)
     no = bare(col, spot, tri, colours)
     p, t = fast_simplification.simplify(pos[first].astype("f4"), spot[tri].astype("i4"), 1 - triangles / len(tri))
     p, t = p.astype(float), t.astype(int)
@@ -262,8 +333,8 @@ def simple(name, triangles, glb, img, col, colours):
                 vc.append([c])
             out.append(k)
     vs, vc = np.array(vs), [np.rint(np.mean(c, 0)).astype(int) for c in vc]
-    return model(name, 255, p, n, joints[first][near], weights[first][near], np.where(no[near], 0, 255),
-                 vs, n[vs], vc, np.array(out).reshape(-1, 3))
+    return model(name, COLOURS, p, n, joints[first][near], weights[first][near], np.where(no[near], 0, 255),
+                 vs, n[vs], vc, np.array(out).reshape(-1, 3), [(len(t), True, ())])
 
 
 def main():
@@ -278,13 +349,14 @@ def main():
     a.add_argument("--keep-hue", action="store_true")
     a.add_argument("--no-ink", default="")
     a.add_argument("--prop")
+    a.add_argument("--light")
     a = a.parse_args()
     saturation, gain = map(float, a.grade.split(","))
     colours = [np.array(list(bytes.fromhex(c.strip("# ")))) for c in a.no_ink.split(",") if c]
 
     def picture(glb, size):
         raw = glb.image()
-        col = sample(np.asarray(raw).astype(float), glb.mesh()[2])
+        col = sample(np.asarray(raw).astype(float), glb.mesh(glb.body.values())[2])
         img = np.asarray(raw.resize((size, size), Image.LANCZOS) if raw.width != size else raw).astype(float)
         grey = (img @ [0.3, 0.59, 0.11])[:, :, None]
         img = (grey + (img - grey) * saturation) * gain * ROOM
@@ -297,22 +369,25 @@ def main():
 
     near = fine = Glb(a.near, a.prop)
     img, col, png = picture(near, a.texture)
-    textures, models = [("Near", png)], [textured("Near", 0, near, col, colours)]
+    best = img
+    textures, models = [("Near", png)], [whole("Near", 0, near, near.body, col, colours)]
     if a.fine:
         fine = Glb(a.fine, a.prop)
         assert fine.names == near.names and np.allclose(fine.inv, near.inv, atol=1e-3), "two skeletons"
-        _, c, p = picture(fine, a.fine_texture)
+        best, c, p = picture(fine, a.fine_texture)
         textures.append(("Fine", p))
-        models.append(textured("Fine", 1, fine, c, colours))
+        assert fine.body == near.body and fine.extras == near.extras, "meshes not seen at the same times"
+        models.append(whole("Fine", 1, fine, fine.body, c, colours))
     if a.far:
         models.append(simple("Far", a.far, near, img / ROOM, col, colours))
-    if a.prop:
-        models.append(textured("Prop", len(textures) - 1, fine, None, (), a.prop))
-    data = b"TWC3" + near.skeleton() + near.clips() + struct.pack("<B", len(textures))
+    for g, names in fine.extras.items():
+        models.append(whole("+".join(names), len(textures) - 1, fine, {g: names}, img=best / ROOM))
+    data = b"TWC4" + near.skeleton() + near.clips() + struct.pack("<B", len(textures))
     for n, p in textures:
         print(f"texture {n}: {len(p)} bytes")
         data += text(n) + struct.pack("<I", len(p)) + p
     data += struct.pack("<B", len(models)) + b"".join(models)
+    data += struct.pack("<B", near.names.index(a.light) if a.light else 255)
     open(a.out, "wb").write(data)
     print(f"{a.out}: {len(data)} bytes, bones {near.names}")
 

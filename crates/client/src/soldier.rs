@@ -1,7 +1,7 @@
 //! Third-person soldiers: an animated character (see `character.rs`) with the aim, the
 //! stance and a gun held in both hands on top of the walk/run cycle.
 
-use crate::character::{clip, rig, zombie, Body, Detail, Light, Rig, Xf, SCALE};
+use crate::character::{clip, rig, zombie, Body, Detail, Light, Moment, Rig, Xf, SCALE};
 use crate::mesh::{trs, ToonMesh};
 use crate::models::{add_gun_ex, fore_grip, gun_mag, muzzle, team_ink};
 use macroquad::prelude::*;
@@ -264,12 +264,18 @@ impl Act {
     /// has a thing to play with, `Special`, or `Emote` in turn if that is where it plays.
     pub fn in_lobby(skin: u8, t: f32) -> Option<(Act, f32)> {
         const EVERY: f32 = 20.0;
-        let b = own(skin).filter(|b| b.plays())?;
+        let b = own(skin).filter(|b| b.shows(None))?;
         let round = (t / EVERY).floor();
-        let emotes = b.prop(b.emote).is_some() && round.rem_euclid(2.0) == 0.0;
+        let emotes = b.shows(Some(b.emote)) && round.rem_euclid(2.0) == 0.0;
         let a = if emotes { Act::Emote } else { Act::Special };
         let since = t - round * EVERY - 8.0;
         (0.0..a.time(skin)).contains(&since).then_some((a, since))
+    }
+
+    /// The same as the clip of `b` and how far into it we are (over and over).
+    fn moment(self, b: &Body, t: f32) -> (usize, f32) {
+        let c = self.clip(b);
+        (c, t.max(0.0) % b.rig.clips[c].dur)
     }
 
     /// What the best of the match does on the stand: cheers, and holds the gun in between.
@@ -279,6 +285,16 @@ impl Act {
         let since = t.rem_euclid(a.time(skin) + 3.0);
         (since < a.time(skin)).then_some((a, since))
     }
+}
+
+/// The colour of what `skin` stands on, with the light of its spark on it.
+pub fn shone_on(c: [u8; 3], skin: u8, act: Option<(Act, f32)>) -> [u8; 3] {
+    let glow = |b: &Body| b.glow(act.map(|(a, t)| a.moment(b, t)));
+    let k = own(skin).map_or(0.0, glow) * 0.35;
+    std::array::from_fn(|i| {
+        let (c, s) = (c[i] as f32, crate::mesh::SPARK[i] as f32);
+        (c + (s - c) * k) as u8
+    })
 }
 
 /// Moves `local` towards the pose `to`.
@@ -291,9 +307,8 @@ fn mix(local: &mut [Xf], to: &[Xf], k: f32) {
 
 /// The pose of `act` after `t` seconds of it (over and over), eased in and out.
 fn perform(b: &Body, local: &mut [Xf], act: Act, t: f32) {
-    let c = act.clip(b);
+    let (c, t) = act.moment(b, t);
     let dur = b.rig.clips[c].dur;
-    let t = t.max(0.0) % dur;
     let k = (t.min(dur - t) / 0.25).min(1.0);
     mix(local, &b.rig.sample(c, t, false), k);
 }
@@ -334,7 +349,8 @@ pub fn add_zombie(m: &mut ToonMesh, p: &SoldierPose, act: Option<(Act, f32)>) ->
     bend(r, &mut local, &mut g, ids.neck, -p.pitch * 0.4);
     let world = zombie_place(p.pos, p.tilt, p.yaw);
     let ink = crate::mesh::OUTLINE;
-    draw_body(m, z, &g, world, p.outline, p.detail, ink);
+    let at = act.map(|(a, t)| a.moment(z, t));
+    draw_body(m, z, &g, world, p.outline, p.detail, ink, at);
     world.transform_point3((g[ids.fist[0]].t + g[ids.fist[1]].t) * 0.5)
 }
 
@@ -370,9 +386,11 @@ pub fn add_fallen(m: &mut ToonMesh, look: u8, pos: Vec3, yaw: f32, age: f32) {
         OUTLINE,
         Detail::Near,
         crate::mesh::OUTLINE,
+        None,
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_body(
     m: &mut ToonMesh,
     z: &Body,
@@ -381,15 +399,23 @@ fn draw_body(
     outline: f32,
     detail: Detail,
     ink: [u8; 3],
+    at: Moment,
 ) {
     let prev = m.ink.replace(ink);
+    let spark = z.rig.light.filter(|_| z.glow(at) > 0.0);
+    m.glow = spark.map(|b| (world.transform_point3(g[b].t), z.glow(at)));
     let light = if detail == Detail::Fine {
         Light::Soft
     } else {
         Light::Bold
     };
     z.rig
-        .draw(m, z.model(detail), g, world, &[], outline, light, true);
+        .draw(m, z.model(detail), g, world, &[], outline, light, true, at);
+    for extra in z.extras(at) {
+        z.rig
+            .draw(m, extra, g, world, &[], outline, light, true, at);
+    }
+    m.glow = None;
     m.ink = prev;
 }
 
@@ -669,10 +695,8 @@ pub fn add_acting(m: &mut ToonMesh, p: &SoldierPose, act: Option<(Act, f32)>) ->
     };
     let prev_ink = m.ink.replace(ink);
     if let Some(b) = body {
-        draw_body(m, b, &g, world, p.outline, p.detail, ink);
-        if let Some(prop) = act.and_then(|(a, _)| b.prop(a.clip(b))) {
-            r.draw(m, prop, &g, world, &[], p.outline, Light::Soft, true);
-        }
+        let at = act.map(|(a, t)| a.moment(b, t));
+        draw_body(m, b, &g, world, p.outline, p.detail, ink, at);
     } else {
         let model = model_for(p.team, p.look);
         let light = if p.detail == Detail::Fine {
@@ -681,7 +705,7 @@ pub fn add_acting(m: &mut ToonMesh, p: &SoldierPose, act: Option<(Act, f32)>) ->
             Light::Bands
         };
         let c = colors(model, p.look);
-        r.draw(m, model, &g, world, &c, p.outline, light, false);
+        r.draw(m, model, &g, world, &c, p.outline, light, false, None);
     }
     if p.has_bomb {
         let back = world * g[ids.torso].mat();
@@ -763,7 +787,7 @@ pub fn add_ragdoll(m: &mut ToonMesh, team: Team, look: u8, j: &RagdollJoints) {
     }
     if let Some(b) = body {
         let ink = crate::mesh::OUTLINE;
-        draw_body(m, b, &g, world, OUTLINE, Detail::Near, ink);
+        draw_body(m, b, &g, world, OUTLINE, Detail::Near, ink, None);
         return;
     }
     let model = model_for(team, look);
@@ -782,6 +806,7 @@ pub fn add_ragdoll(m: &mut ToonMesh, team: Team, look: u8, j: &RagdollJoints) {
         OUTLINE,
         Light::Bands,
         false,
+        None,
     );
     m.ink = prev_ink;
 }
@@ -1022,19 +1047,6 @@ mod fit {
     #[test]
     fn things_are_there_only_while_played_with() {
         use toon_shared::skins::{CYBER, ROGUE, SURVIVOR};
-        let drawn = |skin, act| {
-            let mut pose = zombie_pose(0.0, Detail::Fine);
-            (pose.look, pose.bare) = (243, false);
-            set_skin(pose.look, skin);
-            let mut m = ToonMesh::new();
-            add_acting(&mut m, &pose, act);
-            let chunks = |b: &crate::mesh::MeshBuilder| {
-                let all = b.chunks.iter().flat_map(|c| &c.verts);
-                all.map(|v| v.position).collect::<Vec<_>>()
-            };
-            let body: Vec<Vec3> = m.skins.iter().flat_map(|s| chunks(&s.1)).collect();
-            (body, chunks(&m.fill).len())
-        };
         let all = [Act::Special, Act::Emote, Act::Victory];
         for (skin, plays) in [
             (ROGUE, &all[..1]),
@@ -1042,12 +1054,15 @@ mod fit {
             (SURVIVOR, &all[..0]),
         ] {
             let (body, gun) = drawn(skin, None);
-            assert!(gun > 0);
+            assert!(!gun.is_empty());
             for act in all {
-                let (with, gun) = drawn(skin, Some((act, act.time(skin) / 2.0)));
-                assert_eq!(gun, 0, "{skin} {act:?}");
+                let (with, plain) = drawn(skin, Some((act, act.time(skin) / 2.0)));
+                // (the coin is of plain colours, as the gun is)
+                let coin = (skin, act) == (ROGUE, Act::Special);
+                let want = if coin { 160 * 3 } else { 0 };
+                assert_eq!(plain.len(), want, "{skin} {act:?}");
                 assert_eq!(
-                    with.len() > body.len(),
+                    with.len() + plain.len() > body.len(),
                     plays.contains(&act),
                     "{skin} {act:?}"
                 );
@@ -1062,6 +1077,22 @@ mod fit {
         let (home, out, back) = (drone(0.1), drone(3.9), drone(4.9));
         assert!(home.y < 0.8 && back.distance(home) < 0.05, "{home} {back}");
         assert!(out.y > 1.8, "{out}");
+    }
+
+    /// Where the corners of all the triangles with a texture are, and of those without.
+    fn drawn(skin: u8, act: Option<(Act, f32)>) -> (Vec<Vec3>, Vec<Vec3>) {
+        let mut pose = zombie_pose(0.0, Detail::Fine);
+        (pose.look, pose.bare) = (243, false);
+        set_skin(pose.look, skin);
+        let mut m = ToonMesh::new();
+        add_acting(&mut m, &pose, act);
+        let corners = |b: &crate::mesh::MeshBuilder| {
+            let all = b.chunks.iter();
+            all.flat_map(|c| c.idx.iter().map(|i| c.verts[*i as usize].position))
+                .collect::<Vec<_>>()
+        };
+        let body = m.skins.iter().flat_map(|s| corners(&s.1)).collect();
+        (body, corners(&m.fill))
     }
 
     /// The lobby: the rogue tosses the coin every time, the cyber has the drone out every

@@ -63,6 +63,18 @@ pub fn shade_soft(c: [u8; 3], n: Vec3) -> [u8; 4] {
     [f(0), f(1), f(2), 255]
 }
 
+/// The blue of an electric spark.
+pub const SPARK: [u8; 3] = [90, 215, 255];
+
+/// A lit colour with a spark of strength `k` (0 to 1) at `at` shining on it too.
+pub fn glowing(c: [u8; 4], p: Vec3, n: Vec3, at: Vec3, k: f32) -> [u8; 4] {
+    let to = at - p;
+    let d2 = to.length_squared();
+    let k = k * (n.dot(to) / d2.sqrt().max(0.01) * 0.6 + 0.4).max(0.0) / (1.0 + 4.0 * d2);
+    let mix = |i: usize| (c[i] as f32 * (1.0 - 0.2 * k) + SPARK[i] as f32 * 0.6 * k).min(255.0);
+    [mix(0) as u8, mix(1) as u8, mix(2) as u8, c[3]]
+}
+
 /// One lit vertex (`flat_color`: unlit and unshadowed, for outlines and glows).
 fn vert(p: Vec3, wn: Vec3, color: [u8; 3], alpha: u8, flat_color: bool) -> Vertex {
     let mut col = if flat_color {
@@ -561,6 +573,8 @@ pub struct ToonMesh {
     pub detail: u32,
     /// Outline colour override (characters get a team-coloured silhouette).
     pub ink: Option<[u8; 3]>,
+    /// A spark by the character being drawn: where, and how strong (0 to 1).
+    pub glow: Option<(Vec3, f32)>,
 }
 
 pub const OUTLINE: [u8; 3] = [24, 22, 30];
