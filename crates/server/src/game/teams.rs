@@ -16,12 +16,10 @@ impl Game {
         p.bot = Some(Box::new(Bot::new(&mut self.rng)));
         // bots dress up as somebody in the battle royale
         // (as one of the pack's: big heads would change how bots' fights go)
-        p.skin = 1 + self
-            .rng
-            .below(toon_shared::skins::ZOMBIE_PLAYER as usize - 1) as u8;
-        while toon_shared::skins::own_body(p.skin) {
-            p.skin += 1;
-        }
+        let pack =
+            || (1..toon_shared::skins::count()).filter(|s| !toon_shared::skins::own_body(*s));
+        let n = self.rng.below(pack().count().max(1));
+        p.skin = pack().nth(n).unwrap_or(0);
         let class = DEFAULT_CLASSES[self.rng.below(DEFAULT_CLASSES.len())].1;
         p.loadout = class;
         p.has_loadout = true;

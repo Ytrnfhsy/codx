@@ -75,6 +75,8 @@ pub enum Sfx {
     Siren,
     /// A squadmate knocked down: two falling notes, twice.
     MateDown,
+    /// An electric discharge crackling.
+    Zap,
 }
 
 impl Sfx {
@@ -282,5 +284,7 @@ pub(super) fn all() -> Vec<Sfx> {
     for w in WeaponId::all() {
         v.extend([Sfx::MagOutOf(w), Sfx::MagInOf(w), Sfx::BoltOf(w)]);
     }
+    // (last: the ones before it then come out as they did)
+    v.push(Sfx::Zap);
     v
 }

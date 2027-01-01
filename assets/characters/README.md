@@ -54,7 +54,7 @@ python3 -I tools/build_character.py assets/characters/rogue.twc \
 
 `Near` has 4252 triangles, `Fine` 15 453, `Far` 999. `Coin` (160) is drawn only in the lobby,
 while the clip `IdleSpecial` tosses it. Five bones of its own: `Cape.1` to `Cape.3`, `HoodTip` and `Coin`.
-26 bones are the most there may be (`character::MAX_BONES`, the shader's array).
+27 bones are the most there may be (`character::MAX_BONES`, the shader's array).
 
 ## The cyber
 
@@ -68,6 +68,21 @@ python3 -I tools/build_character.py assets/characters/cyber.twc \
 
 `Near` has 4141 triangles, `Fine` 16 169, `Far` 1000. `Drone` (1319) is on a bone of its own,
 `Drone`. The eyes are `#2c2a2a`: the colour given is a little off it, away from the nearly as dark hair.
+
+## The electrician
+
+`electro.twc`, from the owner's `electro_low.glb` and `electro.glb`:
+
+```
+python3 -I tools/build_character.py assets/characters/electro.twc \
+    --near electro_low.glb --fine electro.glb --far 1000 --texture 512 \
+    --grade 1.3,1.1 --keep-hue --no-ink '#26261a' --light Spark
+```
+
+`Near` has 4493 triangles, `Fine` 17 463, `Far` 997. `Skeleton` (7000), `Wires` (360) and `Arcs` (968, they
+glow) are seen only in `Emote`, when the `.glb` says; the body but for the helmet is hidden meanwhile.
+27 bones: `Helmet`, `Hammer`, `Meter`, `Wire.L`, `Wire.R` and `Spark` are its own. `Spark` carries nothing:
+the blue light of the discharge comes from there. Its crackle is synthesized (`Sfx::Zap`).
 
 ## Another character with a skeleton of its own
 

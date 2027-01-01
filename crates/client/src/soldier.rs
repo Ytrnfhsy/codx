@@ -272,6 +272,14 @@ impl Act {
         (0.0..a.time(skin)).contains(&since).then_some((a, since))
     }
 
+    /// Whether `skin`'s own spark goes off in the lobby between these two times.
+    pub fn crackles(skin: u8, from: f32, to: f32) -> bool {
+        let (Some(b), Some((a, t))) = (own(skin), Act::in_lobby(skin, to)) else {
+            return false;
+        };
+        from < to && b.sparks(a.clip(b), t - (to - from), t)
+    }
+
     /// The same as the clip of `b` and how far into it we are (over and over).
     fn moment(self, b: &Body, t: f32) -> (usize, f32) {
         let c = self.clip(b);
@@ -996,8 +1004,8 @@ mod fit {
     }
 
     /// Every part of a big body stays in its hitbox standing, crouching and lying, with a
-    /// gun in its hands (but for the rogue's clothes: the collar, the coat and the purse on
-    /// the belt are wider than the body in them).
+    /// gun in its hands (but for what is worn over it: the rogue's collar, coat and purse, and
+    /// the tools on the electrician's belt, are wider than the body in them).
     #[test]
     fn a_big_body_fits_its_hitboxes_in_every_stance() {
         for skin in (0..toon_shared::skins::count()).filter(|s| toon_shared::skins::own_body(*s)) {
@@ -1009,7 +1017,7 @@ mod fit {
         let b = crate::character::body(skin);
         let on = |names: &[&str]| b.rig.on_bones(b.near, names);
         let parts = [
-            on(&["Head", "Jaw", "HoodTip"]),
+            on(&["Head", "Jaw", "HoodTip", "Helmet"]),
             on(&["Body", "Hips", "Abdomen", "Torso"]),
         ];
         for stance in [Stance::Stand, Stance::Crouch, Stance::Prone] {
@@ -1024,7 +1032,8 @@ mod fit {
                 let all = || m.skins[0].1.chunks.iter().flat_map(|c| &c.verts);
                 assert!(all().all(|v| v.position.y > -0.08), "under the ground");
                 for (part, (zone, lo, hi)) in parts.iter().zip(boxes) {
-                    let clothes = skin == toon_shared::skins::ROGUE
+                    let clothes = [toon_shared::skins::ROGUE, toon_shared::skins::ELECTRO]
+                        .contains(&skin)
                         && zone == toon_shared::ray::HitZone::Torso;
                     let least = if clothes { 0.6 } else { 0.85 };
                     let (lo, hi) = (lo - 0.03, hi + 0.03);
@@ -1095,11 +1104,64 @@ mod fit {
         (body, corners(&m.fill))
     }
 
+    /// The electrician: wires in hand, then bones instead of a body, twice and no oftener;
+    /// and whenever that is cut short, the body is back at once.
+    #[test]
+    fn an_electric_shock_shows_the_bones() {
+        use toon_shared::skins::ELECTRO;
+        let usual = drawn(ELECTRO, None);
+        // (what is seen: triangles with a texture, and those of plain colours: arcs, bones)
+        let at = |t: f32| {
+            let (body, plain) = drawn(ELECTRO, Some((Act::Emote, t)));
+            (body.len() / 3, plain.len() / 3)
+        };
+        const BODY: usize = 17463;
+        const HELMET: usize = 2100;
+        const BONES: usize = 7000;
+        const WIRES: usize = 360;
+        const ARCS: usize = 968;
+        assert_eq!(usual.0.len() / 3, BODY);
+        for (t, seen) in [
+            (0.5, (BODY, 0)),
+            (1.5, (BODY + WIRES, 0)),
+            (2.28, (BODY + WIRES, ARCS)),
+            (2.4, (HELMET + WIRES, BONES + ARCS)),
+            (2.58, (BODY + WIRES, ARCS)),
+            (3.0, (HELMET + WIRES, BONES + ARCS)),
+            (3.6, (BODY + WIRES, 0)),
+            (5.6, (BODY, 0)),
+        ] {
+            assert_eq!(at(t), seen, "{t}");
+            // a shot, a step, a death: nothing is played any more
+            let after = drawn(ELECTRO, None);
+            assert!(after == usual, "{t}");
+        }
+        // once a frame, all the clip long
+        let b = crate::character::body(ELECTRO);
+        let frames = (0..=360).map(|k| k as f32 / 60.0);
+        let bones: Vec<bool> = frames.clone().map(|t| at(t).0 < BODY).collect();
+        let times = bones.windows(2).filter(|w| !w[0] && w[1]).count();
+        assert_eq!(times, 2);
+        // the light comes on once, and never by a jump
+        let glow: Vec<f32> = frames.map(|t| b.glow(Some((b.emote, t)))).collect();
+        assert!(glow.windows(2).all(|w| (w[0] - w[1]).abs() < 0.15));
+        let rises = glow.windows(2).filter(|w| w[0] == 0.0 && w[1] > 0.0);
+        assert_eq!(rises.count(), 1);
+        assert_eq!(b.glow(None), 0.0);
+        // one crackle, in every other turn in the lobby
+        let heard: Vec<usize> = (1..60 * 80)
+            .filter(|k| Act::crackles(ELECTRO, (k - 1) as f32 / 60.0, *k as f32 / 60.0))
+            .collect();
+        let want = [8.0 + 2.267, 48.0 + 2.267].map(|t| (t * 60.0) as usize);
+        assert_eq!(heard.len(), 2, "{heard:?}");
+        assert!(heard.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 1));
+    }
+
     /// The lobby: the rogue tosses the coin every time, the cyber has the drone out every
     /// other time, whoever has no thing of their own stands with the gun.
     #[test]
     fn what_they_do_in_the_lobby() {
-        use toon_shared::skins::{CYBER, ROGUE, SURVIVOR};
+        use toon_shared::skins::{CYBER, ELECTRO, ROGUE, SURVIVOR};
         let acts = |skin| {
             let at = |k| Act::in_lobby(skin, k as f32 * 20.0 + 10.0).map(|a| a.0);
             [0, 1, 2].map(at)
@@ -1107,6 +1169,7 @@ mod fit {
         let (s, e) = (Some(Act::Special), Some(Act::Emote));
         assert_eq!(acts(ROGUE), [s, s, s]);
         assert_eq!(acts(CYBER), [e, s, e]);
+        assert_eq!(acts(ELECTRO), [e, s, e]);
         assert_eq!(acts(SURVIVOR), [None; 3]);
         assert_eq!(acts(2), [None; 3]);
         assert!(Act::in_lobby(CYBER, 2.0).is_none() && Act::on_stand(2, 1.0).is_none());
@@ -1166,6 +1229,7 @@ mod fit {
             ("Survivor", toon_shared::skins::SURVIVOR),
             ("Rogue", toon_shared::skins::ROGUE),
             ("Cyber", toon_shared::skins::CYBER),
+            ("Electrician", toon_shared::skins::ELECTRO),
         ] {
             let mut pose = zombie_pose(0.7, Detail::Near);
             set_skin(pose.look, skin);

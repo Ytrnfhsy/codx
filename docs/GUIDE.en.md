@@ -297,10 +297,12 @@ installs updates by itself (see [Updates](#updates)). Builds of a release tag ar
   wheel brings it closer), on the right your name, character, "Servers by hand", "Host a
   server", settings. The character you pick is seen in the battle royale and in a siege (there the
   squad's people have a blue outline, so as not to be taken for the enemy). The **zombie**,
-  the **survivor**, the **rogue** (who tosses a coin in the lobby now and then) and the **cyber**
-  (who lets a drone out) have bigger heads:
+  the **survivor**, the **rogue** (who tosses a coin in the lobby now and then), the **cyber**
+  (who lets a drone out) and the **electrician** (who joins two wires and gets a shock: with a crackle
+  and a blue light the bones show twice for a moment) have bigger heads:
   easier to hit, but a headshot does only ×1.5, whatever the gun; lying down their heads show a
-  little higher than the others'. Shots go through the rogue's cloak and the edges of the hood. On the left the **squad** (up to 4; it works through the public list):
+  little higher than the others'. Shots go through the rogue's cloak, the edges of the hood
+  and the tools on the electrician's belt. On the left the **squad** (up to 4; it works through the public list):
   * who is in it: ★ the leader, "ready / not ready", "in a match", "no connection" (the game
     closed or the internet went: in 8 s the lead passes to the next one, in 2 minutes they drop
     out of the squad; back sooner, they are still in it) and their ping to the closest server;

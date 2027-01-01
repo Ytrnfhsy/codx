@@ -164,7 +164,7 @@ pub enum Light {
 const OUTLINE_BACK: f32 = 0.2;
 
 /// Most bones a character bent by the graphics card may have.
-pub const MAX_BONES: usize = 26;
+pub const MAX_BONES: usize = 27;
 
 /// What the light falls on where a texture has the colour: it brightens by up to 255 / 220,
 /// which `tools/build_character.py` left room for.
@@ -677,6 +677,11 @@ impl Body {
         self.glows(clip).map(k).fold(0.0, f32::max).min(1.0)
     }
 
+    /// Whether something began to glow between these two seconds of a clip.
+    pub fn sparks(&self, clip: usize, from: f32, to: f32) -> bool {
+        self.glows(clip).any(|g| from < g.start && g.start <= to)
+    }
+
     pub fn model(&self, d: Detail) -> usize {
         match d {
             Detail::Far => self.far,
@@ -775,7 +780,7 @@ pub struct Looks {
 const PRONE: (f32, f32) = (0.16, 0.45);
 
 /// (the zombie first: it is also the siege's)
-const KINDS: [Kind; 4] = [
+const KINDS: [Kind; 5] = [
     Kind {
         skin: toon_shared::skins::ZOMBIE_PLAYER,
         file: include_bytes!("../../../assets/characters/zombie.twc"),
@@ -808,6 +813,15 @@ const KINDS: [Kind; 4] = [
         looks: Looks {
             arms: ([44, 50, 74], [226, 172, 150]),
             prone: PRONE,
+        },
+    },
+    Kind {
+        skin: toon_shared::skins::ELECTRO,
+        file: include_bytes!("../../../assets/characters/electro.twc"),
+        looks: Looks {
+            arms: ([36, 72, 118], [196, 146, 92]),
+            // (so that the tools on the belt do not sink into the ground)
+            prone: (0.2, 0.34),
         },
     },
 ];
@@ -1196,6 +1210,7 @@ mod tests {
         body_loads(body(toon_shared::skins::SURVIVOR), 3.28);
         body_loads(body(toon_shared::skins::ROGUE), 3.27);
         body_loads(body(toon_shared::skins::CYBER), 3.27);
+        body_loads(body(toon_shared::skins::ELECTRO), 3.26);
         for k in KINDS {
             assert!(toon_shared::skins::own_body(k.skin));
         }

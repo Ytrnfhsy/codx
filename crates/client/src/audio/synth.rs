@@ -1004,6 +1004,23 @@ impl Synth {
                 let b = self.hurt();
                 mono(&b)
             }
+            Sfx::Zap => {
+                // a snap, then crackles further and further apart over a mains hum
+                let mut b = self.burst(0.05, &[(Kind::High, 1800.0, 0.7)], 0.0005, 0.012);
+                Synth::norm(&mut b, 1.0);
+                let mut at = 0.03;
+                while at < 0.75 {
+                    let f = self.rng.range(2200.0, 6500.0);
+                    let c = self.burst(0.02, &[(Kind::Band, f, 1.5)], 0.0003, 0.004);
+                    let g = self.rng.range(0.4, 1.4) * (1.0 - at);
+                    Synth::mix(&mut b, &c, at, g);
+                    at += self.rng.range(0.006, 0.03) * (1.0 + 2.0 * at);
+                }
+                let hum = Synth::tone(0.8, 100.0, 4.0, &[0.5, 1.0, 0.6, 0.8, 0.3, 0.5]);
+                Synth::mix(&mut b, &hum, 0.0, 0.12);
+                Synth::norm(&mut b, 0.6);
+                mono(&b)
+            }
             Sfx::Heli => self.heli(),
             Sfx::Whistle => {
                 // a falling pitch that grows louder, then cuts off before the blast

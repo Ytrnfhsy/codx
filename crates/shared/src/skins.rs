@@ -13,7 +13,7 @@ pub const SKINS: [(&str, &str, &str); 12] = [
     ("Elf", "Ельф", "Elf"),
     ("", "Плут", "Rogue"),
     ("", "Вцілілий", "Survivor"),
-    ("Wizard", "Чарівник", "Wizard"),
+    ("", "Електрик", "Electrician"),
     ("", "Зомбі", "Zombie"),
 ];
 
@@ -23,6 +23,8 @@ pub const ZOMBIE_PLAYER: u8 = 11;
 pub const SURVIVOR: u8 = 9;
 /// A hacker in headphones, with a drone.
 pub const CYBER: u8 = 1;
+/// An electrician in a hard hat, now and then hit by what they repair.
+pub const ELECTRO: u8 = 10;
 /// A rogue in a hood and a cloak.
 pub const ROGUE: u8 = 8;
 /// Looks nobody can pick: a siege's zombies, with claws and with a gun.
@@ -34,7 +36,7 @@ pub const ZOMBIE_GUNNER: u8 = 101;
 pub fn own_body(skin: u8) -> bool {
     matches!(
         skin,
-        ZOMBIE_PLAYER | SURVIVOR | ROGUE | CYBER | ZOMBIE | ZOMBIE_GUNNER
+        ZOMBIE_PLAYER | SURVIVOR | ROGUE | CYBER | ELECTRO | ZOMBIE | ZOMBIE_GUNNER
     )
 }
 
