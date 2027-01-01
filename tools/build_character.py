@@ -3,7 +3,7 @@
 
 Usage: python3 -I tools/build_character.py OUT.twc --near low.glb [--fine high.glb]
            [--far TRIANGLES] [--texture PIXELS] [--fine-texture PIXELS]
-           [--grade SATURATION,GAIN] [--keep-hue] [--no-ink '#rrggbb,...']
+           [--grade SATURATION,GAIN] [--keep-hue] [--no-ink '#rrggbb,...'] [--prop MESH]
 
 * the skeleton is the .glb's own: any bones, in any order, by their names; the clips are the
   first file's, resampled at 30 frames a second;
@@ -12,7 +12,9 @@ Usage: python3 -I tools/build_character.py OUT.twc --near low.glb [--fine high.g
   distance needs no texture);
 * `--grade` makes the colours livelier; with `--keep-hue` those too bright for it stay their own
   hue (light skin would turn yellow: its red is at the top already); `--no-ink` names colours of small parts (eyes, teeth)
-  that get no outline: a part is what hangs together by its triangles.
+  that get no outline: a part is what hangs together by its triangles;
+* `--prop` names a mesh that is a thing of its own (a coin to toss), not a part of the body: it
+  becomes the model `Prop`, from the finest file, and is in no other.
 
 The format (little endian) is read by `parse` in crates/client/src/character.rs. Needs numpy
 and pillow, and for `--far` scipy and fast_simplification.
@@ -40,7 +42,8 @@ def unit(v):
 
 
 class Glb:
-    def __init__(self, path):
+    def __init__(self, path, prop=None):
+        self.prop = prop
         d = open(path, "rb").read()
         assert d[:4] == b"glTF", f"{path}: not a .glb"
         n = struct.unpack_from("<I", d, 12)[0]
@@ -91,12 +94,15 @@ class Glb:
         d, _ = self.view(self.g["images"][used.pop()]["bufferView"])
         return Image.open(io.BytesIO(d)).convert("RGB")
 
-    def mesh(self):
-        """All the skinned meshes as one."""
+    def mesh(self, prop=None):
+        """All the skinned meshes as one, or only the one named `prop`."""
         P, N, U, J, W, T, base = [], [], [], [], [], [], 0
         lut = np.array([self.joints.index(j) for j in self.old])
         for x in self.nodes:
             if "mesh" not in x or "skin" not in x:
+                continue
+            name = self.g["meshes"][x["mesh"]]["name"]
+            if name != prop if prop else name == self.prop:
                 continue
             for p in self.g["meshes"][x["mesh"]]["primitives"]:
                 at = p["attributes"]
@@ -209,11 +215,11 @@ def spot_normals(spot, nrm):
     return unit(on)
 
 
-def textured(name, texture, glb, col, colours):
-    pos, nrm, uv, joints, weights, tri = glb.mesh()
+def textured(name, texture, glb, col, colours, prop=None):
+    pos, nrm, uv, joints, weights, tri = glb.mesh(prop)
     assert uv.min() >= 0 and uv.max() <= 1, "a texture that repeats"
     first, spot = weld(pos)
-    ink = np.where(bare(col, spot, tri, colours), 0, 255)
+    ink = np.where(not prop and bare(col, spot, tri, colours), 0, 255) * np.ones(len(first), int)
     return model(name, texture, pos[first], spot_normals(spot, nrm), joints[first], weights[first], ink,
                  spot, nrm, np.rint(uv * 65535).astype(int), tri)
 
@@ -271,6 +277,7 @@ def main():
     a.add_argument("--grade", default="1,1")
     a.add_argument("--keep-hue", action="store_true")
     a.add_argument("--no-ink", default="")
+    a.add_argument("--prop")
     a = a.parse_args()
     saturation, gain = map(float, a.grade.split(","))
     colours = [np.array(list(bytes.fromhex(c.strip("# ")))) for c in a.no_ink.split(",") if c]
@@ -288,17 +295,19 @@ def main():
         Image.fromarray(np.rint(img).astype("u1")).save(f, "PNG", optimize=True)
         return img, col, f.getvalue()
 
-    near = Glb(a.near)
+    near = fine = Glb(a.near, a.prop)
     img, col, png = picture(near, a.texture)
     textures, models = [("Near", png)], [textured("Near", 0, near, col, colours)]
     if a.fine:
-        fine = Glb(a.fine)
+        fine = Glb(a.fine, a.prop)
         assert fine.names == near.names and np.allclose(fine.inv, near.inv, atol=1e-3), "two skeletons"
         _, c, p = picture(fine, a.fine_texture)
         textures.append(("Fine", p))
         models.append(textured("Fine", 1, fine, c, colours))
     if a.far:
         models.append(simple("Far", a.far, near, img / ROOM, col, colours))
+    if a.prop:
+        models.append(textured("Prop", len(textures) - 1, fine, None, (), a.prop))
     data = b"TWC3" + near.skeleton() + near.clips() + struct.pack("<B", len(textures))
     for n, p in textures:
         print(f"texture {n}: {len(p)} bytes")

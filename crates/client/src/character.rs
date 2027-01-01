@@ -131,7 +131,7 @@ pub enum Light {
 const OUTLINE_BACK: f32 = 0.2;
 
 /// Most bones a character bent by the graphics card may have.
-pub const MAX_BONES: usize = 24;
+pub const MAX_BONES: usize = 26;
 
 /// What the light falls on where a texture has the colour: it brightens by up to 255 / 220,
 /// which `tools/build_character.py` left room for.
@@ -526,16 +526,16 @@ impl Ids {
 pub fn textures() -> &'static [&'static [u8]] {
     static ALL: OnceLock<Vec<&'static [u8]>> = OnceLock::new();
     ALL.get_or_init(|| {
-        let all = [zombie(), survivor()].map(|b| b.rig.textures.clone());
-        all.concat()
+        let all = bodies().iter().flat_map(|b| &b.rig.textures);
+        all.copied().collect()
     })
 }
 
 /// Models as the graphics card bends them itself (`mesh::Posed`), in the order of
 /// `Model::shape`: the body, and the hull of its outline.
 pub fn shapes() -> Vec<[crate::mesh::Chunk; 2]> {
-    let models = [zombie(), survivor()].map(|b| b.rig.models.iter());
-    models.into_iter().flatten().map(Model::packed).collect()
+    let models = bodies().iter().flat_map(|b| &b.rig.models);
+    models.map(Model::packed).collect()
 }
 
 pub fn rig() -> &'static Rig {
@@ -575,6 +575,8 @@ pub struct Body {
     pub near: usize,
     far: usize,
     fine: usize,
+    /// What it plays with in `special`, and nowhere else.
+    pub prop: Option<usize>,
 }
 
 impl Body {
@@ -657,26 +659,34 @@ impl Body {
 
 /// The body of a character that has one of its own (any other `skin`: the zombie's).
 pub fn body(skin: u8) -> &'static Body {
+    let [zombie, survivor, rogue] = bodies();
     match skin {
-        toon_shared::skins::SURVIVOR => survivor(),
-        _ => zombie(),
+        toon_shared::skins::SURVIVOR => survivor,
+        toon_shared::skins::ROGUE => rogue,
+        _ => zombie,
     }
 }
 
 pub fn zombie() -> &'static Body {
-    static BODY: OnceLock<Body> = OnceLock::new();
-    BODY.get_or_init(|| {
-        const FILE: &[u8] = include_bytes!("../../../assets/characters/zombie.twc");
-        Body::new(parse_own(FILE, 0, 0))
-    })
+    &bodies()[0]
 }
 
-fn survivor() -> &'static Body {
-    static BODY: OnceLock<Body> = OnceLock::new();
-    BODY.get_or_init(|| {
-        const FILE: &[u8] = include_bytes!("../../../assets/characters/survivor.twc");
-        let z = &zombie().rig;
-        Body::new(parse_own(FILE, z.textures.len(), z.models.len()))
+/// The zombie, the survivor and the rogue.
+fn bodies() -> &'static [Body; 3] {
+    static BODIES: OnceLock<[Body; 3]> = OnceLock::new();
+    BODIES.get_or_init(|| {
+        let files: [&[u8]; 3] = [
+            include_bytes!("../../../assets/characters/zombie.twc"),
+            include_bytes!("../../../assets/characters/survivor.twc"),
+            include_bytes!("../../../assets/characters/rogue.twc"),
+        ];
+        let (mut textures, mut models) = (0, 0);
+        files.map(|f| {
+            let rig = parse_own(f, textures, models);
+            textures += rig.textures.len();
+            models += rig.models.len();
+            Body::new(rig)
+        })
     })
 }
 
@@ -700,6 +710,7 @@ impl Body {
             near: model("Near").expect("character: no model"),
             far: model("Far").unwrap_or(0),
             fine: model("Fine").unwrap_or(0),
+            prop: model("Prop"),
             rig,
         };
         let lying = z.rig.globals(&z.rig.sample(z.death, f32::MAX, false));
@@ -1006,14 +1017,16 @@ mod tests {
     #[test]
     fn bodies_of_their_own_load() {
         body_loads(zombie(), 3.46);
-        body_loads(survivor(), 3.28);
+        body_loads(body(toon_shared::skins::SURVIVOR), 3.28);
+        body_loads(body(toon_shared::skins::ROGUE), 3.27);
+        assert_eq!(textures().len(), 2 * bodies().len());
     }
 
     /// What the graphics card counts on (`mesh::BEND`): few enough bones, weights that make a whole (the
     /// first is left out), and models numbered as `shapes` lists them.
     #[test]
     fn the_graphics_card_can_bend_them() {
-        let bodies = [zombie(), survivor()];
+        let bodies = bodies();
         let models = bodies.iter().flat_map(|b| &b.rig.models);
         for (i, (md, [body, hull])) in models.zip(shapes()).enumerate() {
             assert_eq!(md.shape, i, "{}", md.name);
@@ -1032,8 +1045,7 @@ mod tests {
         assert!(tris(Detail::Far) <= 1100, "{}", tris(Detail::Far));
         assert!(tris(Detail::Near) <= 4500, "{}", tris(Detail::Near));
         assert!(tris(Detail::Fine) > 2 * tris(Detail::Near));
-        assert_eq!(textures().len(), 4);
-        for md in &z.rig.models {
+        for md in z.rig.models.iter().filter(|m| m.name != "Prop") {
             assert!(md.idx.iter().all(|i| (*i as usize) < md.verts.len()));
             assert!(md.sides.iter().all(|s| (s.0 as usize) < md.spots.len()));
             assert!(md
@@ -1112,7 +1124,8 @@ mod tests {
     #[test]
     fn feet_do_not_slide() {
         feet_stay(zombie());
-        feet_stay(survivor());
+        feet_stay(body(toon_shared::skins::SURVIVOR));
+        feet_stay(body(toon_shared::skins::ROGUE));
     }
 
     fn feet_stay(z: &Body) {

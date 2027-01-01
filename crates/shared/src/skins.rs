@@ -11,7 +11,7 @@ pub const SKINS: [(&str, &str, &str); 12] = [
     ("Knight_Golden_Male", "Золотий лицар", "Golden knight"),
     ("Goblin_Male", "Гоблін", "Goblin"),
     ("Elf", "Ельф", "Elf"),
-    ("Kimono_Male", "Монах", "Monk"),
+    ("", "Плут", "Rogue"),
     ("", "Вцілілий", "Survivor"),
     ("Wizard", "Чарівник", "Wizard"),
     ("", "Зомбі", "Zombie"),
@@ -21,6 +21,8 @@ pub const SKINS: [(&str, &str, &str); 12] = [
 pub const ZOMBIE_PLAYER: u8 = 11;
 /// A survivor in goggles, with a backpack.
 pub const SURVIVOR: u8 = 9;
+/// A rogue in a hood and a cloak.
+pub const ROGUE: u8 = 8;
 /// Looks nobody can pick: a siege's zombies, with claws and with a gun.
 pub const ZOMBIE: u8 = 100;
 pub const ZOMBIE_GUNNER: u8 = 101;
@@ -28,7 +30,10 @@ pub const ZOMBIE_GUNNER: u8 = 101;
 /// Whether this character has a model, a skeleton and hitboxes of its own (the others
 /// share the pack's).
 pub fn own_body(skin: u8) -> bool {
-    matches!(skin, ZOMBIE_PLAYER | SURVIVOR | ZOMBIE | ZOMBIE_GUNNER)
+    matches!(
+        skin,
+        ZOMBIE_PLAYER | SURVIVOR | ROGUE | ZOMBIE | ZOMBIE_GUNNER
+    )
 }
 
 pub fn count() -> u8 {
