@@ -1511,7 +1511,7 @@ fn draw_game_hud(
         render::draw_skin_preview(mats, settings.skin, rect, clock::now() as f32);
     }
     if let Some((rect, team, weapon, skin)) = g.mvp_preview.filter(|_| g.summary_active()) {
-        render::draw_soldier_preview(mats, skin, team, weapon, rect, clock::now() as f32);
+        render::draw_mvp(mats, (skin, team, weapon), rect, clock::now() as f32);
     }
     if let Some(a @ (hud::HudAction::Leave | hud::HudAction::PlayAgain)) = action {
         forget_match(settings);

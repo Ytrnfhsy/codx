@@ -575,11 +575,24 @@ pub struct Body {
     pub near: usize,
     far: usize,
     fine: usize,
-    /// What it plays with in `special`, and nowhere else.
-    pub prop: Option<usize>,
+    /// A thing it has to play with (a coin, a drone), and for every clip whether it does:
+    /// the thing's bone goes somewhere then. In the others it is not drawn.
+    prop: Option<(usize, Vec<bool>)>,
+    pub looks: Looks,
 }
 
 impl Body {
+    /// The thing it plays with in this clip.
+    pub fn prop(&self, clip: usize) -> Option<usize> {
+        let (model, plays) = self.prop.as_ref()?;
+        plays[clip].then_some(*model)
+    }
+
+    /// Whether it has a thing to play with at all.
+    pub fn plays(&self) -> bool {
+        self.prop.is_some()
+    }
+
     pub fn model(&self, d: Detail) -> usize {
         match d {
             Detail::Far => self.far,
@@ -657,41 +670,90 @@ impl Body {
     }
 }
 
+/// A character with a body of its own: all there is to say of it here. Another one is its
+/// file and a line in `KINDS`.
+struct Kind {
+    skin: u8,
+    file: &'static [u8],
+    looks: Looks,
+}
+
+/// What of a character cannot be read off its model.
+#[derive(Clone, Copy)]
+pub struct Looks {
+    /// Sleeves and hands of the first-person arms.
+    pub arms: ([u8; 3], [u8; 3]),
+    /// Lying down: how high over the ground (m), and how far the head is thrown back to
+    /// look ahead (radians).
+    pub prone: (f32, f32),
+}
+
+const PRONE: (f32, f32) = (0.16, 0.45);
+
+/// (the zombie first: it is also the siege's)
+const KINDS: [Kind; 4] = [
+    Kind {
+        skin: toon_shared::skins::ZOMBIE_PLAYER,
+        file: include_bytes!("../../../assets/characters/zombie.twc"),
+        looks: Looks {
+            arms: ([92, 101, 104], [152, 170, 126]),
+            prone: PRONE,
+        },
+    },
+    Kind {
+        skin: toon_shared::skins::SURVIVOR,
+        file: include_bytes!("../../../assets/characters/survivor.twc"),
+        looks: Looks {
+            arms: ([128, 112, 88], [240, 187, 161]),
+            prone: PRONE,
+        },
+    },
+    Kind {
+        skin: toon_shared::skins::ROGUE,
+        file: include_bytes!("../../../assets/characters/rogue.twc"),
+        looks: Looks {
+            arms: ([62, 60, 88], [235, 182, 162]),
+            // (the purse on the belt would sink into the ground, and the hood stand up
+            // over the cover they lie behind)
+            prone: (0.2, 0.22),
+        },
+    },
+    Kind {
+        skin: toon_shared::skins::CYBER,
+        file: include_bytes!("../../../assets/characters/cyber.twc"),
+        looks: Looks {
+            arms: ([44, 50, 74], [226, 172, 150]),
+            prone: PRONE,
+        },
+    },
+];
+
 /// The body of a character that has one of its own (any other `skin`: the zombie's).
 pub fn body(skin: u8) -> &'static Body {
-    let [zombie, survivor, rogue] = bodies();
-    match skin {
-        toon_shared::skins::SURVIVOR => survivor,
-        toon_shared::skins::ROGUE => rogue,
-        _ => zombie,
-    }
+    let k = KINDS.iter().position(|k| k.skin == skin).unwrap_or(0);
+    &bodies()[k]
 }
 
 pub fn zombie() -> &'static Body {
     &bodies()[0]
 }
 
-/// The zombie, the survivor and the rogue.
-fn bodies() -> &'static [Body; 3] {
-    static BODIES: OnceLock<[Body; 3]> = OnceLock::new();
+/// (in the order of `KINDS`)
+fn bodies() -> &'static [Body; KINDS.len()] {
+    static BODIES: OnceLock<[Body; KINDS.len()]> = OnceLock::new();
     BODIES.get_or_init(|| {
-        let files: [&[u8]; 3] = [
-            include_bytes!("../../../assets/characters/zombie.twc"),
-            include_bytes!("../../../assets/characters/survivor.twc"),
-            include_bytes!("../../../assets/characters/rogue.twc"),
-        ];
         let (mut textures, mut models) = (0, 0);
-        files.map(|f| {
-            let rig = parse_own(f, textures, models);
+        KINDS.map(|k| {
+            let rig = parse_own(k.file, textures, models);
             textures += rig.textures.len();
             models += rig.models.len();
-            Body::new(rig)
+            Body::new(rig, k.looks)
         })
     })
 }
 
 impl Body {
-    fn new(rig: Rig) -> Body {
+    fn new(rig: Rig, looks: Looks) -> Body {
         let find = |n: &str| rig.clips.iter().position(|c| c.name == n);
         let clip = |n: &str| find(n).unwrap_or_else(|| panic!("character: no clip {n}"));
         let model = |n: &str| rig.models.iter().position(|m| m.name == n);
@@ -710,7 +772,17 @@ impl Body {
             near: model("Near").expect("character: no model"),
             far: model("Far").unwrap_or(0),
             fine: model("Fine").unwrap_or(0),
-            prop: model("Prop"),
+            prop: model("Prop").map(|m| {
+                let b = rig.models[m].spots[0].joints[0] as usize;
+                let goes = |c: &Clip| {
+                    let at = |k: &[Xf]| k[b].t;
+                    let keys = c.keys.chunks(rig.bones.len());
+                    keys.clone()
+                        .any(|k| at(k).distance(at(&c.keys)) * SCALE > 0.01)
+                };
+                (m, rig.clips.iter().map(goes).collect())
+            }),
+            looks,
             rig,
         };
         let lying = z.rig.globals(&z.rig.sample(z.death, f32::MAX, false));
@@ -1019,6 +1091,10 @@ mod tests {
         body_loads(zombie(), 3.46);
         body_loads(body(toon_shared::skins::SURVIVOR), 3.28);
         body_loads(body(toon_shared::skins::ROGUE), 3.27);
+        body_loads(body(toon_shared::skins::CYBER), 3.27);
+        for k in KINDS {
+            assert!(toon_shared::skins::own_body(k.skin));
+        }
         assert_eq!(textures().len(), 2 * bodies().len());
     }
 
@@ -1123,9 +1199,7 @@ mod tests {
     /// Feet stay where they are put down, and legs do not blur.
     #[test]
     fn feet_do_not_slide() {
-        feet_stay(zombie());
-        feet_stay(body(toon_shared::skins::SURVIVOR));
-        feet_stay(body(toon_shared::skins::ROGUE));
+        bodies().iter().for_each(feet_stay);
     }
 
     fn feet_stay(z: &Body) {

@@ -1836,17 +1836,34 @@ pub fn draw_model_gallery(mats: &Materials) {
 
 /// A character turning slowly inside `rect` (screen pixels): the chooser's preview.
 pub fn draw_skin_preview(mats: &Materials, skin: u8, rect: Rect, t: f32) {
-    draw_soldier_preview(mats, skin, Team::Allies, WeaponId::Uar15, rect, t);
+    draw_character(
+        mats,
+        (skin, Team::Allies, WeaponId::Uar15),
+        rect,
+        t,
+        None,
+        0.0,
+    );
 }
 
-/// A soldier turning slowly in `rect`: a character (0 = the side's uniform), with a gun.
-pub fn draw_soldier_preview(
+/// The best of the match on their stand, in `rect`: a character (0 = the side's uniform),
+/// who cheers now and then if they have a body of their own.
+pub fn draw_mvp(mats: &Materials, who: (u8, Team, WeaponId), rect: Rect, t: f32) {
+    let act = soldier::Act::on_stand(who.0, t);
+    // (room to jump)
+    let back = f32::from(toon_shared::skins::own_body(who.0)) * 0.5;
+    draw_character(mats, who, rect, t, act, back);
+}
+
+/// A character turning slowly in `rect`, with a gun or doing `act`, seen from `back` (m)
+/// further off.
+fn draw_character(
     mats: &Materials,
-    skin: u8,
-    team: Team,
-    weapon: WeaponId,
+    (skin, team, weapon): (u8, Team, WeaponId),
     rect: Rect,
     t: f32,
+    act: Option<(soldier::Act, f32)>,
+    back: f32,
 ) {
     let dpi = screen_dpi_scale();
     let vp = (
@@ -1856,8 +1873,8 @@ pub fn draw_soldier_preview(
         (rect.h * dpi) as i32,
     );
     let cam = Camera3D {
-        position: vec3(0.0, 1.2, -4.8),
-        target: vec3(0.0, 0.92, 0.0),
+        position: vec3(0.0, 1.2, -4.8 - back),
+        target: vec3(0.0, 0.92 + back * 0.25, 0.0),
         up: Vec3::Y,
         fovy: 0.55,
         aspect: Some(rect.w / rect.h.max(1.0)),
@@ -1878,7 +1895,7 @@ pub fn draw_soldier_preview(
     const PREVIEW: u8 = 255;
     soldier::set_skin(PREVIEW, skin);
     let mut m = ToonMesh::new();
-    soldier::add_soldier(
+    soldier::add_acting(
         &mut m,
         &SoldierPose {
             pos: Vec3::ZERO,
@@ -1902,6 +1919,7 @@ pub fn draw_soldier_preview(
             flinch: 0.0,
             sided: false,
         },
+        act,
     );
     mats.draw_toon(&m);
     set_default_camera();
@@ -1990,11 +2008,7 @@ pub fn draw_lobby_scene(
         // each stands a little differently, turned a bit towards the middle
         let turn = x * 0.12 + (t * 0.4 + k as f32).sin() * 0.06 + if k == 0 { turn } else { 0.0 };
         // (whoever has something to play with takes it out now and then)
-        let act = crate::character::body(skin).prop.and_then(|_| {
-            let since = (t + k as f32 * 7.0).rem_euclid(20.0) - 8.0;
-            let a = soldier::Act::Special;
-            (0.0..a.time(skin)).contains(&since).then_some((a, since))
-        });
+        let act = soldier::Act::in_lobby(skin, t + k as f32 * 7.0);
         soldier::add_acting(
             &mut m,
             &SoldierPose {
