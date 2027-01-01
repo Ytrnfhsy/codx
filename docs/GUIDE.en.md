@@ -297,7 +297,8 @@ installs updates by itself (see [Updates](#updates)). Builds of a release tag ar
   wheel brings it closer), on the right your name, character, "Servers by hand", "Host a
   server", settings. The character you pick is seen in the battle royale and in a siege (there the
   squad's people have a blue outline, so as not to be taken for the enemy). The **zombie**,
-  the **survivor** and the **rogue** (who tosses a coin in the lobby now and then) have bigger heads:
+  the **survivor**, the **rogue** (who tosses a coin in the lobby now and then) and the **cyber**
+  (who lets a drone out) have bigger heads:
   easier to hit, but a headshot does only ×1.5, whatever the gun; lying down their heads show a
   little higher than the others'. Shots go through the rogue's cloak and the edges of the hood. On the left the **squad** (up to 4; it works through the public list):
   * who is in it: ★ the leader, "ready / not ready", "in a match", "no connection" (the game
