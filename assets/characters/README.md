@@ -26,7 +26,7 @@ python3 -I tools/build_character.py assets/characters/zombie.twc \
 ```
 
 It holds three models: `Near` (3705 triangles, texture 512x512), `Fine` (14 737 triangles, texture
-1024x1024, the lobby only) and `Far` (999 triangles made from `Near`, coloured by its vertices).
+1024x1024, the lobby only) and `Far` (1000 triangles made from `Near`, coloured by its vertices).
 Eyes, teeth and nose (`--no-ink`: parts of these colours) get no outline.
 
 ## The survivor
