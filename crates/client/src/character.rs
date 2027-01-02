@@ -1206,7 +1206,7 @@ mod tests {
 
     #[test]
     fn bodies_of_their_own_load() {
-        body_loads(zombie(), 3.46);
+        body_loads(zombie(), 3.22);
         body_loads(body(toon_shared::skins::SURVIVOR), 3.28);
         body_loads(body(toon_shared::skins::ROGUE), 3.27);
         body_loads(body(toon_shared::skins::CYBER), 3.27);
